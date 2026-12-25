@@ -142,6 +142,13 @@ import Testing
     let b = Snapshot(status: .thinking, mode: .hostCurrent, last: "", muted: false, step: "Thinking…", gist: "I need Calculator for this sum")
     #expect(Pod.plan(a, mood: .thinking, top: Scene.top).map(\.rect) == Pod.plan(b, mood: .thinking, top: Scene.top).map(\.rect))
 }
+@Test func theWebNeverCoversTheTextOfAPane() throws {
+    for look in [GlassLook(), GlassLook(solid: true), GlassLook(solid: true, contrast: true, dark: true), GlassLook(tint: 1)] {
+        let i = try #require(Glass(panes: [(CGRect(x: 0, y: 0, width: 200, height: 42), 21)], look: look).image(CGRect(x: 0, y: 0, width: 200, height: 42), 1))
+        let d = try #require(i.dataProvider?.data as Data?)
+        #expect(d[(21 * 200 + 100) * 4 + 3] < 40, "\(look)")
+    }
+}
 @Test func noticesAnAppThatOpensOnTheSameShortcut() {
     let old = Rival.Window(id: 1, app: 10, size: CGSize(width: 800, height: 600)), panel = Rival.Window(id: 2, app: 20, size: CGSize(width: 600, height: 60))
     let own = Rival.Window(id: 3, app: 1, size: CGSize(width: 330, height: 98)), tooltip = Rival.Window(id: 4, app: 10, size: CGSize(width: 90, height: 20))

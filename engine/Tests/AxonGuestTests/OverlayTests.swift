@@ -59,11 +59,11 @@ struct OverlayTests {
         let text = try await g.tree("TextEdit").text.lowercased()
         #expect(text.contains("back in the app") && !text.contains("hello axon"))
         // Keys that come right after the shortcut, before the glass is there.
-        try await screen(["chord", "option+space", "keys", "press: 1, 2, Multiply, 7, Equals in Calculator", "wait", "300"] + shot("field-long.png") + ["chord", "return"])
-        try await until("the typed request", seconds: 15) { try await status().request.contains("press: 1, 2, Multiply, 7") }
+        try await screen(["chord", "option+space", "keys", "open the calculator, please, and work out seven times nine", "wait", "300"] + shot("field-long.png") + ["chord", "return"])
+        try await until("the typed request", seconds: 15) { try await status().request.contains("work out seven times nine") }
         try await until("its end", seconds: 30) { try await status().done }
         try await screen(["wait", "700"] + shot("field-result.png"))
-        #expect(try await !g.tree("TextEdit").text.contains("press: 1"))
+        #expect(try await !g.tree("TextEdit").text.contains("seven times nine"))
         try await g.sh("pkill -x Calculator; open -a TextEdit")
         try await pause(10)
     }
@@ -89,7 +89,7 @@ struct OverlayTests {
         for (name, key) in [("solid", "reduceTransparency"), ("contrast", "increaseContrast")] {
             print(name, try await g.sh("defaults write com.apple.universalaccess \(key) -bool true 2>&1; defaults read com.apple.universalaccess \(key) 2>&1; true").trimmed)
             try await start("--demo")
-            try await screen(["wait", "6500"] + shot("look-\(name).png"))
+            try await screen(["wait", "8000"] + shot("look-\(name).png"))
             try await g.sh("defaults delete com.apple.universalaccess \(key) 2>&1; true")
         }
     }

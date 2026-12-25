@@ -9,7 +9,7 @@ private final class Shared: @unchecked Sendable { var hidden: CuaDesktop!, linux
 private let shared = Shared()
 private let linuxBox = LinuxSandbox(session: "axon-linux-mac", workspace: Config.state.appendingPathComponent("axon-linux-mac-workspace"))
 // Buttons of the question panel for a one-line question on the guest's 2880 x 1800 screen.
-private let allow = ["click", "1668", "363"], deny = ["click", "1487", "363"]
+private let allow = ["click", "1662", "323"], deny = ["click", "1481", "323"]
 
 private func api(_ route: String, _ body: JSON? = nil) async throws -> Data {
     Data(try await g.sh("curl -s --unix-socket ~/.axon/control.sock \(body == nil ? "" : "-X POST -d @-") http://axon\(route)", body.map(json)).utf8)
