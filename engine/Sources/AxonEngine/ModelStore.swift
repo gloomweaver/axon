@@ -24,15 +24,22 @@ public final class ModelStore: ObservableObject {
     private var work: Task<Void, Never>?
     /// How far Ollama got with models that are not complete. Only Ollama can see its partial files.
     private var pulled: [String: Int64] = [:]
+    /// Checksums of files outside Axon's own folder, which are only worked out once.
+    private var sums: [URL: String] = [:]
+    /// Models that did not pass their test. They get another chance when Axon starts again.
+    private var refused: Set<String> = []
+    private var record: ModelRecord
+    private let test: @Sendable (ModelSpec, URL) async throws -> Void
     /// Room that stays free on the disk.
     static let spare: Int64 = 2_000_000_000
 
     public convenience init() { self.init(ModelSpec.needed) }
     init(
         _ specs: [ModelSpec], folder: URL = Config.models, ollama: OllamaLibrary = OllamaLibrary(), waits: [Double] = Download.waits, find: @escaping (String) -> URL = Config.modelFile,
-        free: (() -> Int64)? = nil
+        test: @escaping @Sendable (ModelSpec, URL) async throws -> Void = ModelStore.load, free: (() -> Int64)? = nil
     ) {
-        self.specs = specs; self.folder = folder; self.ollama = ollama; self.waits = waits; self.find = find
+        self.specs = specs; self.folder = folder; self.ollama = ollama; self.waits = waits; self.find = find; self.test = test
+        record = .load(folder)
         self.free = free ?? { (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? .max }
     }
 
@@ -51,13 +58,32 @@ public final class ModelStore: ObservableObject {
     /// What the person should know: a failed download, or Ollama that is not there.
     public var problem: String? { failure ?? ollamaProblem }
     public var ready: Bool { specs.allSatisfy { states[$0.name] == .ready } }
-    public func has(_ use: ModelSpec.Use) -> Bool { specs.allSatisfy { !$0.uses.contains(use) || states[$0.name] == .ready } }
+    /// Whether a use works, with the listed models or with older ones that they are about to replace.
+    public func has(_ use: ModelSpec.Use) -> Bool { specs.allSatisfy { !$0.uses.contains(use) || states[$0.name] == .ready || hasOlder($0) } }
+    /// True when everything works already, and the download only brings newer models.
+    public var updating: Bool { !unready.isEmpty && unready.allSatisfy(hasOlder) }
+    private func hasOlder(_ s: ModelSpec) -> Bool {
+        switch s.source {
+        case .ollama: s.uses.allSatisfy { ![nil, s.name].contains(record.inUse[$0.rawValue]) }
+        case .file: Self.size(find(s.name)) != nil
+        }
+    }
 
-    /// Looks again at what is here. Files are checked when they arrive, so their size is enough now.
+    /// Looks again at what is here.
     public func check() async {
         let usesOllama = specs.contains { if case .ollama = $0.source { true } else { false } }
         let there = usesOllama ? await ollama.installed() : [:]
+        for s in specs {
+            // Another version can have the same size, so only the checksum tells.
+            guard case .file = s.source, case let f = find(s.name), sums[f] == nil, Self.size(f) == s.size else { continue }
+            sums[f] = await Task.detached { Download.sha256(of: f) }.value
+        }
         guard !busy else { return }
+        record = .load(folder)
+        if let there, case let gone = record.inUse.filter({ there[$0.value] == nil }), !gone.isEmpty {
+            for use in gone.keys { record.inUse[use] = nil }
+            try? record.save(folder)
+        }
         for s in specs { states[s.name] = state(s, there) }
         ollamaProblem = there == nil ? OllamaLibrary.problem : nil
         count()
@@ -66,7 +92,8 @@ public final class ModelStore: ObservableObject {
         switch s.source {
         // Another build under the same name is the person's own choice, so it is used and never replaced.
         case .ollama: return there.map { $0[s.name] != nil ? .ready : .missing } ?? .unknown
-        case .file: return [s.place(in: folder)!, find(s.name)].contains { Self.size($0) == s.size } ? .ready : .missing
+        // A file in Axon's folder was checked before it got its name.
+        case .file(_, let sum): return Self.size(s.place(in: folder)!) == s.size || sums[find(s.name)] == sum ? .ready : .missing
         }
     }
     private static func size(_ f: URL) -> Int64? { (try? FileManager.default.attributesOfItem(atPath: f.path))?[.size] as? Int64 }
@@ -89,7 +116,9 @@ public final class ModelStore: ObservableObject {
         }
         work = Task {
             for s in queue where !Task.isCancelled { await fetch(s) }
-            current = nil; work = nil
+            current = nil
+            if !Task.isCancelled { await replace() }
+            work = nil
             if !Task.isCancelled { await check() }
         }
     }
@@ -105,9 +134,17 @@ public final class ModelStore: ObservableObject {
         }
         defer { watch.cancel() }
         do {
+            // A first model has nothing to be compared with, and may arrive before the programs that run it.
+            var tryout: (@Sendable (URL) async throws -> Void)?
+            if hasOlder(s) { tryout = { [test] file in try await test(s, file) } }
             switch s.source {
-            case .ollama: try await ollama.pull(s.name, meter)
-            case .file(let url, let sum): try await Download(url: URL(string: url)!, file: s.place(in: folder)!, size: s.size, sha256: sum, waits: waits).run(meter)
+            case .ollama:
+                // It may have been pulled by hand in the meantime. Then it is not Axon's to delete.
+                if await ollama.installed()?[s.name] == nil {
+                    try await ollama.pull(s.name, meter)
+                    if let digest = await ollama.installed()?[s.name] { record = .load(folder); record.pulled[s.name] = digest; try record.save(folder) }
+                }
+            case .file(let url, let sum): try await Download(url: URL(string: url)!, file: s.place(in: folder)!, size: s.size, sha256: sum, waits: waits, test: tryout).run(meter)
             }
             states[s.name] = .ready
             done = others + s.size
@@ -117,6 +154,56 @@ public final class ModelStore: ObservableObject {
             if !Task.isCancelled { failure = error.localizedDescription }
         }
     }
+    /// Switches to the listed models that are here and pass their test, and then deletes the ones they replace.
+    public func replace() async {
+        guard let there = await ollama.installed() else { return pruneFiles() }
+        record = .load(folder)
+        let before = record
+        for s in specs {
+            guard case .ollama = s.source, there[s.name] != nil, !refused.contains(s.name) else { continue }
+            for use in s.uses {
+                if let old = record.inUse[use.rawValue], old != s.name, there[old] != nil {
+                    do { try await ollama.test(s.name, use) } catch {
+                        if Task.isCancelled { return }
+                        refused.insert(s.name)
+                        failure = "\(s.name) did not pass its test, so Axon keeps \(old): \(error.localizedDescription)"
+                        continue
+                    }
+                }
+                record.inUse[use.rawValue] = s.name
+            }
+        }
+        // Saved before anything is deleted, so that a crash cannot leave Axon with a model that is gone.
+        do { if record != before { try record.save(folder) } } catch { failure = error.localizedDescription; return }
+        let kept = Set(specs.map(\.name) + record.inUse.values + [Config.model, Config.visionModel])
+        for (name, digest) in record.pulled where !kept.contains(name) {
+            // With another digest, somebody else has pulled it again since.
+            if there[name] == digest, (try? await ollama.delete(name)) == nil { continue }
+            record.pulled[name] = nil
+        }
+        try? record.save(folder)
+        pruneFiles()
+    }
+    /// Axon's folder holds nothing but its own downloads. Old ones go once every listed file is here.
+    private func pruneFiles() {
+        let files = specs.compactMap { s in s.place(in: folder).map { (s, $0) } }
+        guard !files.isEmpty, files.allSatisfy({ Self.size($0.1) == $0.0.size || states[$0.0.name] == .ready }) else { return }
+        let kept = Set(files.map { $0.1.deletingLastPathComponent().lastPathComponent })
+        for d in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where d.has("^[0-9a-f]{12}$") && !kept.contains(d) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(d))
+        }
+    }
+    /// The test of a file: the program that will use it has to load it.
+    nonisolated static func load(_ s: ModelSpec, _ file: URL) async throws {
+        if s.name.hasSuffix(".onnx") {
+            _ = try AxonEngine.Model(file)
+        } else {
+            let w = try await Whisper.start(file)
+            defer { w.stop() }
+            _ = try await w.transcribe(PCM(repeating: 0, count: 16_000))
+        }
+    }
+
     /// Stops the download and keeps what has arrived.
     public func pause() async {
         guard let work else { return }

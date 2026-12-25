@@ -43,8 +43,9 @@ struct ModelsCard: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Axon needs its models").font(.headline)
-            Text("They run on this Mac and are downloaded once.").font(.callout).foregroundStyle(.secondary)
+            Text(store.updating ? "Axon has newer models" : "Axon needs its models").font(.headline)
+            Text(store.updating ? "Axon works meanwhile, and then deletes the ones they replace." : "They run on this Mac and are downloaded once.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !lines.isEmpty {
                 Grid(alignment: .leading, verticalSpacing: 4) {
                     ForEach(lines, id: \.title) { l in

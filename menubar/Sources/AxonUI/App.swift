@@ -63,6 +63,7 @@ public final class Model: ObservableObject {
             try? await Task.sleep(for: .seconds(5))
             if !models.busy { await models.check() } // Ollama may have been opened, or a model pulled by hand
         }
+        await models.replace()
     }
     /// Kept, so that a download goes on by itself after a restart, but not after a pause.
     private var agreed: Bool {

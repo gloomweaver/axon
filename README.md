@@ -52,6 +52,9 @@ them. The menu bar shows the progress. You can pause at any time, and Axon goes 
 connection or a restart. Every file is checked before it is used, and Ollama checks its own. Models that are already in
 Ollama are used as they are.
 
+A new version of Axon can bring newer models. Axon keeps using the old ones while those download, tries each new one, and then
+deletes the one it replaces. It only deletes models that it downloaded itself.
+
 For the command line:
 
 ```bash

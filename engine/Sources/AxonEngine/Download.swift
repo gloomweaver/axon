@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 
@@ -21,6 +22,8 @@ struct Download: Sendable {
 
     let url: URL, file: URL, size: Int64, sha256: String
     var waits = Self.waits
+    /// Tries the finished file before it gets its name.
+    var test: (@Sendable (URL) async throws -> Void)?
     static func partial(_ file: URL) -> URL { file.appendingPathExtension("part") }
 
     func run(_ meter: Meter) async throws {
@@ -31,8 +34,9 @@ struct Download: Sendable {
         defer { close(fd) }
         for last in [false, true] {
             try await Self.retry(waits, meter) { try await fetch(fd, meter) }
-            if try hash(fd) == sha256 {
+            if try Self.sha256(fd) == sha256 {
                 fsync(fd)
+                try await test?(Self.partial(file))
                 guard rename(Self.partial(file).path, file.path) == 0 else { throw AxonError("Axon cannot write to \(file.path).") }
                 return
             }
@@ -78,7 +82,13 @@ struct Download: Sendable {
         }
     }
 
-    private func hash(_ fd: Int32) throws -> String {
+    static func sha256(of file: URL) -> String? {
+        let fd = open(file.path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        return try? sha256(fd)
+    }
+    private static func sha256(_ fd: Int32) throws -> String {
         lseek(fd, 0, SEEK_SET)
         let f = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
         var h = SHA256()
@@ -149,6 +159,39 @@ struct OllamaLibrary: Sendable {
         else { return nil }
         return Dictionary(models.compactMap { m in (m["name"] as? String).map { ($0, m["digest"] as? String ?? "") } }, uniquingKeysWith: { a, _ in a })
     }
+
+    private func ask(_ method: String, _ path: String, _ body: JSON) async throws -> JSON {
+        var r = URLRequest(url: url.appendingPathComponent(path))
+        r.httpMethod = method
+        r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, reply) = try await Self.session.data(for: r), j = try? JSONSerialization.jsonObject(with: data) as? JSON
+        guard (reply as? HTTPURLResponse)?.statusCode == 200 else { throw AxonError(j?["error"] as? String ?? "no answer") }
+        return j ?? [:]
+    }
+    func delete(_ name: String) async throws { _ = try await ask("DELETE", "api/delete", ["model": name]) }
+    /// One small question for each use: the model has to call a tool, or to say something about a picture.
+    func test(_ name: String, _ use: ModelSpec.Use) async throws {
+        var message: JSON = ["role": "user", "content": "Call the tool open_app with the name Notes."]
+        var body: JSON = ["model": name, "stream": false, "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 1024] as JSON]
+        if use == .seeing {
+            message = ["role": "user", "content": "What color is this picture?", "images": [Self.picture]]
+        } else {
+            let schema: JSON = ["type": "object", "properties": ["name": ["type": "string"]], "required": ["name"]]
+            body["tools"] = [["type": "function", "function": ["name": "open_app", "description": "Opens an app", "parameters": schema] as JSON] as JSON]
+        }
+        body["messages"] = [message]
+        body["think"] = use == .thinking && Config.think
+        let answer = try await ask("POST", "api/chat", body)["message"] as? JSON
+        let called = ((answer?["tool_calls"] as? [JSON])?.first?["function"] as? JSON)?["name"] as? String == "open_app"
+        guard use == .seeing ? (answer?["content"] as? String)?.trimmed.isEmpty == false : called else { throw AxonError("it gave no useful answer") }
+    }
+    /// A plain red square.
+    private static let picture: String = {
+        let n = 64
+        let c = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        c.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: n, height: n))
+        return NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!.base64EncodedString()
+    }()
 
     /// Ollama continues a partial download by itself, and stops when this connection closes.
     func pull(_ name: String, _ meter: Meter) async throws {
