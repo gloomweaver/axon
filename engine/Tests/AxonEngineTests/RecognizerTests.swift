@@ -97,6 +97,12 @@ private final class ScriptedEars: Ears {
 }
 private actor Shown { var all: [String] = []; func add(_ s: String) { all.append(s) } }
 
+@Test func aLongPhraseKeepsItsNewestWords() {
+    #expect(newest("open the notes") == "open the notes")
+    #expect(newest("one two three four", 9) == "…four")
+    #expect(newest("abcdefghij", 4) == "…ghij")
+}
+
 @Test func showsTheWordsWhileTheyAreSpoken() async throws {
     let words = ["Axon,", "open", "the", "notes"], shown = Shown(), (stream, sink) = AsyncStream.makeStream(of: String.self)
     let l = Listener(ears: ScriptedEars(), onLive: { sink.yield($0) }, transcribe: { pcm in words.prefix(1 + pcm.count / Embedder.chunk / 6).joined(separator: " ") })

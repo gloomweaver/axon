@@ -206,12 +206,19 @@ public final class Whisper: @unchecked Sendable {
     public func stop() { helper.stop() }
 }
 
+/// The end of a long phrase, from a whole word on, so that one line shows the newest words.
+func newest(_ text: String, _ length: Int = 55) -> String {
+    guard text.count > length else { return text }
+    let end = text.suffix(length)
+    return "…" + (end.firstIndex(of: " ").map { end[end.index(after: $0)...] } ?? end)
+}
+
 extension Engine {
     /// Connects a source of audio, normally the microphone, to the engine. Runs until the audio ends.
     public func listen<S: AsyncSequence>(to source: S, chime: Bool = true, transcribe: (@Sendable (PCM) async throws -> String)? = nil) async throws where S.Element == PCM {
         let recognizer = transcribe == nil ? try await startRecognizer(Config.speech, log: { log($0) }) : nil, apps = AppNames.installed()
         defer { recognizer?.stop(); hearing = nil; live = "" }
-        let show: @Sendable (String) -> Void = { t in Task { @MainActor [weak self] in self?.live = t } }
+        let show: @Sendable (String) -> Void = { t in Task { @MainActor [weak self] in self?.live = newest(t) } }
         let listener = Listener(
             ears: try ModelEars(), onLive: recognizer?.live == true ? show : nil,
             onState: { s in Task { @MainActor [weak self] in self?.hearing = s } },
