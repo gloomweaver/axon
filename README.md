@@ -179,6 +179,14 @@ For Cursor, put this in `~/.cursor/mcp.json`:
 - The first call opens Axon, and Axon does the work. So macOS asks for permissions for Axon, not for your editor.
 - One agent works at a time, and your own requests to Axon come first. After Command-Shift-Escape it asks before it goes on.
 
+### Apple's model instead of Ollama
+
+On macOS 27 with Apple Intelligence switched on, Axon can use the model built into macOS, for text and for screenshots.
+Choose it in the menu bar under Model, or set `AXON_MODEL=apple`. Nothing has to be downloaded for Axon.
+
+It holds 8,192 tokens at once, so Axon cuts long screens and drops old steps. Apple's safety filter can refuse harmless
+requests. Russian is not on Apple's list of supported languages.
+
 ### Sandboxes (optional)
 
 ```bash
@@ -221,7 +229,7 @@ Environment variables, all optional:
 
 | Name | Default | |
 | --- | --- | --- |
-| `AXON_MODEL` | `qwen3.5:9b` | Any Ollama model that can call tools |
+| `AXON_MODEL` | `qwen3.5:9b` | `apple` is the model built into macOS 27, or any Ollama model that can call tools |
 | `AXON_SPEECH` | `whisper` | `apple` uses the recognizer in macOS 26 and later, see below |
 | `AXON_THINK` | `0` | `1` lets the model think before each step, which is much slower and did not get more tasks right |
 | `AXON_VISION_MODEL` | `qwen3.5:9b` | Looks at windows that describe nothing to screen readers |
