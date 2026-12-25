@@ -39,7 +39,7 @@ You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory.
 
 ```bash
 brew install ollama whisper-cpp
-ollama pull qwen3.5:9b && ollama pull qwen2.5vl:7b
+ollama pull qwen3.5:9b
 ./setup.sh              # speech models and ONNX Runtime, about 700 MB
 menubar/build-app.sh    # makes menubar/dist/Axon.app
 ```
@@ -82,7 +82,7 @@ Environment variables, all optional:
 | --- | --- | --- |
 | `AXON_MODEL` | `qwen3.5:9b` | Any Ollama model that can call tools |
 | `AXON_THINK` | `0` | `1` lets the model think before each step, which is much slower and did not get more tasks right |
-| `AXON_VISION_MODEL` | `qwen2.5vl:7b` | Looks at windows that describe nothing to screen readers |
+| `AXON_VISION_MODEL` | `qwen3.5:9b` | Looks at windows that describe nothing to screen readers |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
 
