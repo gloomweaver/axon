@@ -3,6 +3,8 @@ import AxonEngine
 
 let usage = """
     axon [--target MODE] ["task"]    run one task, or start a prompt
+    axon --profile NAME ["task"]     the same, in a sandbox that sees only what the profile shares
+    axon profile ...                 make and change profiles, see: axon profile --help
     axon listen                      show what the microphone and the wake word hear, without recording
     axon mcp [--target MODE]         give a coding agent Axon's tools, over stdin and stdout
     axon vm init [--linux] [--force] build the sandbox image once
@@ -86,12 +88,15 @@ func line(_ prompt: String) async -> String? {
 }
 
 @MainActor func main() async throws {
+    if args.first == "profile" { return try await profileCommand(Array(args.dropFirst())) }
     if flag("--help") || flag("-h") { return print(usage) }
     let force = flag("--force"), window = flag("--window"), linux = flag("--linux")
     if args == ["listen"] { return try await listen() }
     if args.first == "vm" { return try await vm(args.dropFirst().first, force: force, window: window, linux: linux) }
     let mcp = args.first == "mcp"
-    let name = try option("--target") ?? option("-t") ?? (mcp ? "vm_macos" : "host_current")
+    let profile = try option("--profile"), target = try option("--target") ?? option("-t")
+    if profile != nil, target != nil { throw AxonError("A profile has its own target, so leave out --target.") }
+    let name = target ?? (mcp ? "vm_macos" : "host_current")
     guard let mode = Mode.parse(name) else { throw AxonError("Unknown target \(name). Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).") }
     if mcp {
         guard args == ["mcp"] else { throw AxonError(usage) }
@@ -118,6 +123,7 @@ func line(_ prompt: String) async -> String? {
         }
     }
     stop.resume()
+    if let profile { try await engine.setProfile(profile) }
     if !args.isEmpty {
         do {
             print(try await engine.run(args.joined(separator: " ")))

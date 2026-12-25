@@ -11,23 +11,40 @@ public struct VMInfo: Decodable {
 }
 public func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
+/// What a VM gets beyond the usual workspace folder.
+public struct VMExtras: Sendable {
+    /// Folders in Tart's form, NAME:PATH or NAME:PATH:ro.
+    public var shares: [String] = []
+    /// Reach the guest over a virtual socket instead of the network.
+    public var viaSocket = false
+    /// Connect the guest's network cable to nothing but Cable. Only the virtual socket is left, so nothing in the guest can go around it.
+    public var offline = false
+    public init() {}
+}
+
 public final class Tart: @unchecked Sendable {
     /// Runs `tart` with these arguments. Tests pass a fake.
     public typealias Runner = @Sendable ([String], Data?) async throws -> RunResult
     private let run: Runner
     let state: URL
     private let lock = NSLock()
-    private var booted: [String: Process] = [:]
+    private var booted: [String: Process] = [:], cables: [String: FileHandle] = [:]
 
     public init(state: URL = Config.state, run: @escaping Runner = { try await Programs.run("tart", $0, input: $1) }) { self.run = run; self.state = state }
 
-    public static func runArgs(_ name: String, headless: Bool, share: String? = nil, suspendable: Bool = true, vnc: Bool = true) -> [String] {
+    /// The same Tart, with its logs and other files in this folder.
+    func keeping(in folder: URL) -> Tart { Tart(state: folder, run: run) }
+
+    public static func runArgs(_ name: String, headless: Bool, share: String? = nil, suspendable: Bool = true, vnc: Bool = true, extras: VMExtras = VMExtras()) -> [String] {
         // Clipboard and audio sharing are off: both would link the sandbox to the host.
         var a = ["run", name, "--no-clipboard", "--no-audio"]
         if suspendable { a.append("--suspendable") }
         // The VNC server listens on this Mac only and lets Peek show a headless VM.
         if headless { a += ["--no-graphics"] + (vnc ? ["--vnc-experimental"] : []) }
         if let share { a.append("--dir=workspace:\(share)") }
+        a += extras.shares.map { "--dir=\($0)" }
+        if extras.viaSocket { a += ["--vsock-socket", "\(relayPort)"] }
+        if extras.offline { a += ["--net-fd", "0"] }
         return a
     }
 
@@ -53,8 +70,8 @@ public final class Tart: @unchecked Sendable {
     }
     /// The arguments for an SSH connection into a running guest. `tart exec` drops a connection after about 200 separate writes
     /// to it, which is seconds of moving a mouse, so anything that stays open goes this way. Both keys travel through Tart.
-    public func ssh(_ name: String, shell: String = "/bin/zsh") async throws -> [String] {
-        let key = Config.state.appendingPathComponent("guest-key"), hosts = Config.state.appendingPathComponent("\(name).known-hosts")
+    public func ssh(_ name: String, shell: String = "/bin/zsh", viaSocket: Bool = false) async throws -> [String] {
+        let key = Config.state.appendingPathComponent("guest-key"), hosts = state.appendingPathComponent("\(name).known-hosts")
         if !FileManager.default.fileExists(atPath: key.path) {
             try FileManager.default.createDirectory(at: Config.state, withIntermediateDirectories: true)
             let p = Process()
@@ -71,14 +88,27 @@ public final class Tart: @unchecked Sendable {
             whoami; cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub
             """, shell: shell
         ).split(separator: "\n").map(String.init)
-        let ip = try await ok(["ip", "--wait", "30", name]).trimmed
+        if viaSocket { try await startRelay(name, shell) }
+        let ip = viaSocket ? name : try await ok(["ip", "--wait", "30", name]).trimmed
         guard out.count == 2, !ip.isEmpty else { throw AxonError("Could not set up the connection to \(name).") }
         try "\(name) \(out[1])\n".write(to: hosts, atomically: true, encoding: .utf8)
-        let options = [
+        var options = [
             "IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "StrictHostKeyChecking=yes", "HostKeyAlias=\(name)", "UserKnownHostsFile=\"\(hosts.path)\"",
             "GlobalKnownHostsFile=/dev/null", "ConnectTimeout=10", "ServerAliveInterval=15", "LogLevel=ERROR",
         ]
+        if viaSocket { options.append("ProxyCommand=/usr/bin/nc -U \(shellQuote(Self.home.appendingPathComponent("vms/\(name)/vsock-\(Self.relayPort).sock").path))") }
         return ["-F", "/dev/null", "-T", "-i", key.path] + options.flatMap { ["-o", $0] } + ["\(out[0])@\(ip)"]
+    }
+    static let relayPort = 7392
+    private static let home = URL(fileURLWithPath: env("TART_HOME", NSHomeDirectory() + "/.tart"))
+    /// Leads the virtual socket to the guest's own SSH server.
+    private func startRelay(_ name: String, _ shell: String) async throws {
+        if name.contains("linux") {
+            try await guest(name, "(nohup socat VSOCK-LISTEN:\(Self.relayPort),fork TCP:127.0.0.1:22 >/dev/null 2>&1 &)", shell: shell)
+        } else {
+            try await guest(
+                name, "cat > /tmp/axon-relay && chmod 755 /tmp/axon-relay && (nohup /tmp/axon-relay \(Self.relayPort) 22 >/dev/null 2>&1 &)", input: Data(contentsOf: Config.relay), shell: shell)
+        }
     }
     public func waitForGuest(_ name: String, seconds: Double = 180) async throws {
         let end = Date(timeIntervalSinceNow: seconds)
@@ -109,7 +139,7 @@ public final class Tart: @unchecked Sendable {
     public func vncURL(_ name: String) -> String? { log(name).match(#"vnc://\S+?(?=\.{3}|\s|$)"#)?[0] }
 
     /// Starts the VM in its own process, so it outlives Axon.
-    public func boot(_ name: String, headless: Bool, share: URL? = nil, suspendable: Bool = true, vnc: Bool = true) async throws {
+    public func boot(_ name: String, headless: Bool, share: URL? = nil, suspendable: Bool = true, vnc: Bool = true, extras: VMExtras = VMExtras()) async throws {
         // Apple allows two macOS guests at a time. Fail early with a clear reason. Linux guests do not count.
         let running = try await list().filter { $0.running && $0.name != name && !$0.name.contains("linux") }
         if running.count >= 2, !name.contains("linux") { throw AxonError("Two VMs are already running (\(running.map(\.name).joined(separator: ", "))). macOS allows no more.") }
@@ -118,10 +148,15 @@ public final class Tart: @unchecked Sendable {
         FileManager.default.createFile(atPath: logURL(name).path, contents: Data(), attributes: [.posixPermissions: 0o600])
         let out = try FileHandle(forWritingTo: logURL(name)), p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
-        p.arguments = [try Programs.path("tart")] + Self.runArgs(name, headless: headless, share: share?.path, suspendable: suspendable, vnc: vnc)
-        p.standardInput = FileHandle.nullDevice; p.standardOutput = out; p.standardError = out
+        p.arguments = [try Programs.path("tart")] + Self.runArgs(name, headless: headless, share: share?.path, suspendable: suspendable, vnc: vnc, extras: extras)
+        p.standardInput = extras.offline ? try unplugged(name) : FileHandle.nullDevice; p.standardOutput = out; p.standardError = out
         try p.run()
         lock.withLock { booted[name] = p }
+    }
+    private func unplugged(_ name: String) throws -> FileHandle {
+        let c = try Cable.plug()
+        lock.withLock { cables[name] = c.ours }
+        return c.guest
     }
 }
 

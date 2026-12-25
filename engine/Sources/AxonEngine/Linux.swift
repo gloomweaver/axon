@@ -8,7 +8,9 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
     @MainActor public var screen = CGSize(width: 2880, height: 1800)
     @MainActor public var onAttach: (XpraClient) -> Void = { _ in }
     @MainActor private var viewer: XpraClient?
-    private var ssh: [String] = []
+    /// Set before the VM starts.
+    var extras = VMExtras()
+    private(set) var ssh: [String] = []
     private let browsing = BrowserTools.State()
     /// Stopping the VM would close these windows and lose unsaved work.
     @MainActor public var inUse: Bool { windows != nil && viewer?.hasWindows == true }
@@ -22,13 +24,13 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
             try await tart.ok(["clone", base, session])
         }
         // Tart cannot suspend Linux guests, so this one stops and boots in a few seconds instead.
-        if try await tart.info(session)?.running != true { try await tart.boot(session, headless: true, share: workspace, suspendable: false, vnc: false) }
+        if try await tart.info(session)?.running != true { try await tart.boot(session, headless: true, share: workspace, suspendable: false, vnc: false, extras: extras) }
         try await tart.waitForGuest(session)
         try await tart.guest(
             session,
             "for i in $(seq 150); do [ -S /run/user/1000/xpra/100/socket ] && DISPLAY=:100 xwininfo -root >/dev/null 2>&1 && exit 0; sleep 0.2; done; journalctl _UID=1000 -t xpra --no-pager | tail -5; exit 1",
             shell: "/bin/bash")
-        ssh = try await tart.ssh(session, shell: "/bin/bash")
+        ssh = try await tart.ssh(session, shell: "/bin/bash", viaSocket: extras.viaSocket)
     }
     /// Connects the windows. A new connection replaces an older one.
     @MainActor @discardableResult
@@ -47,7 +49,7 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
         viewer = v
         return v
     }
-    @MainActor private func detach() { if let v = viewer { v.stop(); windows?.ended("Closed.") }; viewer = nil }
+    @MainActor func detach() { if let v = viewer { v.stop(); windows?.ended("Closed.") }; viewer = nil }
     public func connect() async throws -> ToolClient {
         try await boot()
         try await attach()
