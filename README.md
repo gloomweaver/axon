@@ -39,8 +39,7 @@ You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory.
 
 ```bash
 brew install ollama whisper-cpp
-ollama pull qwen3:8b && ollama pull qwen2.5vl:7b
-./setup.sh              # speech models and ONNX Runtime, about 700 MB
+./setup.sh              # ONNX Runtime, about 40 MB
 menubar/build-app.sh    # makes menubar/dist/Axon.app
 ```
 
@@ -48,11 +47,17 @@ Move `Axon.app` to Applications and open it. macOS asks for the Microphone, for 
 Mac's own sound), and for Accessibility. Quit Axon and open it again once all are allowed. For windows that describe nothing to screen readers, also add Axon under System Settings, Privacy &
 Security, Screen Recording. The app is signed only for this Mac, so a rebuilt copy needs the permissions again.
 
+Open Ollama too. When Axon first starts, it shows the size of its models, about 12 GB in all, and asks before it downloads
+them. The menu bar shows the progress. You can pause at any time, and Axon goes on where it stopped, also after a lost
+connection or a restart. Every file is checked before it is used, and Ollama checks its own. Models that are already in
+Ollama are used as they are.
+
 For the command line:
 
 ```bash
 ln -s /Applications/Axon.app/Contents/Helpers/axon /usr/local/bin/axon
 axon --target vm "Use the Calculator to work out 61 times 3"
+axon models             # what is here and what is missing; "axon models download" fetches it
 ```
 
 ### Sandboxes (optional)
@@ -95,6 +100,9 @@ Environment variables, all optional:
 | `engine/` | The agent loop, speech, sandboxes, and the `axon` command |
 | `menubar/` | The app, the logo, Peek, and the Linux windows |
 | `wakeword/` | Trains the "Axon" wake word |
+
+The models, with their addresses, sizes, checksums and licenses, are in
+[ModelList.swift](engine/Sources/AxonEngine/ModelList.swift).
 
 ```bash
 ./test.sh engine        # unit tests, also for daemon and menubar

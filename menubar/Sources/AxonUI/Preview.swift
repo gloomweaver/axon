@@ -1,4 +1,5 @@
 import AppKit
+import AxonEngine
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -36,6 +37,16 @@ public enum Preview {
     }
     static func image(_ v: some View, scale: CGFloat) -> CGImage? { let r = ImageRenderer(content: v); r.scale = scale; return r.cgImage }
 
+    /// Also draws buttons, which ImageRenderer leaves out.
+    static func drawn(_ v: some View) -> CGImage? {
+        let h = NSHostingView(rootView: v), w = NSWindow(contentRect: NSRect(origin: .zero, size: h.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+        w.contentView = h
+        h.layoutSubtreeIfNeeded()
+        guard let b = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return nil }
+        h.cacheDisplay(in: h.bounds, to: b)
+        return b.cgImage
+    }
+
     /// `papers` are wallpaper files, light first and then dark.
     public static func write(to dir: URL, papers: [String]) {
         let p: [(NSImage?, Bool)] = [false, true].enumerated().map { i, dark in (i < papers.count ? NSImage(contentsOfFile: papers[i]) : nil, dark) }
@@ -46,6 +57,8 @@ public enum Preview {
             CGImageDestinationFinalize(d)
         }
         save([1.42].compactMap { image(Sheet(papers: p, t: $0), scale: 2) }, "states.png", .png)
+        let store = ModelStore(ModelSpec.list, missing: true)
+        save([drawn(ModelsCard(store: store) { _ in }.padding(20))].compactMap { $0 }, "models.png", .png)
         save((0..<112).compactMap { image(Sheet(papers: p, t: 0.5 + Double($0) * 0.04), scale: 1) }, "states.gif", .gif)
     }
 }

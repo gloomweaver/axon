@@ -4,6 +4,7 @@ import AxonEngine
 let usage = """
     axon [--target MODE] ["task"]    run one task, or start a prompt
     axon listen                      show what the microphone and the wake word hear, without recording
+    axon models [download]           show the models Axon needs, or download the missing ones
     axon vm init [--linux] [--force] build the sandbox image once
     axon vm start [--window]         start the macOS sandbox, optionally with its own window
     axon vm suspend|reset|delete|status|peek
@@ -73,6 +74,33 @@ func listen() async throws {
     }
 }
 
+@MainActor func models(download: Bool) async throws {
+    let store = ModelStore()
+    await store.check()
+    for s in store.specs {
+        let state =
+            switch store.states[s.name] {
+            case .ready: "ready";
+            case .missing: s.optional ? "missing, optional" : "missing";
+            default: "unknown"
+            }
+        print("\(s.name.padding(toLength: 30, withPad: " ", startingAt: 0)) \(ModelStore.amount(s.size))  \(s.license), \(state)")
+    }
+    if let p = store.problem { print(p) }
+    if store.missing.isEmpty { return }
+    print("To download: \(ModelStore.amount(store.total - store.done)). Free on this Mac: \(ModelStore.amount(store.freeSpace)).")
+    guard download else { return }
+    store.download()
+    var shown = ""
+    while store.busy {
+        let now = "\(store.current ?? "")  \(ModelStore.amount(store.done)) of \(ModelStore.amount(store.total))"
+        if now != shown { print(now); shown = now }
+        try await Task.sleep(for: .milliseconds(500))
+    }
+    if let p = store.problem { throw AxonError(p) }
+    print("All models are here.")
+}
+
 /// Reads a line without blocking the main thread, which the tools need.
 func line(_ prompt: String) async -> String? {
     await withCheckedContinuation { k in
@@ -86,6 +114,7 @@ func line(_ prompt: String) async -> String? {
     if flag("--help") || flag("-h") { return print(usage) }
     let force = flag("--force"), window = flag("--window"), linux = flag("--linux")
     if args == ["listen"] { return try await listen() }
+    if args == ["models"] || args == ["models", "download"] { return try await models(download: args.count == 2) }
     if args.first == "vm" { return try await vm(args.dropFirst().first, force: force, window: window, linux: linux) }
     let name = try option("--target") ?? option("-t") ?? "host_current"
     guard let mode = Mode.parse(name) else { throw AxonError("Unknown target \(name). Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).") }
