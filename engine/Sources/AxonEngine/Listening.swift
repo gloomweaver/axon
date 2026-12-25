@@ -9,7 +9,7 @@ public protocol Ears: AnyObject {
 }
 public final class ModelEars: Ears {
     private let word: WakeWord, detector: VoiceDetector
-    public init() throws { word = try WakeWord(); detector = try VoiceDetector() }
+    public init(_ head: WakeHead? = nil) throws { word = try WakeWord(head); detector = try VoiceDetector() }
     public func wake(_ c: PCM) throws -> Float { try word.push(c) }
     public func voice(_ c: PCM) throws -> Float { try detector.push(c) }
     public func reset() { word.reset(); detector.reset() }
@@ -27,10 +27,10 @@ public func afterName(_ text: String) -> String? {
 }
 
 /// Turns a stream of 80 ms chunks into commands. The wake model only opens the gate: the transcript must
-/// also start with "Axon", so a false trigger is dropped.
+/// also start with the phrase, so a false trigger is dropped.
 public actor Listener {
     private enum State { case asleep, hearing, waiting }
-    private let ears: Ears, transcribe: @Sendable (PCM) async throws -> String
+    private let ears: Ears, phrase: WakePhrase, transcribe: @Sendable (PCM) async throws -> String
     private let threshold: Float = 0.5, silence = 9, followUpChunks = 80, preRoll = 20, longest = 190
     private var ring: [PCM] = [], speech: [PCM] = [], state = State.asleep, named = false, quiet = 0, waited = 0
     private var dictating = false
@@ -39,10 +39,11 @@ public actor Listener {
     private var reported: Status?
 
     public init(
-        ears: Ears, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
+        ears: Ears, phrase: WakePhrase = .axon, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {},
+        onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
         transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.onState = onState; self.onWake = onWake; self.onText = onText; self.transcribe = transcribe
+        self.ears = ears; self.phrase = phrase; self.onState = onState; self.onWake = onWake; self.onText = onText; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -90,7 +91,7 @@ public actor Listener {
         if quiet < silence, speech.count < longest { return nil }
         let text = try await transcribe(speech.flatMap { $0 }).trimmed
         speech = []; quiet = 0
-        guard afterName(text) != nil else { return nil }
+        guard phrase.after(text) != nil else { return nil }
         onWake()
         named = true
         return try await finish(text)
@@ -98,7 +99,7 @@ public actor Listener {
 
     private func finish(_ known: String? = nil) async throws -> Heard? {
         let wasNamed = named, text = if let known { known } else { try await transcribe(speech.flatMap { $0 }).trimmed }
-        let rest = afterName(text)
+        let rest = phrase.after(text)
         onText(text, !wasNamed || rest != nil)
         if wasNamed, rest == nil { sleep(); return nil }
         let said = rest ?? text
@@ -121,7 +122,13 @@ public actor Listener {
 
 /// Keeps whisper loaded in a local server, so each request only pays for inference.
 public final class Whisper: @unchecked Sendable {
-    private let helper: Helper, url: URL
+    private let helper: Helper, url: URL, lock = NSLock()
+    private var name = WakePhrase.axon
+    /// The phrase to expect. Its spelling guides whisper, and app names here make it hear the name in noise.
+    public var phrase: WakePhrase {
+        get { lock.withLock { name } }
+        set { lock.withLock { name = newValue } }
+    }
     private init(_ h: Helper, _ u: URL) { helper = h; url = u }
 
     public static func start() async throws -> Whisper {
@@ -146,8 +153,6 @@ public final class Whisper: @unchecked Sendable {
         return Int(UInt16(bigEndian: a.sin_port))
     }
 
-    /// Teaches whisper how the name is spelled. App names here make it hear the name in noise.
-    static let prompt = "Axon."
     /// The languages this Mac is set up for, in whisper's codes.
     static let languages: Set<String> = {
         let sources = TISCreateInputSourceList([kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout as String] as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] ?? []
@@ -156,11 +161,13 @@ public final class Whisper: @unchecked Sendable {
         }
         return Set((["en"] + Locale.preferredLanguages + typed).map { String($0.prefix { $0 != "-" }) })
     }()
-    /// Whisper guesses the language, and for one short word it often guesses wrong. A language nobody uses here is read again as English.
+    /// Whisper guesses the language, and for one short word it often guesses wrong. A language nobody uses here is read again
+    /// in the language of the phrase, which is English unless its letters say otherwise.
     public func transcribe(_ pcm: PCM) async throws -> String {
         let (text, language) = try await transcribe(pcm, "auto")
         let code = Self.codes[language] ?? language
-        return language.isEmpty || Self.languages.contains(code) ? text : try await transcribe(pcm, "en").0
+        let own = phrase.language
+        return language.isEmpty || code == own || Self.languages.contains(code) ? text : try await transcribe(pcm, own).0
     }
     /// Whisper answers with English names.
     private static let codes: [String: String] = Dictionary(
@@ -169,7 +176,7 @@ public final class Whisper: @unchecked Sendable {
     private func transcribe(_ pcm: PCM, _ language: String) async throws -> (String, String) {
         let b = "axon-\(UUID().uuidString)"
         var body = Data()
-        for (k, v) in [("response_format", "verbose_json"), ("temperature", "0"), ("language", language), ("prompt", Self.prompt)] {
+        for (k, v) in [("response_format", "verbose_json"), ("temperature", "0"), ("language", language), ("prompt", phrase.text + ".")] {
             body += Data("--\(b)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n".utf8)
         }
         body += Data("--\(b)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8) + Wav.encode(pcm) + Data("\r\n--\(b)--\r\n".utf8)
@@ -189,20 +196,41 @@ extension Engine {
     /// Connects a source of audio, normally the microphone, to the engine. Runs until the audio ends.
     public func listen<S: AsyncSequence>(to source: S, chime: Bool = true, transcribe: (@Sendable (PCM) async throws -> String)? = nil) async throws where S.Element == PCM {
         let whisper = transcribe == nil ? try await Whisper.start() : nil
-        defer { whisper?.stop(); hearing = nil }
-        let listener = Listener(
-            ears: try ModelEars(), onState: { s in Task { @MainActor [weak self] in self?.hearing = s } },
-            onWake: { if chime { Task { @MainActor in NSSound(named: "Tink")?.play() } } },
-            onText: { t, named in
-                Task { @MainActor [weak self] in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
-            },
-            transcribe: transcribe ?? { try await whisper!.transcribe($0) })
-        onPanic = { Task { await listener.sleep() } }
-        onDictate = { Task { await listener.toggleDictation() } }
+        let recognize = transcribe ?? { try await whisper!.transcribe($0) }
+        func listener(_ v: Voice) throws -> Listener {
+            whisper?.phrase = v.phrase
+            let l = Listener(
+                ears: try ModelEars(v.head), phrase: v.phrase, onState: { s in Task { @MainActor [weak self] in self?.hearing = s } },
+                onWake: { if chime { Task { @MainActor in NSSound(named: "Tink")?.play() } } },
+                onText: { t, named in
+                    Task { @MainActor [weak self] in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"\(v.phrase.text)\" in: \(t)" }
+                },
+                transcribe: recognize)
+            onPanic = { Task { await l.sleep() } }
+            onDictate = { Task { await l.toggleDictation() } }
+            return l
+        }
+        var current = voice, ears = try listener(current)
+        speech = { pcm, phrase in
+            whisper?.phrase = phrase
+            return try await recognize(pcm)
+        }
+        defer { whisper?.stop(); hearing = nil; speech = nil }
         for try await chunk in source {
-            if muted { if hearing != nil { await listener.sleep() }; continue }
+            if muted { if hearing != nil { await ears.sleep() }; continue }
+            if let tap {
+                if hearing != nil { await ears.sleep() }
+                await tap(chunk)
+                continue
+            }
+            // The setup of a phrase changes what whisper expects.
+            if let whisper, whisper.phrase != current.phrase { whisper.phrase = current.phrase }
+            if voice.id != current.id {
+                await ears.sleep()
+                do { ears = try listener(voice); current = voice } catch { fail(error); voice = current }
+            }
             let heard: Heard?
-            do { heard = try await listener.push(chunk) } catch { fail(error); await listener.sleep(); continue }
+            do { heard = try await ears.push(chunk) } catch { fail(error); await ears.sleep(); continue }
             switch heard {
             case nil: continue
             case .dictation(let text): do { try await dictate(text) } catch { fail(error) }
@@ -213,8 +241,9 @@ extension Engine {
                     continue
                 }
                 // Not awaited, so that "Axon, stop" is still heard while the task runs.
+                let l = ears
                 Task {
-                    _ = try? await run(text); if !muted { await listener.followUp() }
+                    _ = try? await run(text); if !muted { await l.followUp() }
                 }
             }
         }

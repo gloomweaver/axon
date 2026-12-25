@@ -61,16 +61,22 @@ public final class Embedder {
 
 public final class WakeWord {
     public static let window = 16
-    private let embedder: Embedder, head: Model
+    private let embedder: Embedder, head: ([Float]) throws -> Float
     private var recent: [[Float]] = []
-    public init(_ file: URL = Config.modelFile("axon.onnx")) throws { embedder = try Embedder(); head = try Model(file) }
+    /// Without a trained head this hears "Axon".
+    public init(_ trained: WakeHead? = nil) throws {
+        embedder = try Embedder()
+        if let trained { head = { trained($0)[0] }; return }
+        let model = try Model(Config.modelFile("axon.onnx"))
+        head = { try model.run([(nil, .floats($0, [1, Int64(Self.window), 96]))], sizes: [8])[0][0] }
+    }
     public func reset() { recent = []; embedder.reset() }
     /// How sure the model is, from 0 to 1, that the wake word just ended.
     public func push(_ c: PCM) throws -> Float {
         recent.append(try embedder.push(c))
         if recent.count > Self.window { recent.removeFirst() }
         if recent.count < Self.window { return 0 }
-        return try head.run([(nil, .floats(recent.flatMap { $0 }, [1, Int64(Self.window), 96]))], sizes: [8])[0][0]
+        return try head(recent.flatMap { $0 })
     }
 }
 
