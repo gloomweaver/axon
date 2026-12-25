@@ -50,7 +50,7 @@ struct AxonApp: App {
     @ObservedObject var model = Delegate.model
     var body: some SwiftUI.Scene {
         MenuBarExtra {
-            MenuView(model: model, peek: { Delegate.panels?.openPeek() }, reasoning: { Delegate.panels?.openTrail() })
+            MenuView(model: model, peek: { Delegate.panels?.openPeek(oneWindow: $0) }, reasoning: { Delegate.panels?.openTrail() })
         } label: {
             Image(nsImage: Preview.menuBar(model.mood))
         }

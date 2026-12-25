@@ -4,7 +4,7 @@ import Network
 
 /// A small VNC viewer for the sandbox's local, password-protected server.
 public final class VNCClient {
-    public private(set) var size = CGSize.zero
+    public internal(set) var size = CGSize.zero
     public var onFrame: ((CGImage) -> Void)?
     public var onEnd: ((String) -> Void)?
     private let connection: NWConnection
@@ -165,6 +165,15 @@ public final class VNCClient {
 public final class PeekView: NSView {
     private let client: VNCClient
     private var held: NSEvent.ModifierFlags = []
+    /// The part of the screen to show, from the top left. The whole screen is 0, 0, 1, 1.
+    public var part = CGRect(x: 0, y: 0, width: 1, height: 1) {
+        didSet {
+            // Core Animation counts from the bottom. Without this it would also slide to the new place.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer?.contentsRect = CGRect(x: part.minX, y: 1 - part.maxY, width: part.width, height: part.height)
+            CATransaction.commit()
+        }
+    }
     public init(client: VNCClient) {
         self.client = client
         super.init(frame: .zero)
@@ -178,10 +187,14 @@ public final class PeekView: NSView {
     public override func acceptsFirstMouse(for: NSEvent?) -> Bool { true }
 
     private func send(_ e: NSEvent, _ buttons: UInt8) {
-        let s = client.size
-        guard s.width > 0 else { return }
-        let k = min(bounds.width / s.width, bounds.height / s.height), p = convert(e.locationInWindow, from: nil)
-        client.pointer(CGPoint(x: (p.x - (bounds.width - s.width * k) / 2) / k, y: (bounds.height - p.y - (bounds.height - s.height * k) / 2) / k), buttons: buttons)
+        guard client.size.width > 0 else { return }
+        client.pointer(place(convert(e.locationInWindow, from: nil)), buttons: buttons)
+    }
+    /// The point of the sandbox's screen under a point of this view.
+    func place(_ p: CGPoint) -> CGPoint {
+        let all = client.size, s = CGSize(width: all.width * part.width, height: all.height * part.height), k = min(bounds.width / s.width, bounds.height / s.height)
+        return CGPoint(
+            x: all.width * part.minX + (p.x - (bounds.width - s.width * k) / 2) / k, y: all.height * part.minY + (bounds.height - p.y - (bounds.height - s.height * k) / 2) / k)
     }
     public override func mouseDown(with e: NSEvent) { window?.makeFirstResponder(self); send(e, 1) }
     public override func mouseDragged(with e: NSEvent) { send(e, 1) }

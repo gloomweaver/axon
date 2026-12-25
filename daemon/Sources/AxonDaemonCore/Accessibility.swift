@@ -193,6 +193,15 @@ public enum Apps {
         return languages.flatMap { names(NSDictionary(contentsOf: dir.appendingPathComponent("\($0)/InfoPlist.strings"))) }
     }
 
+    /// Where the app's active window is, as x, y, width and height from the top left, in parts of the main display.
+    static func window(of pid: pid_t) -> [Double]? {
+        let app = AXUIElementCreateApplication(pid), all = CGDisplayBounds(CGMainDisplayID())
+        guard all.width > 0, all.height > 0, let w = LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute),
+            let f = LiveElement.frame(w)?.intersection(all), f.width > 1, f.height > 1
+        else { return nil }
+        return [f.minX / all.width, f.minY / all.height, f.width / all.width, f.height / all.height].map { Double($0) }
+    }
+
     /// Setting AXFrontmost works from a background process, unlike cooperative activation.
     @discardableResult
     public static func bringToFront(_ pid: pid_t, timeout: TimeInterval = 2) -> Bool {
