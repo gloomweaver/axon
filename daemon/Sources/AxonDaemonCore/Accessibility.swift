@@ -176,6 +176,14 @@ public enum Apps {
         return all.map { a in (a, Double(distance(sound(n), sound(a)) + distance(Array(n), Array(a.lowercased()))) / Double(max(n.count, a.count))) }
             .filter { $0.1 <= 0.65 }.sorted { $0.1 < $1.1 }.prefix(3).map(\.0)
     }
+    /// Where the app's active window is, as x, y, width and height from the top left, in parts of the main display.
+    static func window(of pid: pid_t) -> [Double]? {
+        let app = AXUIElementCreateApplication(pid), all = CGDisplayBounds(CGMainDisplayID())
+        guard let w = LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute), let f = LiveElement.frame(w)?.intersection(all),
+            f.width > 1, f.height > 1
+        else { return nil }
+        return [f.minX / all.width, f.minY / all.height, f.width / all.width, f.height / all.height].map { Double($0) }
+    }
     public static func bringToFront(_ pid: pid_t, timeout: TimeInterval = 2) -> Bool {
         if frontmost()?.pid == pid { return true }
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)

@@ -136,7 +136,9 @@ public final class AxonTools: ToolProvider {
             return .text(try locked { try ax.moveWindow(pid: pid_t(pid), from: CGRect(x: f[0], y: f[1], width: f[2], height: f[3]), to: CGPoint(x: t[0], y: t[1])) })
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
-            return .text(a.name, structured: a.json)
+            var about = a.json
+            about["window"] = Apps.window(of: a.pid)
+            return .text(a.name, structured: about)
         default: return nil
         }
     }

@@ -1,4 +1,5 @@
 // axon-vnc URL STEP...   where STEP is: wait MS | shot FILE | click X Y | move X Y | drag X Y X Y | keys TEXT | chord cmd+shift+escape | peekclick X Y | peekkeys TEXT
+// peekpart X Y W H shows only that part of the screen (0 to 1) and peekshot FILE saves what the view shows.
 // record FILE starts a 15 frames per second video that ends with the last step. It needs ffmpeg.
 // The peek steps go through the Peek window's own view, in a window that is never shown.
 import AppKit
@@ -79,6 +80,16 @@ while !steps.isEmpty {
                 t == .keyDown ? peek.1.keyDown(with: e) : peek.1.keyUp(with: e); pause(0.03)
             }
         }
+    case "peekpart": (peek.1).part = CGRect(x: Double(next())!, y: Double(next())!, width: Double(next())!, height: Double(next())!)
+    case "peekshot":
+        let v = peek.1,
+            r = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 1120, pixelsHigh: 700, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                bitsPerPixel: 0)!
+        pause(0.3)
+        let g = NSGraphicsContext(bitmapImageRep: r)!.cgContext
+        g.scaleBy(x: 2, y: 2); v.layer!.render(in: g)
+        try r.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: next()))
     case "keys": for c in next().unicodeScalars { client.key(c.value, down: true); client.key(c.value, down: false); pause(0.03) }
     case "chord":
         let ks = next().split(separator: "+").map { names[String($0)] ?? $0.unicodeScalars.first!.value }
