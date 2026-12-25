@@ -109,15 +109,18 @@ final class Agent {
         return out.text
     }
 
-    /// A number in the answer that is in no request, screen or tool result. Small models work sums out themselves, and get them wrong.
+    /// The first new number in the answer when no screen or tool result shows any of them. Small models work sums out themselves, and get them wrong.
+    /// One that was seen is enough: a right answer may also name a step on the way, which the screen no longer shows.
     private func unseenNumber(in answer: String) -> String? {
         func numbers(_ s: String) -> [String] {
             let s = s.replacing(#"\[\d+\]|(?<=\d),(?=\d{3})"#, with: "") // ids, and the comma in 1,234
             return (try? NSRegularExpression(pattern: #"\d+(?:[.,]\d+)?"#).matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }) ?? []
         }
         guard history.contains(where: { $0.role == "tool" }) else { return nil }
-        let seen = Set(history.filter { $0.role != "assistant" }.flatMap { numbers($0.content) + numbers($0.tree ?? "") })
-        return numbers(answer).first { !seen.contains($0) }
+        let asked = Set(history.filter { $0.role == "user" }.flatMap { numbers($0.content) })
+        let seen = Set(history.filter { $0.role == "tool" }.flatMap { numbers($0.content) + numbers($0.tree ?? "") })
+        let new = numbers(answer).filter { !asked.contains($0) }
+        return new.contains(where: seen.contains) ? nil : new.first
     }
 
     /// Old trees are stale and large, so only the newest one stays in the prompt.
