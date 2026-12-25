@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Appends one line per real event, so tests can check effects without trusting the accessibility tree.
 let logPath = "/tmp/axon-testapp.log"
@@ -72,6 +73,26 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
 }
 if CommandLine.arguments.contains("--stub-model") { StubModel.run() }
+/// Opens a floating panel on Option+Space, as launchers do.
+@MainActor enum Launcher {
+    static let panel = NSPanel(contentRect: NSRect(x: 420, y: 420, width: 600, height: 60), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    static func run() -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        panel.level = .floating; panel.backgroundColor = .systemOrange; panel.hidesOnDeactivate = false
+        var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)), key: EventHotKeyRef?
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, _ in
+                MainActor.assumeIsolated { Launcher.panel.isVisible ? Launcher.panel.orderOut(nil) : Launcher.panel.orderFrontRegardless() }
+                return noErr
+            }, 1, &kind, nil, nil)
+        RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 1, id: 1), GetApplicationEventTarget(), 0, &key)
+        app.run()
+        exit(0)
+    }
+}
+if CommandLine.arguments.contains("--launcher") { MainActor.assumeIsolated { Launcher.run() } }
 let app = NSApplication.shared
 let delegate = Delegate()
 app.delegate = delegate
