@@ -39,7 +39,9 @@ struct ScreenDiff {
                 seen[id, default: 0] += 1
                 return seen[id] == 1 ? Line(key: id, text: text, isElement: true) : nil
             }
-            let name = text.range(of: " value=\"").map { String(text[..<$0.lowerBound]) } ?? text
+            // A window with a new title is still the same window.
+            let heading = ["Window", "Other windows"].first { text.hasPrefix("\($0) \"") || text.hasPrefix("\($0):") }
+            let name = heading ?? text.range(of: " value=\"").map { String(text[..<$0.lowerBound]) } ?? text
             seen[name, default: 0] += 1
             return Line(key: "\(name)|\(seen[name]!)", text: text, isElement: false)
         }
@@ -102,7 +104,7 @@ struct ScreenFeed {
         defer { last = s }
         if !full, let last, !last.empty, !s.empty, last.samePlace(as: s) {
             let d = ScreenDiff(from: last.text, to: s.text)
-            let text = d.isEmpty ? (last.digest == s.digest ? "none" : "only in text too long to show") : d.text
+            let text = d.isEmpty ? (last.digest == s.digest ? "none" : "only in text that is not shown in full, or in its line breaks") : d.text
             // Diffs pile up behind the full screen, so a new one is cheaper once they are as long as it was.
             if !d.reordered, spent + text.count < size { spent += text.count; return text }
         }
