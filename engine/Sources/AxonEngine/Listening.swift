@@ -320,6 +320,13 @@ public final class Whisper: @unchecked Sendable {
     public func stop() { helper.stop() }
 }
 
+/// The end of a long phrase, from a whole word on, so that one line shows the newest words.
+func newest(_ text: String, _ length: Int = 55) -> String {
+    guard text.count > length else { return text }
+    let end = text.suffix(length)
+    return "…" + (end.firstIndex(of: " ").map { end[end.index(after: $0)...] } ?? end)
+}
+
 extension Engine {
     /// Connects a source of audio, normally the microphone, to the engine. Runs until the audio ends.
     /// `pause` closes the source while Axon is muted, and opens it again after that.
@@ -331,7 +338,7 @@ extension Engine {
         let recognizer = transcribe == nil ? try await startRecognizer(Config.speech, log: { log($0) }) : nil, apps = AppNames.installed()
         let whisper = recognizer as? Whisper
         let recognize: @Sendable (PCM) async throws -> String = transcribe ?? { try await recognizer!.transcribe($0) }
-        let show: @Sendable (String) -> Void = { [weak self] t in Task { @MainActor in self?.live = t } }
+        let show: @Sendable (String) -> Void = { [weak self] t in Task { @MainActor in self?.live = newest(t) } }
         func makeListener(_ v: Wake) throws -> Listener {
             whisper?.phrase = v.phrase
             let l = Listener(
