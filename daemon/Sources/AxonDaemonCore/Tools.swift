@@ -41,7 +41,7 @@ public final class AxonTools: ToolProvider {
             ["id": ["type": "integer"]], required: ["id"]),
         tool(
             "type",
-            "Type text into the element with this id. Text goes in at the cursor unless replace is true. Without an id, the text is sent as key presses to the frontmost app. That is the quick way to work apps such as Calculator: 12*7=",
+            "Type text into the element with this id. Text goes in at the cursor unless replace is true. Without an id, the text is sent as key presses to the frontmost app. That is the quick way to work apps such as Calculator: 12*7= To go on with a result, press = first: 7+5=/3= adds 7 and 5, then divides by 3.",
             [
                 "id": ["type": "integer"], "text": ["type": "string"],
                 "replace": ["type": "boolean", "description": "Replace the whole existing text. Default false."],
