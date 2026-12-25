@@ -45,6 +45,7 @@ public final class AxonTools: ToolProvider {
             [
                 "id": ["type": "integer"], "text": ["type": "string"],
                 "replace": ["type": "boolean", "description": "Replace the whole existing text. Default false."],
+                "enter": ["type": "boolean", "description": "Press Return afterwards, for example to start a search. Default false."],
             ], required: ["text"]),
         tool(
             "hotkey", "Press a keyboard shortcut in the frontmost app, such as cmd+k, cmd+tab, return or escape.",
@@ -98,10 +99,14 @@ public final class AxonTools: ToolProvider {
             let id = try Self.int(args, "id")
             return .text(try locked { try ax.click(id: id) })
         case "type":
-            let text = try Self.string(args, "text")
-            guard args["id"] != nil, !(args["id"] is NSNull) else { return .text(try locked { try ax.pressKeys(text) }) }
+            let text = try Self.string(args, "text"), enter = args["enter"] as? Bool ?? false
+            guard args["id"] != nil, !(args["id"] is NSNull) else { return .text(try locked { try ax.pressKeys(enter ? text + "\n" : text) }) }
             let id = try Self.int(args, "id")
-            return .text(try locked { try ax.type(id: id, text: text, replace: args["replace"] as? Bool ?? false) })
+            return .text(
+                try locked {
+                    let typed = try ax.type(id: id, text: text, replace: args["replace"] as? Bool ?? false)
+                    return enter ? typed + " " + (try ax.pressReturn(in: id)) : typed
+                })
         case "type_focused":
             let text = try Self.string(args, "text")
             return .text(try locked { try ax.typeFocused(text) })

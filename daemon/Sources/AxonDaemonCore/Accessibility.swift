@@ -412,6 +412,15 @@ public final class Accessibility {
         return "Typed into \(app.name) with the keyboard."
     }
 
+    /// Text can be set without the keyboard, but Return goes to whatever has the focus, so make sure that is still this element.
+    func pressReturn(in id: Int) throws -> String {
+        let r = try resolve(id)
+        let ready = Apps.bringToFront(r.app.pid) && LiveElement.copy(r.element, kAXFocusedAttribute) as? Bool == true
+        guard ready else { throw ToolError("The text was typed, but Return was not pressed: \(r.role) \"\(r.label)\" does not have the keyboard.") }
+        try Input.hotkey("return")
+        return "Pressed Return."
+    }
+
     /// Apps show tips such as "New: Mode Menu" in a popover that takes the keyboard. Keys meant for the window would be lost there.
     private func isInATip(_ e: AXUIElement) -> Bool {
         guard !TreePruner.textInputs.contains(LiveElement.role(e)) else { return false }

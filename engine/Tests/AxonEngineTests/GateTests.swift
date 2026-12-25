@@ -41,3 +41,10 @@ private func allowed(_ tool: String = "click", _ args: JSON = [:], mode: Mode = 
     #expect(Intent.parse("Reset the sandbox.") == Intent(mode: .vmMacOS, reset: true, task: ""))
     #expect(Intent.parse("open Notes") == Intent(mode: nil, task: "open Notes"))
 }
+@Test func pressingReturnAfterTypingAsksInChatApps() {
+    let field = Element(role: "TextArea", label: "Message")
+    #expect(allowed("type", ["text": "hi", "enter": true], e: field))
+    #expect(allowed("type", ["text": "hi", "enter": false], app: slack, e: field))
+    #expect(!allowed("type", ["text": "hi", "enter": true], app: slack, e: field))
+    #expect(!allowed("type", ["text": "hi", "enter": "true"], app: slack, e: field))
+}
