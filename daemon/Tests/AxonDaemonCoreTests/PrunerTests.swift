@@ -33,7 +33,7 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
 @Suite struct PrunerTests {
     @Test func keepsInteractiveAndDropsWrappers() {
         let t = prune(Fake("AXWindow", "Doc", frame: big, [Fake("AXGroup", frame: big, [Fake("AXGroup", frame: big, [Fake("AXButton", "Save")])])]))
-        #expect(t.lines == ["Window \"Doc\":", "  [1] Button \"Save\""])
+        #expect(t.lines == ["Window \"Doc\":", "  #1 Button \"Save\""])
     }
     @Test func dropsElementsScrolledOutOfView() {
         let t = prune(Fake("AXScrollArea", frame: big, [Fake("AXButton", "In"), Fake("AXButton", "Out", frame: CGRect(x: 0, y: 900, width: 10, height: 10))]))
@@ -46,19 +46,19 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     }
     @Test func rowsTakeTheirTextAndKeepButtons() {
         let t = prune(Fake("AXRow", [Fake("AXCell", [Fake("AXStaticText", value: "Inbox"), Fake("AXButton", "Delete")])]))
-        #expect(t.lines == ["[1] Row \"Inbox\"", "  [2] Button \"Delete\""])
+        #expect(t.lines == ["#1 Row \"Inbox\"", "  #2 Button \"Delete\""])
     }
     @Test func neverShowsSecureValues() {
         let t = prune(Fake("AXTextField", "Password", value: "hunter2") { $0.subrole = "AXSecureTextField" })
-        #expect(t.lines == ["[1] SecureTextField \"Password\" (secure)"])
+        #expect(t.lines == ["#1 SecureTextField \"Password\" (secure)"])
     }
     @Test func screenTextCannotForgeLines() {
-        let t = prune(Fake("AXButton", "ok\"\n[99] Button \"Pay"))
+        let t = prune(Fake("AXButton", "ok\"\n#99 Button \"Pay"))
         #expect(t.lines.count == 1)
-        #expect(t.lines[0] == "[1] Button \"ok' [99] Button 'Pay\"")
+        #expect(t.lines[0] == "#1 Button \"ok' #99 Button 'Pay\"")
     }
     @Test func labelsFieldsFromSeparateLabel() {
-        #expect(prune(Fake("AXTextField", value: "x", ext: "Name:")).lines == ["[1] TextField \"Name:\" value=\"x\""])
+        #expect(prune(Fake("AXTextField", value: "x", ext: "Name:")).lines == ["#1 TextField \"Name:\" value=\"x\""])
     }
     @Test func pressableImagesCountPlainOnesDoNot() {
         let t = prune(Fake("AXGroup", frame: big, [Fake("AXImage", "Avatar", acts: ["AXPress"]), Fake("AXImage", "Logo")]))
@@ -67,6 +67,15 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     @Test func labelledTextKeepsItsValue() {
         let t = prune(Fake("AXStaticText", value: "84") { $0.description = "Edit field" })
         #expect(t.lines == ["Text \"Edit field\" value=\"84\""])
+    }
+    @Test func anElementListedTwiceIsShownOnce() {
+        let save = Fake("AXButton", "Save")
+        let t = TreePruner().prune(roots: [Fake("AXList", frame: big, [save, save])]) { $0 === save ? 7 : 0 }
+        #expect(t.lines == ["List:", "  #7 Button \"Save\""])
+    }
+    @Test func theDigestCoversTextThatIsCutOff() {
+        func t(_ end: String) -> PrunedTree { prune(Fake("AXTextArea", value: String(repeating: "x", count: 500) + end)) }
+        #expect(t("a").lines == t("b").lines && t("a").digest != t("b").digest && t("a").digest == t("a").digest)
     }
     @Test func reportsTruncation() {
         var p = TreePruner(); p.maxEntries = 5

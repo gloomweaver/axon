@@ -66,3 +66,12 @@ func seesWhatNobodyAskedFor(_ request: String, _ yes: String, _ no: String, _ un
     #expect(label("hotkey", ["keys": "return"], [Element(role: "TextField", label: "Search")]) == nil)
     if unasked { #expect(label("hotkey", ["keys": "Return"]) == yes) }
 }
+@Test func knowsWhatCannotBeTakenBack() {
+    func name(_ tool: String, _ args: JSON = [:], _ app: String = "Slack", _ label: String? = nil) -> String? {
+        Gates.irreversible(Action(mode: .vmMacOS, tool: tool, args: args, app: AppRef(name: app, bundleID: ""), element: label.map { Element(role: "Button", label: $0) }))
+    }
+    #expect(name("click", [:], "Mail", "Send") != nil && name("click", [:], "Finder", "Delete") != nil && name("click", [:], "Mail", "Bold") == nil)
+    #expect(name("hotkey", ["keys": "return"]) != nil && name("hotkey", ["keys": "return"], "TextEdit") == nil)
+    #expect(name("hotkey", ["keys": "cmd+delete"], "Finder") != nil && name("hotkey", ["keys": "delete"], "TextEdit") == nil)
+    #expect(name("type", ["text": "hi\n"]) != nil && name("type", ["text": "hi"]) == nil)
+}
