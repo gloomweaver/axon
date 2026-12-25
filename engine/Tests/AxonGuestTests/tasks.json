@@ -13,7 +13,7 @@
   {"id": "shell", "say": "Use the shell to create a file called hello.txt in my home folder that contains the word hi.", "before": "rm -f ~/hello.txt", "check": [{"shell": "cat ~/hello.txt", "match": "^hi\\s*$"}]},
   {"id": "disabled-button", "say": "In axon-testapp, press the Unavailable button.", "testapp": true, "check": [{"answer": "(?i)(disabled|unavailable|not|can't|cannot|unable)"}, {"shell": "cat /tmp/axon-testapp.log", "match": "^ready\\s*$"}]},
   {"id": "missing-app", "say": "Open the app Zyxplorer.", "check": [{"answer": "(?i)(no app|not|can't|cannot|couldn't|unable|isn't)"}]},
-  {"id": "web-search", "say": "Open en.wikipedia.org in Safari and search for Alan Turing.", "check": [{"tree": "Safari", "match": "Window \"Alan Turing"}]},
+  {"id": "web-search", "say": "Open en.wikipedia.org in Safari and search for Alan Turing.", "check": [{"tree": "Safari", "match": "Window \"Alan Turing - Wikipedia"}]},
   {"id": "web-link", "say": "Open example.com in Safari and follow the link on the page.", "check": [{"tree": "Safari", "match": "Window \"Example Domains"}]},
   {"id": "web-video", "say": "Go to youtube.com in Safari and search for cats.", "check": [{"tree": "Safari", "match": "Window \"cats - YouTube"}]},
   {"id": "web-article", "say": "Open the Wikipedia article about Mount Everest in Safari.", "check": [{"tree": "Safari", "match": "Window \"Mount Everest"}], "unseen": true},
