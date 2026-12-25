@@ -79,7 +79,9 @@ struct AppleBrain: Brain {
     nonisolated(unsafe) private static let element = #/(?m)^\s*[\[#](\d+)\]? (\w+).*$/#
     /// Offers only what the newest screen allows: elements that exist, and text fields for text. Without this the model makes ids up.
     static func usable(_ tools: [Tool], on screen: String?, after last: String? = nil) -> [Tool] {
-        let all = (screen ?? "").matches(of: element).filter { !$0.output.0.contains("(disabled)") }
+        // A disabled button stays on the list: without it the model presses another one instead, and with it the tool says why not.
+        // Password fields are left out, because the model would make a password up.
+        let all = (screen ?? "").matches(of: element).filter { !$0.output.2.hasPrefix("Secure") }
         func choices(_ ok: (String) -> Bool) -> [String] { all.filter { ok(String($0.output.2)) }.map { "\($0.output.1) \(String($0.output.0).trimmed.prefix(80).replacing("\"", with: ""))" } }
         return tools.compactMap { t in
             // The newest screen comes with every step, so reading it again, or opening again, leads nowhere.
