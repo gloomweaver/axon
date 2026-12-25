@@ -52,6 +52,8 @@ public final class Engine: AgentHost {
     private var awake: Set<Mode> = []
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
+    /// What the person was pointing at when they gave the running request, if it refers to that.
+    private var pointed: Pointed?
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
     public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
@@ -126,12 +128,12 @@ public final class Engine: AgentHost {
         }
     }
 
-    /// Runs one request in the person's own words and returns the answer.
+    /// Runs one request in the person's own words and returns the answer. A spoken one brings what the person was pointing at.
     @discardableResult
-    public func run(_ text: String) async throws -> String {
+    public func run(_ text: String, seen: Task<Pointed?, Never>? = nil) async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
-        let work = Task { try await perform(text) }
+        let work = Task { try await perform(text, seen) }
         running = work
         defer { running = nil; touch() }
         do { return try await work.value } catch {
@@ -140,12 +142,24 @@ public final class Engine: AgentHost {
             throw error
         }
     }
-    private func perform(_ text: String) async throws -> String {
+    private func perform(_ text: String, _ seen: Task<Pointed?, Never>?) async throws -> String {
+        pointed = Pointed.isMeant(in: text) ? await seen?.value : nil
+        defer { pointed = nil }
+        if let pointed, pointed.hasSelection, Intent.putsInSandbox(text) {
+            // The selection is on this Mac, so the work is too, also while a VM is the target.
+            let before = mode
+            if mode.isVM { await setTarget(.hostCurrent) }
+            let result: Result<String, Error>
+            do { result = .success(try await agent.run(text, note: pointed.note(mode, toSandbox: true))) } catch { result = .failure(error) }
+            await setTarget(before)
+            log(try result.get())
+            return try result.get()
+        }
         let intent = Intent.parse(text)
         if let m = intent.mode { await setTarget(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
         if intent.task.isEmpty { return "Now using \(mode.rawValue)." }
-        let answer = try await agent.run(intent.task)
+        let answer = try await agent.run(intent.task, note: pointed?.note(mode))
         log(answer)
         return answer
     }
@@ -153,14 +167,30 @@ public final class Engine: AgentHost {
 
     /// Speech goes straight into the focused field, always on the current display.
     public func dictate(_ text: String) async throws {
-        let own = mode == .hostCurrent ? nil : try await open(.hostCurrent, sandbox)
-        let r: ToolOutput
-        do {
-            let c = if let own { own } else { try await target() }
-            r = try await c.call("type_focused", ["text": text.replacing(#"[\r\n]+"#, with: " ")])
-        } catch { await own?.close(); throw error }
-        await own?.close()
+        let r = try await onThisScreen { try await $0.call("type_focused", ["text": text.replacing(#"[\r\n]+"#, with: " ")]) }
         if r.isError { throw AxonError(r.text) }
+    }
+    private func onThisScreen(_ body: (ToolClient) async throws -> ToolOutput) async throws -> ToolOutput {
+        if mode == .hostCurrent { return try await body(try await target()) }
+        let own = try await open(.hostCurrent, sandbox)
+        do { let r = try await body(own); await own.close(); return r } catch { await own.close(); throw error }
+    }
+    /// Works on this screen whatever the target is, so the rules for this screen apply.
+    private func replaceSelection(_ args: JSON) async throws -> ToolOutput {
+        guard let old = pointed, old.replaceable, let text = args["text"] as? String else { return ToolOutput("There is no selected text to replace.", isError: true) }
+        let new = old.fitted(text)
+        if new == old.text { return ToolOutput("The selected text already reads like that.") }
+        if let q = Gates.question(Action(mode: .hostCurrent, tool: "type", args: ["text": new], app: old.app)), try await !confirm(q) {
+            return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
+        }
+        return try await onThisScreen { c in
+            // The person may have moved on while the model was thinking.
+            guard let now = Pointed(try await c.call("pointed_at", [:])), now.app == old.app, now.text == old.text else {
+                return ToolOutput("The selection has changed since the request, so nothing was replaced.", isError: true)
+            }
+            let r = try await c.call("type_focused", ["text": new])
+            return r.isError ? r : ToolOutput("Replaced the selected text.")
+        }
     }
     public func toggleDictation() { muted = false; onDictate() }
 
@@ -216,10 +246,11 @@ public final class Engine: AgentHost {
         let target = tool(
             "set_target", "Switch where actions run: host_current (this screen), host_virtual (hidden display on this Mac), vm_macos or vm_linux (sandbox). Use it only when the user asks.",
             ["mode": ["type": "string", "enum": Mode.allCases.map(\.rawValue)] as JSON], ["mode"])
-        guard mode.isVM else { return [target] }
+        let always = [target] + (pointed?.replaceable == true ? [Pointed.replace] : [])
+        guard mode.isVM else { return always }
         // Linux windows are on the Mac's screen already, so there is nothing to peek at.
-        return [
-            target, tool("sandbox_reset", "Delete the sandbox VM and start a clean one. Use it only when the user asks."),
+        return always + [
+            tool("sandbox_reset", "Delete the sandbox VM and start a clean one. Use it only when the user asks."),
             tool("sandbox_list_shared_files", "List the files shared between this Mac and the sandbox."),
         ]
             + (mode == .vmMacOS ? [tool("sandbox_peek", "Show or hide the sandbox screen for the user.", ["visible": ["type": "boolean"]], ["visible"])] : [])
@@ -230,6 +261,7 @@ public final class Engine: AgentHost {
             guard let m = (args["mode"] as? String).flatMap(Mode.init) else { return ToolOutput("Unknown mode. Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).", isError: true) }
             await setTarget(m)
             return ToolOutput("Target is now \(m.rawValue).")
+        case Pointed.replace.name: return try await replaceSelection(args)
         case "sandbox_reset": try await reset(); return ToolOutput("The sandbox is clean.")
         case "sandbox_peek": let v = args["visible"] as? Bool == true; onPeek(v); return ToolOutput(v ? "Peek is open." : "Peek is closed.")
         case "sandbox_list_shared_files": return ToolOutput(try await sandbox.sharedFiles())

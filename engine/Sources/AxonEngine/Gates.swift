@@ -36,6 +36,7 @@ public enum Gates {
         }
         if a.mode.isVM { return nil }
         switch a.tool {
+        case Pointed.replace.name: return nil // the engine asks, by the rules for typing on this screen
         case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
         case "click", "type", "hotkey": break
@@ -67,6 +68,12 @@ public struct Intent: Equatable {
         (#"(?i)\b(?:in the background|on (?:the |a )?(?:virtual|hidden) (?:display|screen))\b"#, .hostVirtual),
         (#"(?i)\bon (?:my|this|the current) (?:mac|screen|display|desktop)\b"#, .hostCurrent),
     ]
+    /// "Put these in the sandbox" names the shared folder, not the place to work.
+    static func putsInSandbox(_ text: String) -> Bool {
+        text.has(
+            #"(?i)\b(?:put|copy|move|save|send|drop|place|add|upload|transfer|store|share|zip)\b.*\b(?:in|into|to|inside) (?:the |a |my )?(?:(?:linux )?(?:sandbox|vm|virtual machine)|shared folder)\b|\bв (?:общую папку|песочницу|виртуалку)\b"#
+        )
+    }
     /// Finds "in the sandbox" and similar in the person's own words, which need no confirmation.
     public static func parse(_ text: String) -> Intent {
         var task = text.trimmed

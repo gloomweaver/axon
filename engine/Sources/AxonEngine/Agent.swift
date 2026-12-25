@@ -26,7 +26,7 @@ final class Agent {
     private let brain: Brain
     private let maxSteps = 30
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "pointed_at"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 
@@ -48,9 +48,12 @@ final class Agent {
 
     func forget() { history = []; elements = [:]; app = nil }
 
-    func run(_ task: String) async throws -> String {
+    /// The note says what the person was pointing at. It is dropped when the task ends.
+    func run(_ task: String, note: String? = nil) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         history.append(Message(role: "user", content: task))
+        history[history.count - 1].note = note
+        defer { for i in history.indices { history[i].note = nil } }
         var repeats = 0, silent = 0, last = ""
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
@@ -69,7 +72,7 @@ final class Agent {
             if reply.calls.isEmpty { return reply.content.trimmed }
             for c in reply.calls {
                 try Task.checkCancellation()
-                host.log("\(c.name) \(json(c.args))")
+                host.log(c.name == Pointed.replace.name ? c.name : "\(c.name) \(json(c.args))") // the person's own text stays out of the log
                 host.phase = .acting
                 var out: ToolOutput
                 do { out = try await act(c.name, c.args, tools) } catch {
@@ -93,8 +96,9 @@ final class Agent {
         let recent = Array(history.suffix(40).drop { $0.role == "tool" })
         let newest = recent.lastIndex { $0.tree != nil }
         return recent.enumerated().map { i, m in
-            guard let tree = m.tree else { return m }
             var m = m
+            if let note = m.note { m.content += "\n\n\(note)" }
+            guard let tree = m.tree else { return m }
             let shown = i == newest ? tree : "(older screen removed)"
             m.content = m.content.isEmpty ? shown : "\(m.content)\n\nThe screen now:\n\(shown)"
             m.tree = nil

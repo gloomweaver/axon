@@ -24,6 +24,11 @@ Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report 
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
 and end with "stop dictation", or press Option-Command-D.
 
+**Point instead of describing.** Select some text or some files in Finder, or put the mouse on something, and say "Axon, fix
+the grammar in this", "Axon, zip these and put them in the sandbox" or "Axon, what's this error?" Axon looks at the selection
+and the pointer when it hears its name. It uses them only if you say a word like "this" or "these", and forgets them after the
+request. It never reads password fields.
+
 The logo at the top of the screen shows what Axon is doing. It never takes the focus, and clicks go through it.
 
 ![The logo while listening, thinking, acting and waiting for a yes](docs/logo.jpg)
