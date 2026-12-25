@@ -33,7 +33,18 @@ func env(_ name: String, _ fallback: String) -> String {
 public enum Config {
     public static let state = URL(fileURLWithPath: env("AXON_STATE", NSHomeDirectory() + "/.axon"))
     public static let ollama = URL(string: env("AXON_OLLAMA", "http://127.0.0.1:11434"))!
-    public static let model = env("AXON_MODEL", "qwen3:8b")
+    /// "apple" is the model built into macOS, any other name is an Ollama model. The menu's choice counts when AXON_MODEL is not set.
+    public static var model: String {
+        get { env("AXON_MODEL", UserDefaults.standard.persistentDomain(forName: domain)?["Model"] as? String ?? defaultModel) }
+        set {
+            var d = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+            d["Model"] = newValue
+            UserDefaults.standard.setPersistentDomain(d, forName: domain)
+        }
+    }
+    public static let defaultModel = "qwen3:8b"
+    /// The app's settings, which the command line tool reads too.
+    private static let domain = "dev.axon.app"
     /// Lets the model reason before each step. About 3 times slower, but without it qwen3:8b gets Calculator sums wrong.
     public static let think = env("AXON_THINK", "1") == "1"
     public static let visionModel = env("AXON_VISION_MODEL", "qwen2.5vl:7b")

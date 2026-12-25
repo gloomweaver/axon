@@ -54,7 +54,7 @@ public final class Engine: AgentHost {
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
-    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = makeBrain(), open: @escaping Connect = Engine.connect) {
+    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = ChosenBrain(), open: @escaping Connect = Engine.connect) {
         self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
         agent = Agent(host: self, brain: brain)
     }
