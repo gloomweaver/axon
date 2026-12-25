@@ -2,6 +2,7 @@ import Foundation
 import Network
 
 /// A scripted model on Ollama's port, for tests of the app around the model. "shell: CMD" becomes one run_shell call.
+/// "press: 1, 2, Add in Calculator" opens the app and clicks the buttons one by one. Reasoning comes first, in pieces.
 enum StubModel {
     static func run() -> Never {
         let p = NWParameters.tcp
@@ -18,12 +19,14 @@ enum StubModel {
         c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { d, _, done, e in
             let all = so + (d ?? Data())
             if let body = complete(all) {
+                let thought = thought(body)
+                c.send(content: Data("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n".utf8), completion: .idempotent)
+                for (i, t) in thought.enumerated() {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.4 * Double(i + 1)) { c.send(content: line(["role": "assistant", "content": "", "thinking": t]), completion: .idempotent) }
+                }
                 // Long enough to see the thinking state.
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1.2) {
-                    let out = answer(body)
-                    c.send(
-                        content: Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: \(out.count)\r\n\r\n".utf8) + out,
-                        completion: .contentProcessed { _ in c.cancel() })
+                    c.send(content: line(answer(body)), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in c.cancel() })
                 }
             } else if done || e != nil {
                 c.cancel()
@@ -38,13 +41,35 @@ enum StubModel {
         let n = head.split(separator: "\r\n").first { $0.hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
         return d.count - end.upperBound >= n ? d[end.upperBound...] : nil
     }
-    private static func answer(_ body: Data) -> Data {
-        let last = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["messages"].flatMap { $0 as? [[String: Any]] }?.last ?? [:]
+    private static func line(_ m: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: ["message": m]) + Data("\n".utf8) }
+    private static func messages(_ body: Data) -> [[String: Any]] { ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["messages"] as? [[String: Any]] ?? [] }
+    private static func call(_ name: String, _ args: [String: Any]) -> [String: Any] {
+        ["role": "assistant", "content": "", "tool_calls": [["function": ["name": name, "arguments": args]]]]
+    }
+    /// The buttons and the app of a "press:" task, and how many calls it has made.
+    private static func presses(_ all: [[String: Any]]) -> (keys: [String], app: String, done: Int)? {
+        guard let i = all.lastIndex(where: { $0["role"] as? String == "user" }), let text = all[i]["content"] as? String, text.hasPrefix("press: "), let to = text.range(of: " in ") else { return nil }
+        let keys = text[text.index(text.startIndex, offsetBy: 7)..<to.lowerBound].components(separatedBy: ", ")
+        return (keys, String(text[to.upperBound...]), all[i...].filter { $0["role"] as? String == "tool" }.count)
+    }
+    private static func thought(_ body: Data) -> [String] {
+        guard let p = presses(messages(body)) else { return [] }
+        if p.done == 0 { return ["Okay, \(p.app) is not open yet. ", "I need to open \(p.app) first. "] }
+        return p.done <= p.keys.count ? ["The next button is \(p.keys[p.done - 1]). "] : ["The display shows the result. "]
+    }
+    private static func answer(_ body: Data) -> [String: Any] {
+        let all = messages(body), last = all.last ?? [:]
+        if let p = presses(all) {
+            if p.done == 0 { return call("open_app", ["name": p.app]) }
+            guard p.done <= p.keys.count else { return ["role": "assistant", "content": "Pressed \(p.keys.count) buttons in \(p.app)."] }
+            let screen = (last["content"] as? String ?? "").components(separatedBy: "\n").first { $0.contains("] Button \"\(p.keys[p.done - 1])\"") } ?? ""
+            return call("click", ["id": screen.drop { $0 != "[" }.dropFirst().prefix { $0.isNumber }.description])
+        }
         let text = last["content"] as? String ?? ""
         var m: [String: Any] = ["role": "assistant", "content": "Finished: \(text.prefix(60))"]
         if last["role"] as? String == "user", text.hasPrefix("shell: ") {
-            m = ["role": "assistant", "content": "", "tool_calls": [["function": ["name": "run_shell", "arguments": ["cmd": String(text.dropFirst(7))]]]]]
+            m = call("run_shell", ["cmd": String(text.dropFirst(7))])
         }
-        return try! JSONSerialization.data(withJSONObject: ["message": m])
+        return m
     }
 }
