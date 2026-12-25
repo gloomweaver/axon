@@ -441,8 +441,8 @@ public final class Accessibility {
         return f
     }
 
-    public func click(id: Int) throws -> String {
-        let r = try resolve(id)
+    public func click(id: Int) throws -> String { try click(try resolve(id)) }
+    func click(_ r: ElementRegistry.Record) throws -> String {
         let name = "\(r.role) \"\(r.label)\""
         if LiveElement.copy(r.element, kAXEnabledAttribute) as? Bool == false { throw ToolError("\(name) is disabled.") }
         let frame = reveal(r)
@@ -469,7 +469,7 @@ public final class Accessibility {
         return "Clicked \(name) with the mouse."
     }
 
-    private func mouseClick(_ r: ElementRegistry.Record, at p: CGPoint) throws {
+    func mouseClick(_ r: ElementRegistry.Record, at p: CGPoint, count: Int = 1, right: Bool = false) throws {
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so it was not clicked.") }
         if let w = LiveElement.child(r.element, kAXWindowAttribute) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
         // Never click through to another app's window lying on top. The window order settles shortly after activation.
@@ -488,7 +488,7 @@ public final class Accessibility {
             let who = Apps.onMain { NSRunningApplication(processIdentifier: cover)?.localizedName } ?? "Another app"
             throw ToolError("\(who) covers this element, so it was not clicked.")
         }
-        try Input.click(at: p)
+        try Input.click(at: p, count: count, right: right)
     }
 
     public func moveWindow(pid: pid_t, from: CGRect, to: CGPoint) throws -> String {
@@ -561,8 +561,8 @@ public final class Accessibility {
         return "Typed into \(app.name) with the keyboard."
     }
 
-    public func type(id: Int, text: String, replace: Bool, cancel: Cancellation = Cancellation()) throws -> String {
-        let r = try resolve(id)
+    public func type(id: Int, text: String, replace: Bool, cancel: Cancellation = Cancellation()) throws -> String { try type(try resolve(id), text: text, replace: replace, cancel: cancel) }
+    func type(_ r: ElementRegistry.Record, text: String, replace: Bool, cancel: Cancellation = Cancellation()) throws -> String {
         let name = "\(r.role) \"\(r.label)\""
         let frame = reveal(r)
         let e = r.element

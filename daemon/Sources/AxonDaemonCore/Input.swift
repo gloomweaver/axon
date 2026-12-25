@@ -135,7 +135,7 @@ public enum Input {
     }
 
     /// The person's cursor has to make this click, so it goes back to where it was right after.
-    public static func click(at p: CGPoint) throws {
+    public static func click(at p: CGPoint, count: Int = 1, right: Bool = false) throws {
         try requirePost()
         try Guard.pointer(at: p)
         let before = CGEvent(source: nil)?.location
@@ -145,10 +145,12 @@ public enum Input {
                 CGAssociateMouseAndMouseCursorPosition(1) // or the mouse would stay frozen for a moment
             }
         }
-        for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: t, mouseCursorPosition: p, mouseButton: .left) else {
+        let press: [CGEventType] = right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+        for (n, t) in [(1, CGEventType.mouseMoved)] + (1...max(1, count)).flatMap({ n in press.map { (n, $0) } }) {
+            guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: t, mouseCursorPosition: p, mouseButton: right ? .right : .left) else {
                 throw ToolError("Could not create a mouse event.")
             }
+            e.setIntegerValueField(.mouseEventClickState, value: Int64(n))
             e.post(tap: .cghidEventTap)
             usleep(20_000)
         }

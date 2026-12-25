@@ -2,16 +2,21 @@ import AxonDaemonCore
 import Foundation
 
 public enum Status: String, CaseIterable, Codable, Sendable {
-    case idle, listening, dictating, thinking, acting, confirming, stopped, error
+    case idle, listening, dictating, recording, thinking, acting, confirming, stopped, error
 }
 public struct Snapshot: Codable, Equatable, Sendable {
     public struct Question: Codable, Equatable, Sendable {
         public let id: String, text: String
+        /// Wants a text instead of a yes.
+        public var wantsText = false
         /// What to say, and when silence becomes a no. Without a microphone there is neither.
         public var hint = "", expires: Date?
-        public init(id: String, text: String, hint: String = "", expires: Date? = nil) { self.id = id; self.text = text; self.hint = hint; self.expires = expires }
+        public init(id: String, text: String, wantsText: Bool = false, hint: String = "", expires: Date? = nil) {
+            self.id = id; self.text = text; self.wantsText = wantsText; self.hint = hint; self.expires = expires
+        }
     }
     public var status: Status, mode: Mode, question: Question?, last: String, heard: String, peek: String?, muted: Bool
+    public var recording: Recording?, draft: Skill?
     /// What Axon is doing and the gist of why. Empty when there is nothing to show.
     public var step: String, gist: String
     /// The task is over and `step` holds its answer, or what went wrong.
@@ -27,6 +32,9 @@ public struct Snapshot: Codable, Equatable, Sendable {
         self.status = status; self.mode = mode; self.question = question; self.last = last; self.heard = heard; self.peek = peek; self.muted = muted
     }
 }
+
+/// A recording that is running now.
+public struct Recording: Codable, Equatable, Sendable { public var name: String, steps = 0 }
 
 /// What the engine needs from the sandbox VM.
 public protocol SandboxControl: AnyObject {
@@ -49,6 +57,8 @@ public final class Engine: AgentHost {
     public var muted = false { didSet { if muted { sounds.pause() }; if muted != oldValue { onMute(muted) } } }
     /// Asks in the terminal. Without it, a question waits for answer().
     public var ask: ((String) async throws -> Bool)?
+    /// The same for a question that wants a text.
+    public var askText: ((String) async throws -> String?)?
     public var onLog: (String) -> Void = { _ in }
     public var onPeek: (Bool) -> Void = { _ in }
     /// The person asked for the text field by voice.
@@ -69,6 +79,10 @@ public final class Engine: AgentHost {
     public var phrase: WakePhrase { wake.phrase }
     public var hasOwnPhrase: Bool { wake.head != nil }
     public let triggers: TriggerStore
+    public let skills: SkillStore
+    /// A recorded skill that waits for the person to check and save it.
+    public internal(set) var draft: Skill?
+    var recording: Recording?, recordingWatch: Task<Void, Never>?
     /// Hears the sounds of the triggers. The microphone feeds it.
     public let sounds = SoundWatch()
     /// The request before this one, for "if I snap my fingers, do that".
@@ -97,6 +111,7 @@ public final class Engine: AgentHost {
     /// What the request did on targets it was moved away from.
     private(set) var note = ""
     var question: OpenQuestion?
+    private var blank: (id: String, text: String, reply: CheckedContinuation<String?, Error>)?
     /// How long a question waits for a voice.
     var patience = Engine.patience
     /// True while the voice pipeline runs.
@@ -128,13 +143,13 @@ public final class Engine: AgentHost {
 
     public init(
         mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = ChosenBrain(), settings: Settings? = nil, speaker: Speaker? = nil,
-        triggers: TriggerStore = TriggerStore(), profiles: ProfileStore = ProfileStore(), open: @escaping Connect = Engine.connect, attach: ((Profile) -> SandboxControl)? = nil
+        triggers: TriggerStore = TriggerStore(), profiles: ProfileStore = ProfileStore(), skills: SkillStore = SkillStore(), open: @escaping Connect = Engine.connect, attach: ((Profile) -> SandboxControl)? = nil
     ) {
         let (phrase, head) = store.current
         self.store = store; wake = Wake(phrase: phrase, head: head)
         let settings = settings ?? Settings()
         self.settings = settings; voice = Voice(speaker ?? SystemSpeaker(), settings)
-        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open; self.triggers = triggers; self.profiles = profiles
+        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open; self.triggers = triggers; self.profiles = profiles; self.skills = skills
         weak var me: Engine?
         self.attach =
             attach ?? { p in
@@ -175,10 +190,11 @@ public final class Engine: AgentHost {
         let now = current
         let ask = question.map { q in
             Snapshot.Question(id: q.id, text: q.text, hint: q.expires == nil ? "" : needsName(Date()) ? "Say “Axon, yes” or “no”" : "Say “yes” or “no”", expires: q.expires)
-        }
+        } ?? blank.map { Snapshot.Question(id: $0.id, text: $0.text, wantsText: true) }
         var s = Snapshot(
             status: status, mode: mode, question: ask, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted, step: now.step,
             gist: now.gist)
+        s.recording = recording; s.draft = draft
         s.done = running == nil && !now.step.isEmpty && now.step != Self.listening
         s.failed = s.done && failed
         if !now.step.isEmpty, now.step != Self.listening { s.request = trail.first?.text ?? "" }
@@ -220,8 +236,9 @@ public final class Engine: AgentHost {
     public func keepResult() { if running == nil, Date() < resultUntil { resultUntil = max(resultUntil, Date(timeIntervalSinceNow: 4)) } }
     public func dismissResult() { resultUntil = .distantPast; errorUntil = .distantPast }
     private var status: Status {
-        if question != nil { return .confirming }
+        if question != nil || blank != nil { return .confirming }
         if running != nil { return phase }
+        if recording != nil { return .recording }
         if muted { return .stopped }
         if Date() < errorUntil { return .error }
         return hearing ?? .idle
@@ -418,11 +435,13 @@ public final class Engine: AgentHost {
             log(answer)
             return answer
         }
+        if recording != nil, let answer = try await skillAnswer(raw) { log(answer); return answer }
         if let p = intent.profile { try await setProfile(p) } else if let m = intent.mode { await use(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
         if intent.task.isEmpty { return "Now using \(profileName.map { "the \($0) profile" } ?? mode.rawValue)." }
         if !note.isEmpty { log(note) }
-        let answer = (note.isEmpty ? "" : note + " ") + (try await agent.run(intent.task, note: pointed?.note(mode)))
+        let body = if let a = try await skillAnswer(intent.task) { a } else { try await agent.run(intent.task, note: pointed?.note(mode)) }
+        let answer = (note.isEmpty ? "" : note + " ") + body
         log(answer)
         return answer
     }
@@ -491,6 +510,48 @@ public final class Engine: AgentHost {
         return true
     }
 
+    /// Asks for a text that a skill needs. Nil means that the person gave none.
+    func askValue(_ text: String) async throws -> String? {
+        if ask != nil { return try await askText?(text) }
+        let id = UUID().uuidString
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { k in
+                if Task.isCancelled { return k.resume(throwing: CancellationError()) }
+                blank = (id, text, k)
+            }
+        } onCancel: {
+            Task { @MainActor in self.takeBlank(id)?.resume(throwing: CancellationError()) }
+        }
+    }
+    private func takeBlank(_ id: String) -> CheckedContinuation<String?, Error>? {
+        guard let b = blank, b.id == id else { return nil }
+        blank = nil
+        return b.reply
+    }
+    /// Without an id, the text answers whatever is asked now. That is how a spoken answer arrives.
+    @discardableResult
+    public func fill(_ id: String? = nil, _ text: String?) -> Bool {
+        guard let k = (id ?? blank?.id).flatMap(takeBlank) else { return false }
+        k.resume(returning: text.flatMap { $0.trimmed.isEmpty ? nil : $0 })
+        return true
+    }
+
+    /// Lets the model finish a skill whose next step does not fit the screen.
+    func takeOver(_ name: String, done: [String], failed: String, why: String, rest: [String], pressed: [Element]) async throws -> String {
+        func list(_ s: [String]) -> String { s.isEmpty ? "none" : s.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n") }
+        let task = """
+            Finish this task: \(name). A recording of it was being replayed, and one step did not fit the screen.
+            Already done, do not repeat:
+            \(list(done))
+            The step that failed: \(failed)
+            Why: \(why)
+            Planned after it:
+            \(list(rest))
+            Look at the screen below and do what is still missing. If it is unclear, say what you see and stop.
+            """
+        return try await agent.run(task, pressed: pressed, screen: try? await target().call("get_ui_tree", [:]))
+    }
+
     /// Ends the current task and what Axon is saying, or with `whole` false only the latter. A coding agent has to ask before it goes on.
     public func cancel(whole: Bool = true) {
         voice.stop()
@@ -509,7 +570,9 @@ public final class Engine: AgentHost {
         let work = running
         work?.cancel()
         if let q = question { take(q.id)?.resume(throwing: CancellationError()) }
+        if let b = blank { takeBlank(b.id)?.resume(throwing: CancellationError()) }
         log("Stopped")
+        if recording != nil { do { log(try await finishRecording()) } catch { fail(error) } }
         await disconnect()
         if mode.isVM { do { try await sandbox.suspend() } catch { fail(error) } }
         _ = try? await work?.value
@@ -575,6 +638,7 @@ public final class Engine: AgentHost {
     public func close() async {
         idle?.cancel()
         running?.cancel()
+        if recording != nil { recording = nil; recordingWatch?.cancel(); _ = try? await target().call("record", ["action": "stop"]) }
         voice.stop()
         await disconnect()
         await leaveProfile()

@@ -35,6 +35,7 @@ enum Scene: Hashable, Sendable {
         case .idle: (hue, period, share) = (.violet, 4.2, 1)
         case .listening: (hue, period, share) = (.cyan, 2.4, 2)
         case .dictating: (hue, period, share) = (.cyan, 1.7, 2)
+        case .recording: (hue, period, share) = (.red, 3.2, 1)
         case .thinking: (hue, period, share) = (.violet, 2.9, 2)
         case .acting: (hue, period, share) = (.green, 1.9, 2)
         case .confirming: (hue, period, share) = (.amber, 4.4, 1)

@@ -21,6 +21,10 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
     let ax = Accessibility()
     /// UI work is serialized. Shell commands are not, so a long one does not block the UI.
     private let ui = NSLock()
+    private lazy var recorder = Recorder(ax)
+    /// What find_step found last, and the number do_step has to repeat to use it.
+    private var found: (id: Int, step: SkillStep, language: String, record: ElementRegistry.Record)?
+    private var lastFound = 0
 
     public init(highlight: Bool) { if highlight { ax.highlight = Pointer.move } }
 
@@ -91,6 +95,18 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
                 "pid": ["type": "integer"], "name": ["type": "string", "description": "An app that is about to be opened."],
                 "input": ["type": "boolean", "description": "Check for clicks and keys too."], "keys": ["type": "string"],
             ], readOnly: true),
+        tool(
+            "record", "Watch the person's own clicks, menu choices and typing, to make a skill from them.",
+            [
+                "action": ["type": "string", "enum": ["start", "status", "stop"]],
+                "private": ["type": "string", "description": "A pattern of bundle ids in which nothing is recorded."],
+            ], required: ["action"]),
+        tool(
+            "find_step", "Wait until the element of a recorded step can be used. Returns its id for do_step.",
+            ["step": ["type": "object"], "language": ["type": "string"], "timeout_s": ["type": "number"]], required: ["step"], readOnly: true),
+        tool(
+            "do_step", "Do the recorded step that find_step found, once, and check that it had an effect.",
+            ["id": ["type": "integer"]], required: ["id"]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
         tool("pointed_at", "Return the selected text or Finder files and the element under the mouse pointer.", readOnly: true),
     ]
@@ -181,6 +197,21 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
                 if args["input"] as? Bool == true { try Guard.keyboard(try (args["keys"] as? String).map(Input.parse), to: pid) }
             }
             return .text("Allowed.", structured: ["asking": Guard.isAsking()])
+        case "record":
+            switch try Self.string(args, "action") {
+            case "start":
+                try recorder.start(privateApps: args["private"] as? String ?? "")
+                return .text("Recording.")
+            case "status": return .text("", structured: recorder.status())
+            case "stop": return .text("Stopped recording.", structured: ["steps": recorder.stop().map(\.json), "language": Accessibility.language])
+            default: throw ToolError("\"action\" must be start, status or stop.")
+            }
+        case "find_step":
+            guard let step = SkillStep(json: args["step"]) else { throw ToolError("\"step\" is not a recorded step.") }
+            return try findStep(step, language: args["language"] as? String ?? Accessibility.language, timeout: (args["timeout_s"] as? NSNumber)?.doubleValue ?? 5, cancel: cancel)
+        case "do_step":
+            let id = try Self.int(args, "id")
+            return try locked { try doStep(id, cancel: cancel) }
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             var about = a.json
@@ -209,6 +240,40 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
         func names(_ a: [InstalledApp]) -> String { a.map { TreePruner.clean($0.name) }.sorted().joined(separator: ", ") }
         return "Running: \(names(apps.filter(\.isRunning)))\nInstalled: \(names(apps))" + (browser.map { "\nDefault browser: \(TreePruner.clean($0))" } ?? "")
     }
+    private func findStep(_ s: SkillStep, language: String, timeout: Double, cancel: Cancellation) throws -> ToolResult {
+        let name = s.app.bundle.isEmpty ? s.app.name : s.app.bundle, end = Date().addingTimeInterval(timeout)
+        if Apps.find(name) == nil { _ = try locked { try openApp(name, nil) } }
+        guard let app = Apps.find(name) else { throw ToolError("\(s.app.name) could not be opened.") }
+        guard Apps.bringToFront(app.pid) else { throw ToolError("\(s.app.name) could not be brought to the front.") }
+        if s.window != nil, ax.front(app.pid) == nil { _ = try locked { try openApp(name, nil) } } // an app without windows opens one
+        while true {
+            do {
+                let r = try locked { try ax.find(s, app: app, language: language) }
+                lastFound += 1
+                found = (lastFound, s, language, r)
+                return .text("Found \(r.role) \(TreePruner.quote(r.label)).", structured: ["id": lastFound, "role": r.role, "label": r.label, "app": app.json])
+            } catch let m as Accessibility.Mismatch {
+                if Date() > end || cancel.isCancelled { throw ToolError("In \(app.name), \(m.reason).") }
+            }
+            usleep(40_000)
+        }
+    }
+
+    /// An error with "acted" true means that the step was done and nothing came of it, so it must not be repeated blindly.
+    private func doStep(_ id: Int, cancel: Cancellation) throws -> ToolResult {
+        guard let f = found, f.id == id else { throw ToolError("Call find_step first.") }
+        found = nil // one search, one press
+        let pid = f.record.app.pid, before = f.step.changes == true ? ax.fingerprint(pid, ax.front(pid)) : 0
+        let said = try ax.perform(f.step, on: f.record, language: f.language)
+        guard f.step.changes == true, !said.contains("was already") else { return .text(said, structured: ["acted": true]) }
+        let end = Date().addingTimeInterval(4)
+        repeat {
+            if ax.fingerprint(pid, ax.front(pid)) != before { return .text(said, structured: ["acted": true]) }
+            usleep(30_000)
+        } while Date() < end && !cancel.isCancelled
+        return .text("\(said) Nothing changed in \(f.record.app.name), although it did when this was recorded.", structured: ["acted": true], isError: true)
+    }
+
     private func openApp(_ name: String, _ url: URL?) throws -> ToolResult {
         try Guard.open(name)
         let isID = name.split(separator: ".").count > 2 && !name.hasSuffix(".app") && !name.contains("/") && !name.contains(" ")

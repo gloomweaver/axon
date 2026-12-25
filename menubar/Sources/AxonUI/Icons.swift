@@ -53,7 +53,7 @@ enum Icons {
         case .thinking: .violet
         case .acting: .green
         case .confirming: .amber
-        case .error: .red
+        case .error, .recording: .red
         case .stopped: .gray
         }
     }
@@ -82,6 +82,7 @@ enum Icons {
         case .listening: hole(.zero, 2.9); dot(.zero, 2, light ? hue : core) // a wide open nucleus
         case .thinking: for i in [0, 2, 4, 5] { dot(on(i, 0.64), 1.55, hue); dot(on(i, 0.64), 0.85, core) }; dot(.zero, 1.35, core) // lights on the way
         case .acting: for i in [1, 2, 4, 6] { dot(on(i, min(0.93, 7.1 / max(0.1, abs(on(i, 1).y)))), 1.7, hue) }; dot(.zero, 1.35, core) // lights that have arrived
+        case .recording: dot(.zero, 3.2, hue)
         case .dictating, .confirming, .error: badge(mood == .dictating ? "I" : mood == .confirming ? "?" : "!", hue, c)
         }
         c.endTransparencyLayer(); c.restoreGState()

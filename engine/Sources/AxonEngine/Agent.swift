@@ -32,6 +32,8 @@ final class Agent {
     private var onPage = false
     /// Irreversible actions of this task whose effect the model has not seen yet.
     private var pressed: [String: Press] = [:]
+    /// Sending or deleting twice after a skill handover is worse than asking once more, in a sandbox too.
+    private var skillPressed: [Element] = []
     private struct Press { var verified: Bool }
     /// What the current task has changed so far, for the person. A step that was cut short is in it too.
     private(set) var done: [String] = []
@@ -44,7 +46,7 @@ final class Agent {
     /// The request, and the buttons it did not ask for that the model tried to press.
     private var task = "", tried: Set<String> = []
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard", "pointed_at"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard", "pointed_at", "record", "find_step", "do_step"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 
@@ -87,13 +89,16 @@ final class Agent {
     }
 
     /// The note says what the person was pointing at. It is dropped when the task ends.
-    func run(_ task: String, note: String? = nil) async throws -> String {
+    /// `pressed` is what a skill already used before the model took over, and `screen` what it left.
+    func run(_ task: String, note: String? = nil, pressed skillButtons: [Element] = [], screen initialScreen: ToolOutput? = nil) async throws -> String {
         done = []; start = history.count
         _ = try await host.target() // a target that cannot start must not leave the task in the history
-        if let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
-        history.append(Message(role: "user", content: task))
+        if skillButtons.isEmpty, initialScreen == nil, let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
+        skillPressed = skillButtons.filter { $0.label.has(Gates.riskyLabel) }
+        if let initialScreen, !initialScreen.isError { self.screen = Screen(initialScreen) }
+        history.append(Message(role: "user", content: task, tree: initialScreen?.isError == false ? initialScreen?.text : nil))
         history[history.count - 1].note = note
-        defer { for i in history.indices { history[i].note = nil } }
+        defer { for i in history.indices { history[i].note = nil }; skillPressed = [] }
         self.task = task; tried = []; feed.forget(); pressed = [:]
         var results: [String: Int] = [:], silent = 0, doubted = false, acted = false
         for _ in 0..<maxSteps {
@@ -327,9 +332,11 @@ final class Agent {
 
         let elements = screen?.elements ?? [:]
         host.show(part + Activity.describe(name, args, element: elements[elementID(args["id"])], app: lands, hasSecureField: elements.values.contains { $0.role == "SecureTextField" }))
-        let action = Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])
+        let element = elements[elementID(args["id"])]
+        let again = name == "click" ? skillPressed.firstIndex { $0.label == element?.label } : nil
+        let action = Action(mode: host.mode, tool: name, args: args, app: lands, element: element)
         let once = Gates.irreversible(action)
-        var question = Gates.question(action)
+        var question = again.map { "Click \"\(skillPressed[$0].label)\" again. The skill already did" } ?? Gates.question(action)
         if let label = Gates.unasked(action, task, on: Array(elements.values)) {
             if tried.insert(label).inserted {
                 return ToolOutput(
@@ -349,6 +356,7 @@ final class Agent {
         if let question, try await !host.confirm(question) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }
+        if let again { skillPressed.remove(at: again) }
         try Task.checkCancellation()
         if host.ownTools().contains(where: { $0.name == name }) {
             var out = try await host.callOwn(name, args)

@@ -32,6 +32,7 @@ public final class Model: ObservableObject {
     public let gaze = GazeTracker()
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
+    var onEditSkill: (Skill) -> Void = { _ in }, onReview: (Skill) -> Void = { _ in }
     private var control: ControlServer?
     private let linuxWindows = LinuxWindows()
     let wakePhrase = WakePhraseWindow()
@@ -174,6 +175,7 @@ public struct MenuView: View {
         if model.shortcutTaken { Text("Another app already uses this shortcut. Choose another one.") }
         if let app = model.rival { Text("\(app) opens on this shortcut too.") }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
+        SkillsMenu(model: model)
         TriggersMenu(model: model)
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         if model.state.speaking { Button("Stop speaking") { model.engine.hush() } }
@@ -198,18 +200,37 @@ public struct MenuView: View {
     }
 }
 
+/// What is being typed or edited. The Command Line Tools have no macro for @State.
+final class Editing<T>: ObservableObject {
+    @Published var value: T
+    @Published var problem = ""
+    init(_ v: T) { value = v }
+}
+
+/// A borderless panel that can take typed text without making Axon the active app.
+final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
+
 struct Ask: View {
     @ObservedObject var model: Model
     let question: Snapshot.Question
     let answer: (Bool) -> Void
+    var fill: (String?) -> Void = { _ in }
+    @ObservedObject var text = Editing("")
     @Environment(\.ink) private var ink
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Axon wants to:").font(.system(size: 13.5)).foregroundStyle(ink.quiet)
+            Text(question.wantsText ? "Axon needs to know:" : "Axon wants to:").font(.system(size: 13.5)).foregroundStyle(ink.quiet)
             Text(question.text).font(.system(size: 13.5, weight: .medium)).foregroundStyle(ink.color).textSelection(.enabled).lineLimit(8).fixedSize(horizontal: false, vertical: true)
-            if model.engine.hears { SpokenHint(question: model.state.question) }
-            HStack {
-                Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
+            if question.wantsText {
+                TextField("", text: $text.value).textFieldStyle(.roundedBorder).onSubmit { fill(text.value) }
+                HStack {
+                    Spacer(); Button("Cancel") { fill(nil) }; Button("Continue") { fill(text.value) }
+                }
+            } else {
+                if model.engine.hears { SpokenHint(question: model.state.question) }
+                HStack {
+                    Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
+                }
             }
         }
         .padding(.horizontal, Pod.side).padding(.vertical, Pod.pad + 2).frame(width: 340)
@@ -242,10 +263,12 @@ public final class Panels {
     private let model: Model
     private let gaze: GazePanels
     private let web = panel(clickThrough: true), pods = panel(clickThrough: true), ask = panel(clickThrough: false), cell = panel(clickThrough: false)
+    private let recording = panel(clickThrough: true)
     private let stage = Stage(), view = WebView(), button = CellButton()
     private lazy var field = Field(stage: stage)
     private var asked: String?, askPlace = -1, askRect = CGRect.zero, askRoom = CGRect.zero
     private var edge: Edge?, hides = false, podsRoom = Panels.all
+    private var review: NSWindow?, reviewed: Skill?
     private var peek: NSPanel?
     private var client: VNCClient?
     private var trail: NSPanel?
@@ -263,7 +286,7 @@ public final class Panels {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     }
     static func panel(clickThrough: Bool) -> NSPanel {
-        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let p = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         float(p)
         p.ignoresMouseEvents = clickThrough
         return p
@@ -280,6 +303,7 @@ public final class Panels {
         gaze = GazePanels(model.gaze)
         web.level = .statusBar + 1; cell.level = .statusBar + 2
         web.setContentSize(Scene.size); web.contentView = view
+        recording.contentView = NSHostingView(rootView: RecordingLine(model: model))
         pods.contentView = Self.podsView(stage)
         stage.close = { [weak model] in model?.engine.dismissResult() }
         stage.hover = { [weak self] in self?.model.reading = $0 && self?.pods.ignoresMouseEvents == false }
@@ -296,6 +320,8 @@ public final class Panels {
         field.closed = { [weak model] in model?.typing = false }
         field.resized = { [weak self] in self?.refresh(typed: true) }
         model.onPeek = { [weak self] in $0 ? self?.openPeek() : self?.peek?.close() }
+        model.onEditSkill = { [weak self] in self?.openReview($0, saved: true) }
+        model.onReview = { [weak self] in self?.openReview($0, saved: false) }
         watch.append(
             Publishers.MergeMany(
                 model.$state.map { _ in () }.eraseToAnyPublisher(),
@@ -405,7 +431,16 @@ public final class Panels {
         view.show(next, mood, scale: screen.backingScaleFactor, look: .system, still: still, flow: typed)
         if view.settled { follow(next.form, settled: true) }
 
-        if asked != nil { ask.setFrame(edge.place(askRoom), display: true); ask.orderFrontRegardless() } else { ask.orderOut(nil) }
+        if asked != nil {
+            ask.setFrame(edge.place(askRoom), display: true); ask.orderFrontRegardless()
+            if model.state.question?.wantsText == true { ask.makeKey() }
+        } else { ask.orderOut(nil) }
+        if model.state.recording != nil {
+            let size = recording.contentView?.fittingSize ?? .zero
+            recording.setFrame(edge.place(CGRect(x: -size.width / 2, y: 0, width: size.width, height: size.height)), display: true)
+            recording.orderFrontRegardless()
+        } else { recording.orderOut(nil) }
+        if let draft = model.state.draft, draft != reviewed { reviewed = draft; openReview(draft, saved: false) } else if model.state.draft == nil { reviewed = nil }
         if model.typing {
             if !typed { field.setFrame(edge.place(Field.room), display: true) }
             if !field.isVisible { field.open() }
@@ -447,13 +482,36 @@ public final class Panels {
         if q.id != asked || place != askPlace {
             let isNew = q.id != asked
             asked = q.id; askPlace = place
-            let view = Ask(model: model, question: q) { [weak self] yes in self?.model.engine.answer(q.id, yes) }
+            let view = Ask(
+                model: model, question: q,
+                answer: { [weak self] yes in self?.model.engine.answer(q.id, yes) },
+                fill: { [weak self] text in self?.model.engine.fill(q.id, text) })
             askRect.size = NSHostingView(rootView: view).fittingSize
             ask.contentView = Self.hosting(StagePane(stage: stage, place: place, origin: CGPoint(x: -askRect.width / 2 - 10, y: 0)) { view })
             if isNew { model.engine.shown(q.id) }
         }
         askRect.origin = CGPoint(x: -askRect.width / 2, y: top)
         askRoom = CGRect(x: askRect.minX - 10, y: 0, width: askRect.width + 20, height: askRect.maxY + 10)
+    }
+
+    private func openReview(_ skill: Skill, saved: Bool) {
+        let w = review ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        w.title = saved ? "Edit skill" : "Review recorded skill"
+        w.isReleasedWhenClosed = false
+        w.contentView = NSHostingView(
+            rootView: SkillReview(edit: Editing(skill), saved: saved) { [weak self] changed in
+                if let changed {
+                    do { try self?.model.engine.save(changed, replacing: saved ? skill.name : nil) } catch { return error.localizedDescription }
+                } else if !saved {
+                    self?.model.engine.discardDraft()
+                }
+                self?.review?.close()
+                return nil
+            })
+        if review == nil { w.center() }
+        review = w
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
     }
 
     public func openTrail() {
