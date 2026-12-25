@@ -17,6 +17,6 @@ let package = Package(
         .executableTarget(name: "axon-room", dependencies: ["AxonEngine"], swiftSettings: v5),
         .testTarget(name: "AxonEngineTests", dependencies: ["AxonEngine"], swiftSettings: v5),
         // These boot real VMs, so they run only with AXON_GUEST_TESTS=1.
-        .testTarget(name: "AxonGuestTests", dependencies: ["AxonEngine"], swiftSettings: v5),
+        .testTarget(name: "AxonGuestTests", dependencies: ["AxonEngine"], exclude: ["tasks.json"], swiftSettings: v5),
     ]
 )

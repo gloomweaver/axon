@@ -51,7 +51,8 @@ public enum Gates {
         if app.bundleID.has(messaging) || app.name.has(messaging) {
             // Return sends a message in most chat apps, and so can a typed newline.
             if a.tool == "hotkey", keys.replacingOccurrences(of: " ", with: "").has(#"(?i)(^|\+)(return|enter)$"#) { return "\(what) in \(app.name), which can send a message" }
-            if a.tool == "type", "\(a.args["text"] ?? "")".contains(where: \.isNewline) { return "Type a line break in \(app.name), which can send a message" }
+            let enter = a.args["enter"].map { $0 as? Bool != false } ?? false
+            if a.tool == "type", enter || "\(a.args["text"] ?? "")".contains(where: \.isNewline) { return "Type a line break in \(app.name), which can send a message" }
         }
         return nil
     }

@@ -51,6 +51,8 @@ public final class LiveElement: UIElementSource {
             cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map(LiveElement.init)
         }
         if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
+        // Safari calls it "smart search field", and models then use it to search the page that is open.
+        if a.role == kAXTextFieldRole, Self.string(element, kAXIdentifierAttribute) == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" { a.description = "address" }
         cached = a
         return a
     }
@@ -238,6 +240,51 @@ public final class Accessibility {
         }
     }
 
+    /// Set when a web page was opened, because the browser shows an empty tab until the page answers.
+    var pageOpened: (in: pid_t, at: Date)?
+
+    /// Reading a page while it loads shows half of it, and the model then has to look again. A page that stopped growing is ready, even if pictures are still loading.
+    private func waitForPage(_ pid: pid_t, _ app: AXUIElement) {
+        var end = Date(timeIntervalSinceNow: 4), reloaded = false
+        var size = 0, since = Date()
+        while Date() < end {
+            let page = (LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute)).flatMap { Self.scan($0) { LiveElement.role($0) == "AXWebArea" }.found }
+            let opened = pageOpened.flatMap { $0.in == pid ? -$0.at.timeIntervalSinceNow : nil } ?? .infinity, expected = opened < 6
+            let loading = page.map { LiveElement.copy($0, "AXLoaded") as? Bool == false || expected && LiveElement.copy($0, kAXURLAttribute) == nil } ?? expected
+            let empty = expected && page.map { Self.scan($0) { Self.content.contains(LiveElement.role($0)) }.found == nil } ?? expected
+            if !loading, !empty { break }
+            let now = page.map { Self.scan($0).count } ?? 0
+            if now != size {
+                if size == 0 { end = max(end, Date(timeIntervalSinceNow: 2)) } // the page came late, so give it a moment
+                (size, since) = (now, Date())
+            }
+            let still = -since.timeIntervalSinceNow
+            if size > 5, !empty, still > 1 { break }
+            // Safari sometimes shows a new page on screen but never in its accessibility tree. Only loading it again helps.
+            if empty, !reloaded, still > (loading ? 3 : 0.7), Apps.frontmost()?.pid == pid, (try? Input.hotkey("cmd+r")) != nil {
+                reloaded = true
+                pageOpened = (pid, Date())
+                end = Date(timeIntervalSinceNow: 4)
+                usleep(300_000)
+            }
+            usleep(100_000)
+        }
+        if pageOpened?.in == pid { pageOpened = nil }
+    }
+
+    private static let content: Set<String> = [kAXStaticTextRole, "AXLink", kAXButtonRole, kAXImageRole, kAXTextFieldRole, kAXTextAreaRole]
+
+    /// Goes through up to 200 elements from the outside in, and stops at the one that is looked for.
+    private static func scan(_ root: AXUIElement, for wanted: (AXUIElement) -> Bool = { _ in false }) -> (found: AXUIElement?, count: Int) {
+        var all = [root], seen = 0
+        while seen < all.count, seen < 200 {
+            if wanted(all[seen]) { return (all[seen], seen) }
+            all += LiveElement.elements(LiveElement.copy(all[seen], kAXChildrenAttribute))
+            seen += 1
+        }
+        return (nil, seen)
+    }
+
     public func tree(appName: String?) throws -> (text: String, structured: [String: Any]) {
         try requireTrust()
         let app: AppInfo
@@ -248,8 +295,9 @@ public final class Accessibility {
             guard let front = Apps.frontmost(), front.bundleID != Apps.ownUI else { throw ToolError("No app is active.") }
             app = front
         }
-        let start = DispatchTime.now().uptimeNanoseconds
         let root = AXUIElementCreateApplication(app.pid)
+        waitForPage(app.pid, root)
+        let start = DispatchTime.now().uptimeNanoseconds
         // Chromium and Electron build their tree only when asked.
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 
@@ -316,7 +364,8 @@ public final class Accessibility {
 
         if actions.contains(kAXPressAction) {
             switch AXUIElementPerformAction(r.element, kAXPressAction as CFString) {
-            case .success: return "Clicked \(name)."
+            case .success:
+                return "Clicked \(name)."
             case .cannotComplete:
                 // The press was delivered; the app is busy, usually in a menu or modal dialog.
                 // Clicking again here could trigger the action twice.
@@ -382,6 +431,15 @@ public final class Accessibility {
         }
         try Input.type(text, together: false)
         return "Typed into \(app.name) with the keyboard."
+    }
+
+    /// Text can be set without the keyboard, but Return goes to whatever has the focus, so make sure that is still this element.
+    func pressReturn(in id: Int) throws -> String {
+        let r = try resolve(id)
+        let ready = Apps.bringToFront(r.app.pid) && LiveElement.copy(r.element, kAXFocusedAttribute) as? Bool == true
+        guard ready else { throw ToolError("The text was typed, but Return was not pressed: \(r.role) \"\(r.label)\" does not have the keyboard.") }
+        try Input.hotkey("return")
+        return "Pressed Return."
     }
 
     /// Apps show tips such as "New: Mode Menu" in a popover that takes the keyboard. Keys meant for the window would be lost there.
