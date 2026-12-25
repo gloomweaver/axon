@@ -115,22 +115,23 @@ public struct MenuView: View {
     public init(model: Model, peek: @escaping () -> Void) { self.model = model; self.peek = peek }
     static let targets = [(Mode.hostCurrent, "This screen"), (.hostVirtual, "Hidden display"), (.vmMacOS, "macOS sandbox"), (.vmLinux, "Linux sandbox")]
 
+    /// Only what is needed often. Everything else has its place in the settings window.
     public var body: some View {
         if !model.state.heard.isEmpty { Text(model.state.heard.prefix(80)) }
-        Text(model.state.last.prefix(80))
-        ModelsMenu(store: model.models, model: model)
+        if !model.state.last.isEmpty { Text(model.state.last.prefix(80)) }
+        ModelsLine(store: model.models) { model.settings.open(model, .models) }
         Divider()
         Picker("Run on", selection: Binding(get: { model.state.mode }, set: { m in Task { await model.engine.setTarget(m) } })) {
             ForEach(Self.targets, id: \.0) { Text($0.1).tag($0.0) }
         }.disabled(model.engine.busy)
         if model.state.peek != nil { Button("Peek at the sandbox", action: peek) }
-        Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
-        Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
-        Toggle("Show the logo", isOn: $model.logoVisible)
-        Button("Settings…") { model.settings.open(model) }.keyboardShortcut(",")
         Divider()
+        Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command]).disabled(!model.listens)
+        Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }.disabled(!model.listens)
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
-        Button("Quit Axon") { model.quit() }
+        Divider()
+        Button("Settings…") { model.settings.open(model) }.keyboardShortcut(",")
+        Button("Quit Axon") { model.quit() }.keyboardShortcut("q")
     }
 }
 

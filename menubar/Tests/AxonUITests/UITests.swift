@@ -1,3 +1,4 @@
+import AxonEngine
 import Foundation
 import Testing
 
@@ -9,6 +10,10 @@ import Testing
         let p = Pose.at(m, 0, still: true); return "\(p.levels)|\(p.nucleus)|\(p.palette)"
     }
     #expect(Set(looks).count == Mood.allCases.count)
+}
+@MainActor @Test func theMenuMentionsModelsOnlyWhenSomethingIsMissing() {
+    #expect(ModelsLine.text(ModelStore([], missing: true)) == nil)
+    #expect(ModelsLine.text(ModelStore(ModelSpec.list, missing: true))?.hasPrefix("Download the models (") == true)
 }
 @Test func brightnessStaysInRange() {
     for m in Mood.allCases {

@@ -48,8 +48,8 @@ Mac's own sound), and for Accessibility. Quit Axon and open it again once all ar
 Security, Screen Recording. The app is signed only for this Mac, so a rebuilt copy needs the permissions again.
 
 Open Ollama too. When Axon first starts, it shows the size of its models, about 12 GB in all, and asks before it downloads
-them. The menu bar shows the progress. You can pause at any time, and Axon goes on where it stopped, also after a lost
-connection or a restart. Every file is checked before it is used, and Ollama checks its own. Models that are already in
+them. The menu bar shows the progress. You can pause in the settings at any time, and Axon goes on where it stopped, also after
+a lost connection or a restart. Every file is checked before it is used, and Ollama checks its own. Models that are already in
 Ollama are used as they are.
 
 A new version of Axon can bring newer models. Axon keeps using the old ones while those download, tries each new one, and then
