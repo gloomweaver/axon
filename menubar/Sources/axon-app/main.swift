@@ -28,7 +28,8 @@ struct AxonApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     @ObservedObject var model = Delegate.model
     static let symbols: [Mood: String] = [
-        .idle: "circle", .listening: "waveform", .dictating: "text.cursor", .thinking: "ellipsis.circle", .acting: "bolt.fill", .confirming: "questionmark.circle.fill", .stopped: "stop.circle",
+        .idle: "circle", .listening: "waveform", .dictating: "text.cursor", .recording: "record.circle.fill", .thinking: "ellipsis.circle", .acting: "bolt.fill",
+        .confirming: "questionmark.circle.fill", .stopped: "stop.circle",
         .error: "exclamationmark.triangle",
     ]
     var body: some Scene {

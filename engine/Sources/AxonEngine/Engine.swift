@@ -2,15 +2,23 @@ import AxonDaemonCore
 import Foundation
 
 public enum Status: String, CaseIterable, Codable, Sendable {
-    case idle, listening, dictating, thinking, acting, confirming, stopped, error
+    case idle, listening, dictating, recording, thinking, acting, confirming, stopped, error
 }
 public struct Snapshot: Codable, Equatable, Sendable {
-    public struct Question: Codable, Equatable, Sendable { public let id: String, text: String }
+    public struct Question: Codable, Equatable, Sendable {
+        public let id: String, text: String
+        /// Wants a text instead of a yes.
+        public var wantsText = false
+    }
     public var status: Status, mode: Mode, question: Question?, last: String, heard: String, peek: String?, muted: Bool
+    public var recording: Recording?, draft: Skill?
     public init(status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool) {
         self.status = status; self.mode = mode; self.question = question; self.last = last; self.heard = heard; self.peek = peek; self.muted = muted
     }
 }
+
+/// A recording that is running now.
+public struct Recording: Codable, Equatable, Sendable { public var name: String, steps = 0 }
 
 /// What the engine needs from the sandbox VM.
 public protocol SandboxControl: AnyObject {
@@ -33,11 +41,17 @@ public final class Engine: AgentHost {
     public var muted = false
     /// Asks in the terminal. Without it, a question waits for answer().
     public var ask: ((String) async throws -> Bool)?
+    /// The same for a question that wants a text.
+    public var askText: ((String) async throws -> String?)?
     public var onLog: (String) -> Void = { _ in }
     public var onPeek: (Bool) -> Void = { _ in }
     /// Set by the voice pipeline.
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, hearing: Status?
     var phase = Status.thinking
+    public let skills: SkillStore
+    /// A recorded skill that waits for the person to check and save it.
+    public internal(set) var draft: Skill?
+    var recording: Recording?, recordingWatch: Task<Void, Never>?
 
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
@@ -47,6 +61,7 @@ public final class Engine: AgentHost {
     private var client: Task<ToolClient, Error>?
     private var running: Task<String, Error>?
     private var question: (id: String, text: String, reply: CheckedContinuation<Bool, Error>)?
+    private var blank: (id: String, text: String, reply: CheckedContinuation<String?, Error>)?
     /// Seconds without work before a VM is suspended. 0 never suspends.
     var idleSuspend = Config.idleSuspend
     private var awake: Set<Mode> = []
@@ -54,8 +69,11 @@ public final class Engine: AgentHost {
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
-    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
-        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
+    public init(
+        mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), skills: SkillStore = SkillStore(),
+        open: @escaping Connect = Engine.connect
+    ) {
+        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open; self.skills = skills
         agent = Agent(host: self, brain: brain)
     }
 
@@ -77,14 +95,18 @@ public final class Engine: AgentHost {
     func log(_ line: String) { last = line; onLog(line) }
     public var busy: Bool { running != nil }
     public var snapshot: Snapshot {
-        Snapshot(status: status, mode: mode, question: question.map { .init(id: $0.id, text: $0.text) }, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted)
+        var s = Snapshot(
+            status: status, mode: mode, question: question.map { .init(id: $0.id, text: $0.text) } ?? blank.map { .init(id: $0.id, text: $0.text, wantsText: true) }, last: last, heard: heard,
+            peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted)
+        s.recording = recording; s.draft = draft
+        return s
     }
     private var status: Status {
-        if question != nil { return .confirming }
+        if question != nil || blank != nil { return .confirming }
         if running != nil { return phase }
         if muted { return .stopped }
         if Date() < errorUntil { return .error }
-        return hearing ?? .idle
+        return hearing ?? (recording == nil ? .idle : .recording)
     }
 
     func target() async throws -> ToolClient {
@@ -101,7 +123,7 @@ public final class Engine: AgentHost {
         await (try? c?.value)?.close()
     }
     public func setTarget(_ m: Mode) async {
-        guard m != mode else { return }
+        guard m != mode, recording == nil else { return }
         await disconnect()
         mode = m
         log("Target: \(m.rawValue)")
@@ -114,7 +136,7 @@ public final class Engine: AgentHost {
         idle = Task { [weak self, idleSuspend] in
             do { try await Task.sleep(for: .seconds(idleSuspend)) } catch { return }
             guard let self else { return }
-            if running != nil { return touch() }
+            if running != nil || recording != nil { return touch() }
             for m in awake {
                 let box = m == .vmLinux ? linux : mac
                 if box.inUse { continue }
@@ -141,11 +163,12 @@ public final class Engine: AgentHost {
         }
     }
     private func perform(_ text: String) async throws -> String {
+        if recording != nil, let answer = try await skillAnswer(text) { log(answer); return answer }
         let intent = Intent.parse(text)
         if let m = intent.mode { await setTarget(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
         if intent.task.isEmpty { return "Now using \(mode.rawValue)." }
-        let answer = try await agent.run(intent.task)
+        let answer = if let a = try await skillAnswer(intent.task) { a } else { try await agent.run(intent.task) }
         log(answer)
         return answer
     }
@@ -189,6 +212,48 @@ public final class Engine: AgentHost {
         return true
     }
 
+    /// Asks for a text that a skill needs. Nil means that the person gave none.
+    func askValue(_ text: String) async throws -> String? {
+        if ask != nil { return try await askText?(text) }
+        let id = UUID().uuidString
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { k in
+                if Task.isCancelled { return k.resume(throwing: CancellationError()) }
+                blank = (id, text, k)
+            }
+        } onCancel: {
+            Task { @MainActor in self.takeBlank(id)?.resume(throwing: CancellationError()) }
+        }
+    }
+    private func takeBlank(_ id: String) -> CheckedContinuation<String?, Error>? {
+        guard let b = blank, b.id == id else { return nil }
+        blank = nil
+        return b.reply
+    }
+    /// Without an id, the text answers whatever is asked now. That is how a spoken answer arrives.
+    @discardableResult
+    public func fill(_ id: String? = nil, _ text: String?) -> Bool {
+        guard let k = (id ?? blank?.id).flatMap(takeBlank) else { return false }
+        k.resume(returning: text.flatMap { $0.trimmed.isEmpty ? nil : $0 })
+        return true
+    }
+
+    /// Lets the model finish a skill whose next step does not fit the screen.
+    func takeOver(_ name: String, done: [String], failed: String, why: String, rest: [String], pressed: [Element]) async throws -> String {
+        func list(_ s: [String]) -> String { s.isEmpty ? "none" : s.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n") }
+        let task = """
+            Finish this task: \(name). A recording of it was being replayed, and one step did not fit the screen.
+            Already done, do not repeat:
+            \(list(done))
+            The step that failed: \(failed)
+            Why: \(why)
+            Planned after it:
+            \(list(rest))
+            Look at the screen below and do what is still missing. If it is unclear, say what you see and stop.
+            """
+        return try await agent.run(task, pressed: pressed, screen: try? await target().call("get_ui_tree", [:]))
+    }
+
     /// Ends the current task and nothing else.
     public func cancel() { running?.cancel() }
 
@@ -199,7 +264,9 @@ public final class Engine: AgentHost {
         let work = running
         work?.cancel()
         if let q = question { take(q.id)?.resume(throwing: CancellationError()) }
+        if let b = blank { takeBlank(b.id)?.resume(throwing: CancellationError()) }
         log("Stopped")
+        if recording != nil { do { log(try await finishRecording()) } catch { fail(error) } }
         await disconnect()
         if mode.isVM { do { try await sandbox.suspend() } catch { fail(error) } }
         _ = try? await work?.value
@@ -240,6 +307,7 @@ public final class Engine: AgentHost {
     public func close() async {
         idle?.cancel()
         running?.cancel()
+        if recording != nil { recording = nil; recordingWatch?.cancel(); _ = try? await target().call("record", ["action": "stop"]) }
         await disconnect()
         Shell.killAll()
     }
@@ -273,7 +341,9 @@ public final class ControlServer {
         case "POST /panic": await e.panic(); return ok()
         case "POST /mute": e.muted = j["muted"] as? Bool == true; return ok()
         case "POST /dictate": e.toggleDictation(); return ok()
-        case "POST /answer": return ok(e.answer(j["id"] as? String ?? "", j["yes"] as? Bool == true))
+        case "POST /answer":
+            if let t = j["text"] as? String { return ok(e.fill(j["id"] as? String, t)) }
+            return ok(e.answer(j["id"] as? String ?? "", j["yes"] as? Bool == true))
         case "POST /target":
             guard let m = (j["mode"] as? String).flatMap(Mode.init), !e.busy else { return ok(false) }
             await e.setTarget(m); return ok()

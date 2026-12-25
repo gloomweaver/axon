@@ -98,13 +98,11 @@ public struct TreePruner {
         var descend = true
 
         if isRow {
-            let label = Self.firstNonEmpty(a.title, a.description, Self.gatherText(node, limit: 4))
+            let label = Self.label(node, a)
             if visible { emit(node, a, label: label, pad: pad, out: &out, assignID: assignID); childIndent += 1 }
             consumeText = true
         } else if Self.interactive.contains(a.role) {
-            var label = Self.firstNonEmpty(a.title, a.description, node.externalLabel())
-            if label.isEmpty && !Self.textInputs.contains(a.role) { label = Self.gatherText(node, limit: 3) }
-            if label.isEmpty { label = Self.firstNonEmpty(a.placeholder, a.help) }
+            let label = Self.label(node, a)
             // Separators are menu items without any text.
             if visible && !(a.role == "AXMenuItem" && label.isEmpty) {
                 emit(node, a, label: label, pad: pad, out: &out, assignID: assignID)
@@ -126,7 +124,7 @@ public struct TreePruner {
             let text = Self.firstNonEmpty(a.title, a.description, a.role == "AXStaticText" ? a.value : "")
             let mayPress = a.role != "AXGroup" || !text.isEmpty
             if mayPress && !inRow && node.actions().contains("AXPress") {
-                emit(node, a, label: Self.firstNonEmpty(text, Self.gatherText(node, limit: 3)), pad: pad, out: &out, assignID: assignID)
+                emit(node, a, label: Self.label(node, a), pad: pad, out: &out, assignID: assignID)
                 consumeText = true
                 childIndent += 1
             } else if !text.isEmpty && !consumeText && a.role != "AXGroup" {
@@ -142,6 +140,17 @@ public struct TreePruner {
                 child, depth: depth + 1, indent: childIndent, clip: childClip, inRow: consumeText,
                 out: &out, assignID: assignID)
         }
+    }
+
+    /// The name an element goes by, in the tree and in recorded skills.
+    static func label(_ node: UIElementSource, _ a: UIAttributes) -> String {
+        if a.role == "AXRow" { return firstNonEmpty(a.title, a.description, gatherText(node, limit: 4)) }
+        guard interactive.contains(a.role) else {
+            return firstNonEmpty(a.title, a.description, a.role == "AXStaticText" ? a.value : "", gatherText(node, limit: 3))
+        }
+        let own = firstNonEmpty(a.title, a.description, node.externalLabel())
+        if !own.isEmpty { return own }
+        return firstNonEmpty(textInputs.contains(a.role) ? "" : gatherText(node, limit: 3), a.placeholder, a.help)
     }
 
     private func emit(

@@ -13,6 +13,7 @@ public final class Model: ObservableObject {
     public let engine: Engine
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
+    var onEditSkill: (Skill) -> Void = { _ in }, onReview: (Skill) -> Void = { _ in }
     private var control: ControlServer?
     private let linuxWindows = LinuxWindows()
 
@@ -66,6 +67,7 @@ public struct MenuView: View {
         }.disabled(model.engine.busy)
         if model.state.peek != nil { Button("Peek at the sandbox", action: peek) }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
+        SkillsMenu(model: model)
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the logo", isOn: $model.logoVisible)
         Divider()
@@ -81,20 +83,39 @@ struct Overlay: View {
     }
 }
 
+/// What is being typed or edited. The Command Line Tools have no macro for @State.
+final class Editing<T>: ObservableObject {
+    @Published var value: T
+    @Published var problem = ""
+    init(_ v: T) { value = v }
+}
+
 struct Ask: View {
     let question: Snapshot.Question
     let answer: (Bool) -> Void
+    var fill: (String?) -> Void = { _ in }
+    @ObservedObject var text = Editing("")
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Axon wants to:").font(.caption).foregroundStyle(.secondary)
+            Text(question.wantsText ? "Axon needs to know:" : "Axon wants to:").font(.caption).foregroundStyle(.secondary)
             Text(question.text).font(.callout).textSelection(.enabled).lineLimit(8).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
+            if question.wantsText {
+                TextField("", text: $text.value).textFieldStyle(.roundedBorder).onSubmit { fill(text.value) }
+                HStack {
+                    Spacer(); Button("Cancel") { fill(nil) }; Button("Continue") { fill(text.value) }
+                }
+            } else {
+                HStack {
+                    Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
+                }
             }
         }
         .padding(14).frame(width: 340).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }
+
+/// A borderless panel that can take typed text without making Axon the active app.
+final class KeyPanel: NSPanel { override var canBecomeKey: Bool { true } }
 
 /// The logo at the top center. It never takes focus and lets every click through.
 @MainActor
@@ -103,12 +124,14 @@ public final class Panels {
     private let logo: NSPanel
     private let ask: NSPanel
     private var asked: String?
+    private let recording: NSPanel
+    private var review: NSWindow?, reviewed: Skill?
     private var peek: NSPanel?
     private var client: VNCClient?
     private var watch: [Any] = []
 
     static func panel(_ level: NSWindow.Level, clickThrough: Bool) -> NSPanel {
-        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let p = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.level = level
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -122,12 +145,21 @@ public final class Panels {
         self.model = model
         logo = Self.panel(.statusBar, clickThrough: true)
         ask = Self.panel(.statusBar, clickThrough: false)
+        recording = Self.panel(.statusBar, clickThrough: true)
+        recording.contentView = NSHostingView(rootView: RecordingLine(model: model))
         logo.contentView = NSHostingView(rootView: Overlay(model: model))
         logo.setContentSize(logo.contentView!.fittingSize)
         place()
+        model.onEditSkill = { [weak self] in self?.openReview($0, saved: true) }
+        model.onReview = { [weak self] in self?.openReview($0, saved: false) }
         model.onPeek = { [weak self] in $0 ? self?.openPeek() : self?.peek?.close() }
         watch.append(model.$logoVisible.sink { [weak self] in $0 ? self?.logo.orderFrontRegardless() : self?.logo.orderOut(nil) })
-        watch.append(model.$state.sink { [weak self] in self?.show($0.question) })
+        watch.append(
+            model.$state.sink { [weak self] s in
+                self?.show(s.question)
+                self?.show(s.recording)
+                self?.offer(s.draft)
+            })
         watch.append(
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.place() }
@@ -140,19 +172,63 @@ public final class Panels {
         logo.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - logo.frame.width / 2, y: top))
         ask.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - ask.frame.width / 2, y: top - logo.frame.height))
     }
+    private func show(_ r: Recording?) {
+        guard r != nil else { return recording.orderOut(nil) }
+        // The view reads the state right after this, so the size follows in the next turn.
+        DispatchQueue.main.async { [self] in
+            guard model.state.recording != nil, let v = recording.contentView, let s = NSScreen.screens.first else { return }
+            recording.setContentSize(v.fittingSize)
+            recording.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - recording.frame.width / 2, y: s.visibleFrame.maxY + 4 - logo.frame.height))
+            recording.orderFrontRegardless()
+        }
+    }
+    private func offer(_ draft: Skill?) {
+        guard draft != reviewed else { return }
+        let had = reviewed != nil
+        reviewed = draft
+        if let draft { openReview(draft, saved: false) } else if had { review?.close() } // saved or discarded by voice
+    }
+    /// Shows what was recorded, before it is kept or when it is changed later.
+    private func openReview(_ skill: Skill, saved: Bool) {
+        let w = review ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 460), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        w.title = saved ? "Edit skill" : "Check the new skill"
+        w.isReleasedWhenClosed = false
+        w.level = .floating
+        w.contentView = NSHostingView(
+            rootView: SkillReview(edit: Editing(skill), saved: saved) { [weak self] changed in
+                if let changed {
+                    do { try self?.model.engine.save(changed, replacing: saved ? skill.name : nil) } catch { return error.localizedDescription }
+                } else if !saved {
+                    self?.model.engine.discardDraft()
+                }
+                self?.review?.close()
+                return nil
+            })
+        if review == nil { w.center() }
+        review = w
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
+    }
     private func show(_ q: Snapshot.Question?) {
         guard q?.id != asked else { return }
         asked = q?.id
         guard let q else { return ask.orderOut(nil) }
         let v = NSHostingView(
-            rootView: Ask(question: q) { [weak self] yes in
-                self?.ask.orderOut(nil)
-                self?.model.engine.answer(q.id, yes)
-            })
+            rootView: Ask(
+                question: q,
+                answer: { [weak self] yes in
+                    self?.ask.orderOut(nil)
+                    self?.model.engine.answer(q.id, yes)
+                },
+                fill: { [weak self] text in
+                    self?.ask.orderOut(nil)
+                    self?.model.engine.fill(q.id, text)
+                }))
         ask.contentView = v
         ask.setContentSize(v.fittingSize)
         place()
         ask.orderFrontRegardless()
+        if q.wantsText { ask.makeKey() }
     }
 
     /// A small window above all others that shows the headless sandbox.
