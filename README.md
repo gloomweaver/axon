@@ -24,14 +24,21 @@ Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report 
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
 and end with "stop dictation", or press Option-Command-D.
 
-The logo at the top of the screen shows what Axon is doing. The line under it names the step, such as "Pressing 7 in
-Calculator", with the gist of its reasoning while it thinks. Neither takes the focus, and clicks go through them. For every
-step with the full reasoning, choose "Show steps and reasoning" in the menu bar.
+**Type instead of talking** with Option-Space, a click on the cell at the top of the screen, or "Axon, let me type". Return
+sends the request and Escape closes the field. The app you were in stays in front, so "this" still means what you selected
+there. The menu offers other shortcuts, and `defaults write dev.axon.app TypeShortcut "ctrl+shift+k"` sets any other.
+
+**The cell shows what Axon is doing.** At rest only its edge hangs from the top of the screen. While Axon works, tendrils
+hold glass panes with the request, the step, such as "Pressing 7 in Calculator", and the gist of its reasoning. Particles run
+through them: cyan while it listens, violet while it thinks, green while it acts. They don't take the focus, and clicks go
+through them, except on a long answer, which you can scroll, copy and close. For every step with the full reasoning, choose
+"Show steps and reasoning" in the menu bar. "Play a demo of the overlay" shows every state. The overlay follows Reduce
+Motion, Reduce Transparency, Increase Contrast and the light or dark appearance.
 
 **Axon has its own pointer.** It moves to each element that Axon uses, while your cursor stays where it is. A few apps
 accept only a real mouse click. For those your cursor jumps there and straight back.
 
-![The logo while listening, thinking, acting and waiting for a yes](docs/logo.jpg)
+![The overlay at rest, listening, taking a typed request, thinking, acting and with an answer](docs/overlay.jpg)
 
 **It hears you over videos and music.** Axon subtracts what your Mac is playing from the microphone. The volume does not
 change. Speech is turned into text on your Mac, also when it is not meant for Axon, and dropped unless it starts with
@@ -98,7 +105,7 @@ Environment variables, all optional:
 | --- | --- |
 | `daemon/` | Reads and operates the screen. An MCP server, also used inside the macOS sandbox |
 | `engine/` | The agent loop, speech, sandboxes, and the `axon` command |
-| `menubar/` | The app, the logo, Peek, and the Linux windows |
+| `menubar/` | The app, the overlay, Peek, and the Linux windows |
 | `wakeword/` | Trains the "Axon" wake word |
 
 ```bash
