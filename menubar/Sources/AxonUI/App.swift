@@ -88,7 +88,7 @@ public final class Model: ObservableObject {
             notice = ""
             return
         }
-        let text = "\(s) is used by another app. Choose another shortcut in Axon's menu."
+        let text = "\(s) already belongs to another app.\nChoose another shortcut in Axon's menu."
         notice = text
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
@@ -130,10 +130,11 @@ public struct MenuView: View {
 struct Ask: View {
     let question: Snapshot.Question
     let answer: (Bool) -> Void
+    @Environment(\.ink) private var ink
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Axon wants to:").font(.caption).foregroundStyle(.secondary)
-            Text(question.text).font(.callout).textSelection(.enabled).lineLimit(8).fixedSize(horizontal: false, vertical: true)
+            Text("Axon wants to:").font(.system(size: 13.5)).foregroundStyle(ink.quiet)
+            Text(question.text).font(.system(size: 13.5, weight: .medium)).foregroundStyle(ink.color).textSelection(.enabled).lineLimit(8).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
             }

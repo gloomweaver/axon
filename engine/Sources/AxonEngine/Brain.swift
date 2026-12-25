@@ -47,7 +47,7 @@ public struct Ollama: Brain {
                 if let t = m["thinking"] as? String, !t.isEmpty { await onThought?(t) }
             }
         } catch let e as URLError where e.code == .cancelled { throw CancellationError() } catch let e as URLError where e.code == .cannotConnectToHost {
-            throw AxonError("Ollama is not running. Start it with: ollama serve")
+            throw AxonError("Axon can't reach its language model. Open Ollama, then try again.")
         }
         guard var m = all else { throw AxonError("Ollama: no answer") }
         m["content"] = content; m["tool_calls"] = calls
