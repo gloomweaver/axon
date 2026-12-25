@@ -39,7 +39,9 @@ public enum Guard {
     /// The identifier itself or anything below it, so com.1password covers com.1password.1password.
     static func matches(_ id: String, _ list: [String]) -> Bool {
         let id = id.lowercased()
-        return list.contains { let want = $0.lowercased(); return id == want || id.hasPrefix(want + ".") }
+        return list.contains {
+            let want = $0.lowercased(); return id == want || id.hasPrefix(want + ".")
+        }
     }
     static func isDialog(_ i: Identity) -> Bool { matches(i.bundle, dialogs) || matches(i.signed, dialogs) }
     static func isProtected(_ i: Identity, _ rules: Rules) -> Bool {
@@ -157,7 +159,9 @@ public enum Guard {
         guard IsSecureEventInputEnabled() else { return }
         let holder = secureInputHolder().map { TreePruner.clean(identity(pid: $0).name) } ?? ""
         let who = holder.isEmpty ? "macOS does not say which app turned it on" : "macOS names \(holder) as the app that turned it on"
-        throw ToolError("Secure keyboard entry is on, which usually means a password is being typed. Axon does not click or type until it is off. \(who). If no password field is open, the user can quit that app.")
+        throw ToolError(
+            "Secure keyboard entry is on, which usually means a password is being typed. Axon does not click or type until it is off. \(who). If no password field is open, the user can quit that app."
+        )
     }
     /// macOS sometimes names the wrong app here, so this is only for the message.
     static func secureInputHolder() -> pid_t? {
@@ -217,7 +221,9 @@ public enum Guard {
     private static func windows() -> [Window] {
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return all.compactMap { w in
-            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, let b = w[kCGWindowBounds as String] as? NSDictionary, let f = CGRect(dictionaryRepresentation: b) else { return nil }
+            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, let b = w[kCGWindowBounds as String] as? NSDictionary, let f = CGRect(dictionaryRepresentation: b) else {
+                return nil
+            }
             return Window(pid: pid, frame: f, layer: w[kCGWindowLayer as String] as? Int ?? 0, alpha: (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1)
         }
     }
