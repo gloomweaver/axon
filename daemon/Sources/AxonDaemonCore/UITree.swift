@@ -1,0 +1,215 @@
+import CoreGraphics
+import Foundation
+
+/// The attributes of one accessibility element that the pruner needs.
+public struct UIAttributes {
+    public var role = ""
+    public var subrole = ""
+    public var title = ""
+    public var description = ""
+    public var value = ""
+    public var placeholder = ""
+    public var help = ""
+    public var enabled = true
+    public var focused = false
+    public var selected = false
+    public var frame: CGRect?
+    public init(role: String = "") { self.role = role }
+}
+
+/// A lazily read element. `LiveElement` reads AXUIElement; tests use fixtures.
+public protocol UIElementSource: AnyObject {
+    func attributes() -> UIAttributes
+    func children() -> [UIElementSource]
+    func actions() -> [String]
+    /// Text of the separate element that labels this one, if any.
+    func externalLabel() -> String
+}
+
+public struct TreeEntry {
+    public let id: Int
+    public let role: String
+    public let label: String
+    public let frame: CGRect?
+    public let source: UIElementSource
+}
+
+public struct PrunedTree {
+    public var lines: [String] = []
+    public var entries: [TreeEntry] = []
+    public var visited = 0
+    public var truncated = false
+}
+
+public struct TreePruner {
+    public var maxEntries = 300
+    public var maxVisited = 4000
+    public var maxDepth = 60
+    public init() {}
+
+    static let interactive: Set<String> = [
+        "AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+        "AXMenuButton", "AXComboBox", "AXSlider", "AXLink", "AXMenuItem", "AXMenuBarItem",
+        "AXDisclosureTriangle", "AXIncrementor", "AXColorWell", "AXDateField", "AXTimeField",
+        "AXSwitch", "AXDockItem",
+    ]
+    static let textInputs: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXDateField", "AXTimeField"]
+    static let containers: Set<String> = [
+        "AXWindow", "AXSheet", "AXDrawer", "AXToolbar", "AXTabGroup", "AXOutline", "AXTable", "AXList",
+        "AXWebArea", "AXMenu", "AXMenuBar", "AXPopover", "AXRadioGroup", "AXBrowser",
+    ]
+    /// Roles whose usefulness depends on whether they expose an action.
+    static let maybePressable: Set<String> = ["AXImage", "AXCell", "AXGroup", "AXStaticText", "AXUnknown", "AXHeading"]
+
+    /// `assignID` returns a stable id for an element, so an id never moves to another element.
+    public func prune(roots: [UIElementSource], assignID: (UIElementSource) -> Int) -> PrunedTree {
+        var out = PrunedTree()
+        for root in roots { walk(root, depth: 0, indent: 0, clip: nil, inRow: false, out: &out, assignID: assignID) }
+        return out
+    }
+
+    private func walk(
+        _ node: UIElementSource, depth: Int, indent: Int, clip: CGRect?, inRow: Bool,
+        out: inout PrunedTree, assignID: (UIElementSource) -> Int
+    ) {
+        guard depth < maxDepth, out.visited < maxVisited, out.entries.count < maxEntries else {
+            out.truncated = true
+            return
+        }
+        out.visited += 1
+        let a = node.attributes()
+        if a.role.isEmpty || a.role == "AXScrollBar" || a.role == "AXGrowArea" || a.role == "AXRuler" { return }
+
+        // Elements scrolled out of view or collapsed cannot be acted on. A zero-size
+        // group can still hold visible children, so only its own line is dropped.
+        var visible = true
+        if let f = a.frame {
+            if f.width < 1 || f.height < 1 { visible = false } else if let clip, !clip.intersects(f) { return }
+        }
+
+        var childIndent = indent
+        var childClip = clip
+        if ["AXWindow", "AXSheet", "AXScrollArea", "AXWebArea"].contains(a.role), let f = a.frame, visible {
+            childClip = clip.map { $0.intersection(f) } ?? f
+        }
+        let pad = String(repeating: "  ", count: indent)
+        let isRow = a.role == "AXRow"
+        var consumeText = inRow
+        var descend = true
+
+        if isRow {
+            let label = Self.firstNonEmpty(a.title, a.description, Self.gatherText(node, limit: 4))
+            if visible { emit(node, a, label: label, pad: pad, out: &out, assignID: assignID); childIndent += 1 }
+            consumeText = true
+        } else if Self.interactive.contains(a.role) {
+            var label = Self.firstNonEmpty(a.title, a.description, node.externalLabel())
+            if label.isEmpty && !Self.textInputs.contains(a.role) { label = Self.gatherText(node, limit: 3) }
+            if label.isEmpty { label = Self.firstNonEmpty(a.placeholder, a.help) }
+            // Separators are menu items without any text.
+            if visible && !(a.role == "AXMenuItem" && label.isEmpty) {
+                emit(node, a, label: label, pad: pad, out: &out, assignID: assignID)
+            }
+            childIndent += 1
+            switch a.role {
+            case "AXMenuBarItem", "AXMenuItem": descend = a.selected // only follow an open menu
+            case "AXPopUpButton", "AXMenuButton", "AXComboBox": descend = true
+            case "AXLink": consumeText = true
+            default: descend = false
+            }
+        } else if Self.containers.contains(a.role) {
+            let label = Self.firstNonEmpty(a.title, a.description)
+            if visible {
+                out.lines.append(pad + Self.short(a.role) + (label.isEmpty ? ":" : " \(Self.quote(label)):"))
+                childIndent += 1
+            }
+        } else if visible && Self.maybePressable.contains(a.role) {
+            let text = Self.firstNonEmpty(a.title, a.description, a.role == "AXStaticText" ? a.value : "")
+            let mayPress = a.role != "AXGroup" || !text.isEmpty
+            if mayPress && !inRow && node.actions().contains("AXPress") {
+                emit(node, a, label: Self.firstNonEmpty(text, Self.gatherText(node, limit: 3)), pad: pad, out: &out, assignID: assignID)
+                consumeText = true
+                childIndent += 1
+            } else if !text.isEmpty && !consumeText && a.role != "AXGroup" {
+                // Displays such as Calculator's carry a fixed label and keep the reading in the value.
+                let reading = a.role == "AXStaticText" && !a.value.isEmpty && a.value != text ? " value=\(Self.quote(a.value))" : ""
+                out.lines.append("\(pad)\(Self.short(a.role)) \(Self.quote(text))\(reading)")
+            }
+        }
+
+        guard descend else { return }
+        for child in node.children() {
+            walk(
+                child, depth: depth + 1, indent: childIndent, clip: childClip, inRow: consumeText,
+                out: &out, assignID: assignID)
+        }
+    }
+
+    private func emit(
+        _ node: UIElementSource, _ a: UIAttributes, label: String, pad: String,
+        out: inout PrunedTree, assignID: (UIElementSource) -> Int
+    ) {
+        let id = assignID(node)
+        var line = "\(pad)[\(id)] \(Self.roleName(a))"
+        if !label.isEmpty { line += " \(Self.quote(label))" }
+        if a.subrole == "AXSecureTextField" {
+            line += " (secure)"
+        } else if !a.value.isEmpty && a.value != label && !["AXButton", "AXRow", "AXLink"].contains(a.role) {
+            line += " value=\(Self.quote(a.value))"
+        }
+        if !a.enabled { line += " (disabled)" }
+        if a.focused { line += " (focused)" }
+        if a.selected { line += " (selected)" }
+        out.lines.append(line)
+        out.entries.append(TreeEntry(id: id, role: Self.roleName(a), label: Self.clean(label), frame: a.frame, source: node))
+    }
+
+    static func gatherText(_ node: UIElementSource, limit: Int) -> String {
+        var parts: [String] = []
+        var budget = 25
+        func visit(_ n: UIElementSource, _ depth: Int) {
+            guard depth < 6, parts.count < limit, budget > 0 else { return }
+            for c in n.children() {
+                guard budget > 0, parts.count < limit else { return }
+                budget -= 1
+                let a = c.attributes()
+                if ["AXStaticText", "AXTextField", "AXImage", "AXHeading"].contains(a.role) {
+                    let t = firstNonEmpty(a.title, a.role == "AXImage" ? "" : a.value, a.description)
+                    if !t.isEmpty { parts.append(clean(t)) }
+                }
+                visit(c, depth + 1)
+            }
+        }
+        visit(node, 0)
+        return parts.joined(separator: " · ")
+    }
+
+    static func roleName(_ a: UIAttributes) -> String {
+        switch a.subrole {
+        case "AXSearchField": return "SearchField"
+        case "AXSecureTextField": return "SecureTextField"
+        case "AXTabButton": return "Tab"
+        case "AXSwitch", "AXToggle": return "Switch"
+        case "AXCloseButton": return "CloseButton"
+        case "AXMinimizeButton": return "MinimizeButton"
+        case "AXFullScreenButton", "AXZoomButton": return "ZoomButton"
+        default: return short(a.role)
+        }
+    }
+
+    static func short(_ role: String) -> String {
+        if role == "AXStaticText" { return "Text" }
+        return role.hasPrefix("AX") ? String(role.dropFirst(2)) : role
+    }
+
+    static func firstNonEmpty(_ options: String...) -> String {
+        options.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
+    }
+
+    /// One line, bounded length, so on-screen text cannot forge extra tree lines.
+    static func clean(_ s: String, max: Int = 120) -> String {
+        let one = String(s.prefix(max * 4)).components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        return one.count > max ? String(one.prefix(max)) + "…" : one
+    }
+
+    static func quote(_ s: String) -> String { "\"" + clean(s).replacingOccurrences(of: "\"", with: "'") + "\"" }
+}

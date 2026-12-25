@@ -1,0 +1,46 @@
+#!/bin/bash
+# Builds menubar/dist/Axon.app with everything in it except Ollama, whisper-server and Tart.
+set -euo pipefail
+cd "$(dirname "$0")"
+root="$(cd .. && pwd)"
+[ -f "$root/models/ggml-large-v3-turbo-q5_0.bin" ] && [ -d "$root/vendor" ] || { echo "Run ./setup.sh first."; exit 1; }
+# Separate packages, separate build folders: they build side by side.
+swift build -c release --package-path ../daemon & daemon=$!
+swift build -c release --package-path ../engine --product axon & engine=$!
+swift build -c release
+wait $daemon; wait $engine
+app=dist/Axon.app
+rm -rf "$app"
+mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
+cp .build/release/axon-app "$app/Contents/MacOS/Axon"
+cp ../engine/.build/release/axon "$app/Contents/Helpers/axon"
+res="$app/Contents/Resources"
+cp ../daemon/.build/release/axon-daemon "$res/"
+# -L follows the version symlink, -c shares disk blocks with the originals.
+cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
+mkdir "$res/models"
+cp -c ../models/*.onnx ../models/*.bin "$res/models/"
+cp ../LICENSE ../THIRD_PARTY_NOTICES.md "$res/"
+cat > "$app/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.axon.app</string>
+<key>CFBundleName</key><string>Axon</string>
+<key>CFBundleExecutable</key><string>Axon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>LSUIElement</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Axon listens for its name and for dictation. Audio stays on this Mac.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Axon removes what your Mac is playing from the microphone, so it hears you over videos and music. Audio stays on this Mac.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Axon talks to its sandbox VM, which macOS treats as a device on your local network.</string>
+<key>NSAppTransportSecurity</key><dict>
+<key>NSAllowsLocalNetworking</key><true/>
+<key>NSExceptionDomains</key><dict><key>192.168.64.0/24</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict></dict>
+</dict>
+</dict></plist>
+P
+codesign --force --sign - "$res/axon-daemon" "$res/libonnxruntime.dylib" "$app/Contents/Helpers/axon"
+codesign --force --sign - "$app"
+echo "$app"

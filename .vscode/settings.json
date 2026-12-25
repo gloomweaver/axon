@@ -1,0 +1,23 @@
+{
+  // Loads every Swift package in the repo (daemon/, menubar/ and any added later).
+  "swift.searchSubfoldersForPackages": true,
+  "swift.ignoreSearchingForPackagesInSubfolders": [".", ".build", "dist", "models", "vendor", "Packages", "out"],
+  // launch.json is written by hand, so the Swift extension should not add to it.
+  "swift.autoGenerateLaunchConfigurations": false,
+
+  // With the Command Line Tools alone, Swift 6.4 fails about every second test build because it does not
+  // find the macros behind @Test. Naming their folder fixes it. The "test" task passes the same flag.
+  "swift.additionalTestArguments": ["-Xswiftc", "-plugin-path", "-Xswiftc", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"],
+
+  "files.exclude": { "**/.build": true },
+  "files.watcherExclude": { "**/.build/**": true, "**/dist/**": true, "models/**": true },
+  "search.exclude": { "**/.build": true, "**/dist": true, "models": true },
+
+  // Saving a Swift file formats it with .swift-format.
+  "[swift]": {
+    "editor.tabSize": 4,
+    "editor.insertSpaces": true,
+    "editor.defaultFormatter": "swiftlang.swift-vscode",
+    "editor.formatOnSave": true
+  }
+}

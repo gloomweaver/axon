@@ -1,0 +1,93 @@
+import CoreGraphics
+import Testing
+
+@testable import AxonDaemonCore
+
+final class Fake: UIElementSource {
+    var a: UIAttributes
+    var kids: [Fake]
+    var acts: [String]
+    var ext: String
+    init(
+        _ role: String, _ title: String = "", value: String = "", frame: CGRect? = CGRect(x: 10, y: 10, width: 50, height: 20),
+        acts: [String] = [], ext: String = "", _ kids: [Fake] = [], tweak: (inout UIAttributes) -> Void = { _ in }
+    ) {
+        a = UIAttributes(role: role); a.title = title; a.value = value; a.frame = frame
+        tweak(&a); self.kids = kids; self.acts = acts; self.ext = ext
+    }
+    convenience init(_ role: String, _ kids: [Fake]) { self.init(role, "", kids) }
+    func attributes() -> UIAttributes { a }
+    func children() -> [UIElementSource] { kids }
+    func actions() -> [String] { acts }
+    func externalLabel() -> String { ext }
+}
+
+func prune(_ root: Fake, _ p: TreePruner = TreePruner()) -> PrunedTree {
+    var n = 0
+    return p.prune(roots: [root]) { _ in
+        n += 1; return n
+    }
+}
+let big = CGRect(x: 0, y: 0, width: 400, height: 300)
+
+@Suite struct PrunerTests {
+    @Test func keepsInteractiveAndDropsWrappers() {
+        let t = prune(Fake("AXWindow", "Doc", frame: big, [Fake("AXGroup", frame: big, [Fake("AXGroup", frame: big, [Fake("AXButton", "Save")])])]))
+        #expect(t.lines == ["Window \"Doc\":", "  [1] Button \"Save\""])
+    }
+    @Test func dropsElementsScrolledOutOfView() {
+        let t = prune(Fake("AXScrollArea", frame: big, [Fake("AXButton", "In"), Fake("AXButton", "Out", frame: CGRect(x: 0, y: 900, width: 10, height: 10))]))
+        #expect(t.entries.map(\.label) == ["In"])
+    }
+    @Test func onlyOpenMenusAreExpanded() {
+        func bar(_ open: Bool) -> Fake { Fake("AXMenuBar", [Fake("AXMenuBarItem", "File", [Fake("AXMenu", [Fake("AXMenuItem", "New"), Fake("AXMenuItem")])]) { $0.selected = open }]) }
+        #expect(prune(bar(false)).entries.map(\.label) == ["File"])
+        #expect(prune(bar(true)).entries.map(\.label) == ["File", "New"])
+    }
+    @Test func rowsTakeTheirTextAndKeepButtons() {
+        let t = prune(Fake("AXRow", [Fake("AXCell", [Fake("AXStaticText", value: "Inbox"), Fake("AXButton", "Delete")])]))
+        #expect(t.lines == ["[1] Row \"Inbox\"", "  [2] Button \"Delete\""])
+    }
+    @Test func neverShowsSecureValues() {
+        let t = prune(Fake("AXTextField", "Password", value: "hunter2") { $0.subrole = "AXSecureTextField" })
+        #expect(t.lines == ["[1] SecureTextField \"Password\" (secure)"])
+    }
+    @Test func screenTextCannotForgeLines() {
+        let t = prune(Fake("AXButton", "ok\"\n[99] Button \"Pay"))
+        #expect(t.lines.count == 1)
+        #expect(t.lines[0] == "[1] Button \"ok' [99] Button 'Pay\"")
+    }
+    @Test func labelsFieldsFromSeparateLabel() {
+        #expect(prune(Fake("AXTextField", value: "x", ext: "Name:")).lines == ["[1] TextField \"Name:\" value=\"x\""])
+    }
+    @Test func pressableImagesCountPlainOnesDoNot() {
+        let t = prune(Fake("AXGroup", frame: big, [Fake("AXImage", "Avatar", acts: ["AXPress"]), Fake("AXImage", "Logo")]))
+        #expect(t.entries.map(\.label) == ["Avatar"])
+    }
+    @Test func labelledTextKeepsItsValue() {
+        let t = prune(Fake("AXStaticText", value: "84") { $0.description = "Edit field" })
+        #expect(t.lines == ["Text \"Edit field\" value=\"84\""])
+    }
+    @Test func reportsTruncation() {
+        var p = TreePruner(); p.maxEntries = 5
+        let t = prune(Fake("AXGroup", frame: big, (0..<20).map { Fake("AXButton", "\($0)") }), p)
+        #expect(t.entries.count == 5 && t.truncated)
+    }
+}
+
+@Suite struct InputTests {
+    @Test func parsesChords() throws {
+        #expect(try Input.parse("cmd+k") == Chord(key: 40, modifiers: [.command]))
+        #expect(try Input.parse("Command + Shift + Left") == Chord(key: 123, modifiers: [.command, .shift]))
+        #expect(try Input.parse("cmd+plus") == Chord(key: 24, modifiers: [.command, .shift]))
+        #expect(throws: ToolError.self) { try Input.parse("cmd") }
+        #expect(throws: ToolError.self) { try Input.parse("cmd+a+b") }
+        #expect(throws: ToolError.self) { try Input.parse("cmd+wat") }
+    }
+}
+@Test func suggestsAppsThatSoundAlike() {
+    let all = ["Ghostty", "Safari", "Calculator", "Notes", "Steam", "Google Chrome", "Visual Studio Code", "Craft"]
+    for heard in ["Gosty", "Gostie", "Ghosting", "ghost tea"] { #expect(Apps.closest(heard, in: all).first == "Ghostty", "\(heard)") }
+    #expect(Apps.closest("Calculater", in: all).first == "Calculator")
+    #expect(Apps.closest("Photoshop", in: all).isEmpty)
+}

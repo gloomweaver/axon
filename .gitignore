@@ -1,0 +1,7 @@
+.build/
+models/*
+!models/axon.onnx
+dist/
+.DS_Store
+*.log
+vendor/

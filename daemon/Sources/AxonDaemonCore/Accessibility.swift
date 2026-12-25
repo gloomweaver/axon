@@ -1,0 +1,442 @@
+import AppKit
+import ApplicationServices
+import Foundation
+
+public struct ToolError: Error, CustomStringConvertible {
+    public let description: String
+    public init(_ d: String) { description = d }
+}
+
+/// An AXUIElement read on demand. Attributes come back in one IPC round trip.
+public final class LiveElement: UIElementSource {
+    public let element: AXUIElement
+    private var cached: UIAttributes?
+    private var cachedChildren: [UIElementSource]?
+    private var titleElement: AXUIElement?
+
+    public init(_ element: AXUIElement) { self.element = element }
+
+    private static let names =
+        [
+            kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+            "AXPlaceholderValue", kAXHelpAttribute, kAXEnabledAttribute, kAXFocusedAttribute, kAXSelectedAttribute,
+            kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute, "AXVisibleRows", kAXTitleUIElementAttribute,
+        ] as CFArray
+
+    public func attributes() -> UIAttributes {
+        if let cached { return cached }
+        var a = UIAttributes()
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, Self.names, AXCopyMultipleAttributeOptions(), &raw) == .success,
+            let v = raw as? [AnyObject], v.count == 15
+        else {
+            cached = a
+            cachedChildren = []
+            return a
+        }
+        func str(_ i: Int) -> String { v[i] as? String ?? "" }
+        a.role = str(0); a.subrole = str(1); a.title = str(2); a.description = str(3)
+        if a.subrole != kAXSecureTextFieldSubrole { a.value = Self.describe(v[4], role: a.role) }
+        a.placeholder = str(5); a.help = str(6)
+        a.enabled = v[7] as? Bool ?? true
+        a.focused = v[8] as? Bool ?? false
+        a.selected = v[9] as? Bool ?? false
+        if let p = Self.point(v[10]), let s = Self.size(v[11]) { a.frame = CGRect(origin: p, size: s) }
+        // Long tables report every row as a child; only the visible ones are useful.
+        let rows = Self.elements(v[13])
+        let kids = Self.elements(v[12])
+        if rows.isEmpty {
+            cachedChildren = kids.map(LiveElement.init)
+        } else {
+            cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map(LiveElement.init)
+        }
+        if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
+        cached = a
+        return a
+    }
+
+    public func children() -> [UIElementSource] { _ = attributes(); return cachedChildren ?? [] }
+    public func actions() -> [String] {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
+        return names as? [String] ?? []
+    }
+    public func externalLabel() -> String {
+        _ = attributes()
+        guard let titleElement else { return "" }
+        return Self.string(titleElement, kAXValueAttribute) ?? Self.string(titleElement, kAXTitleAttribute) ?? ""
+    }
+
+    // MARK: Raw helpers
+
+    static func copy(_ e: AXUIElement, _ name: String) -> AnyObject? {
+        var out: CFTypeRef?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &out) == .success ? out : nil
+    }
+    static func string(_ e: AXUIElement, _ name: String) -> String? { copy(e, name) as? String }
+    static func role(_ e: AXUIElement) -> String { string(e, kAXRoleAttribute) ?? "" }
+    static func child(_ e: AXUIElement, _ name: String) -> AXUIElement? {
+        guard let v = copy(e, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+        return (v as! AXUIElement)
+    }
+    static func elements(_ v: AnyObject?) -> [AXUIElement] {
+        guard let list = v as? [AnyObject] else { return [] }
+        return list.filter { CFGetTypeID($0) == AXUIElementGetTypeID() }.map { $0 as! AXUIElement }
+    }
+    static func point(_ v: AnyObject?) -> CGPoint? {
+        guard let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var p = CGPoint.zero
+        return AXValueGetValue(v as! AXValue, .cgPoint, &p) ? p : nil
+    }
+    static func size(_ v: AnyObject?) -> CGSize? {
+        guard let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var s = CGSize.zero
+        return AXValueGetValue(v as! AXValue, .cgSize, &s) ? s : nil
+    }
+    static func frame(_ e: AXUIElement) -> CGRect? {
+        guard let p = point(copy(e, kAXPositionAttribute)), let s = size(copy(e, kAXSizeAttribute)) else { return nil }
+        return CGRect(origin: p, size: s)
+    }
+    static func describe(_ v: AnyObject, role: String) -> String {
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber {
+            if ["AXCheckBox", "AXRadioButton", "AXSwitch", "AXDisclosureTriangle"].contains(role) {
+                return n.intValue == 0 ? "off" : (n.intValue == 1 ? "on" : "mixed")
+            }
+            return n.stringValue
+        }
+        return ""
+    }
+    static func isSettable(_ e: AXUIElement, _ name: String) -> Bool {
+        var s: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(e, name as CFString, &s) == .success && s.boolValue
+    }
+}
+
+public struct AppInfo {
+    public let pid: pid_t
+    public let name: String
+    public let bundleID: String
+    public var json: [String: Any] { ["name": name, "bundle_id": bundleID, "pid": Int(pid)] }
+}
+
+public enum Apps {
+    /// AppKit's running-application state is only refreshed on the main run loop.
+    static func onMain<T>(_ body: () -> T) -> T {
+        Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
+    }
+    /// Axon's own window holds the "Allow" button, so the agent must never be able to reach it.
+    static let ownUI = "dev.axon.app"
+    static func info(_ a: NSRunningApplication) -> AppInfo {
+        AppInfo(pid: a.processIdentifier, name: a.localizedName ?? "", bundleID: a.bundleIdentifier ?? "")
+    }
+    public static func frontmost() -> AppInfo? { onMain { NSWorkspace.shared.frontmostApplication.map(info) } }
+
+    public static func find(_ name: String) -> AppInfo? {
+        let want = name.lowercased().replacingOccurrences(of: ".app", with: "")
+        return onMain {
+            let apps = NSWorkspace.shared.runningApplications
+                .filter { $0.activationPolicy != .prohibited && $0.bundleIdentifier != ownUI }
+                .sorted { $0.activationPolicy.rawValue < $1.activationPolicy.rawValue }
+            let exact = apps.first {
+                $0.localizedName?.lowercased() == want || $0.bundleIdentifier?.lowercased() == want
+                    || $0.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == want
+            }
+            return (exact ?? apps.first { $0.localizedName?.lowercased().contains(want) ?? false }).map(info)
+        }
+    }
+
+    /// Setting AXFrontmost works from a background process, unlike cooperative activation.
+    @discardableResult
+    /// Installed apps whose names sound like this one. Speech recognition often writes "Gosty" for Ghostty.
+    public static func similar(to name: String) -> [String] {
+        let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        let all = dirs.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+        return closest(name, in: all)
+    }
+    static func closest(_ name: String, in all: [String]) -> [String] {
+        /// The consonants, with letters that sound alike made equal.
+        func sound(_ s: String) -> [Character] {
+            var out: [Character] = []
+            for c in s.lowercased() where c.isLetter && !"aeiouyh".contains(c) {
+                let c: Character = "ckq".contains(c) ? "k" : c == "z" ? "s" : c
+                if out.last != c { out.append(c) }
+            }
+            return out
+        }
+        func distance(_ a: [Character], _ b: [Character]) -> Int {
+            var row = Array(0...b.count)
+            for (i, x) in a.enumerated() {
+                var corner = row[0]; row[0] = i + 1
+                for (j, y) in b.enumerated() { (corner, row[j + 1]) = (row[j + 1], min(row[j] + 1, row[j + 1] + 1, corner + (x == y ? 0 : 1))) }
+            }
+            return row[b.count]
+        }
+        let n = name.lowercased().filter { $0.isLetter }
+        return all.map { a in (a, Double(distance(sound(n), sound(a)) + distance(Array(n), Array(a.lowercased()))) / Double(max(n.count, a.count))) }
+            .filter { $0.1 <= 0.65 }.sorted { $0.1 < $1.1 }.prefix(3).map(\.0)
+    }
+    public static func bringToFront(_ pid: pid_t, timeout: TimeInterval = 2) -> Bool {
+        if frontmost()?.pid == pid { return true }
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        onMain { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if frontmost()?.pid == pid { return true }
+            usleep(30_000)
+        }
+        return false
+    }
+}
+
+/// Keeps ids stable: the same element keeps its id between snapshots, and a retired id is never reused.
+public final class ElementRegistry {
+    public struct Record {
+        public let element: AXUIElement
+        public let app: AppInfo
+        public let role: String
+        public let label: String
+    }
+    private struct Key: Hashable {
+        let element: AXUIElement
+        static func == (a: Key, b: Key) -> Bool { CFEqual(a.element, b.element) }
+        func hash(into h: inout Hasher) { h.combine(CFHash(element)) }
+    }
+    private var ids: [Key: Int] = [:]
+    private var records: [Int: Record] = [:]
+    private var next = 1
+
+    public func id(for e: AXUIElement) -> Int {
+        if let id = ids[Key(element: e)] { return id }
+        defer { next += 1 }
+        return next
+    }
+    public func replace(with entries: [TreeEntry], app: AppInfo) {
+        ids.removeAll(keepingCapacity: true)
+        records.removeAll(keepingCapacity: true)
+        for e in entries {
+            guard let live = e.source as? LiveElement else { continue }
+            ids[Key(element: live.element)] = e.id
+            records[e.id] = Record(element: live.element, app: app, role: e.role, label: e.label)
+        }
+    }
+    public func record(_ id: Int) -> Record? { records[id] }
+}
+
+public final class Accessibility {
+    let registry = ElementRegistry()
+    /// Draws a box around a target before acting on it (host mode).
+    public var highlight: ((CGRect) -> Void)?
+
+    public init() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0) }
+
+    public static var trusted: Bool { AXIsProcessTrusted() }
+
+    func requireTrust() throws {
+        guard Self.trusted else {
+            throw ToolError("Accessibility permission is not granted to axon-daemon. Grant it in System Settings > Privacy & Security > Accessibility.")
+        }
+    }
+
+    public func tree(appName: String?) throws -> (text: String, structured: [String: Any]) {
+        try requireTrust()
+        let app: AppInfo
+        if let appName, !appName.isEmpty {
+            guard let found = Apps.find(appName) else { throw ToolError("\"\(appName)\" is not running. Use open_app first.") }
+            app = found
+        } else {
+            guard let front = Apps.frontmost(), front.bundleID != Apps.ownUI else { throw ToolError("No app is active.") }
+            app = front
+        }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let root = AXUIElementCreateApplication(app.pid)
+        // Chromium and Electron build their tree only when asked.
+        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+
+        let windows = LiveElement.elements(LiveElement.copy(root, kAXWindowsAttribute))
+        let window = LiveElement.child(root, kAXFocusedWindowAttribute) ?? LiveElement.child(root, kAXMainWindowAttribute) ?? windows.first
+        let menuBar = LiveElement.child(root, kAXMenuBarAttribute)
+
+        let pruner = TreePruner()
+        // New ids handed out in this snapshot must be distinct before the registry is replaced.
+        let win = pruner.prune(roots: window.map { [LiveElement($0)] } ?? []) { registry.id(for: ($0 as! LiveElement).element) }
+        let menu = pruner.prune(roots: menuBar.map { [LiveElement($0)] } ?? []) { registry.id(for: ($0 as! LiveElement).element) }
+        registry.replace(with: win.entries + menu.entries, app: app)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+
+        // Window controls alone mean the app draws its own interface.
+        let chrome: Set<String> = ["CloseButton", "MinimizeButton", "ZoomButton"]
+        let empty = !win.entries.contains { !chrome.contains($0.role) }
+
+        var lines = ["App: \(TreePruner.clean(app.name)) (\(app.bundleID))"]
+        lines += win.lines
+        let others = windows.filter { w in window.map { !CFEqual($0, w) } ?? true }
+            .compactMap { LiveElement.string($0, kAXTitleAttribute) }.filter { !$0.isEmpty }
+        if !others.isEmpty { lines.append("Other windows: " + others.prefix(8).map(TreePruner.quote).joined(separator: ", ")) }
+        lines += menu.lines
+        if win.truncated { lines.append("(tree truncated)") }
+        if empty { lines.append("(no usable elements in the window; use screenshot)") }
+
+        let elements: [[String: Any]] = (win.entries + menu.entries).map { e in
+            var d: [String: Any] = ["id": e.id, "role": e.role, "label": e.label]
+            if let f = e.frame { d["frame"] = [Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)] }
+            return d
+        }
+        return (
+            lines.joined(separator: "\n"),
+            [
+                "app": app.json, "elements": elements, "empty": empty,
+                "truncated": win.truncated, "elapsed_ms": (ms * 10).rounded() / 10,
+            ]
+        )
+    }
+
+    func resolve(_ id: Int) throws -> ElementRegistry.Record {
+        try requireTrust()
+        guard let r = registry.record(id) else { throw ToolError("Unknown element id \(id). Call get_ui_tree for current ids.") }
+        guard !LiveElement.role(r.element).isEmpty else {
+            throw ToolError("Element \(id) (\(r.role) \"\(r.label)\") is gone. Call get_ui_tree again.")
+        }
+        return r
+    }
+
+    private func reveal(_ r: ElementRegistry.Record) -> CGRect? {
+        AXUIElementPerformAction(r.element, "AXScrollToVisible" as CFString)
+        guard let f = LiveElement.frame(r.element), f.width >= 1, f.height >= 1 else { return nil }
+        highlight?(f)
+        return f
+    }
+
+    public func click(id: Int) throws -> String {
+        let r = try resolve(id)
+        let name = "\(r.role) \"\(r.label)\""
+        if LiveElement.copy(r.element, kAXEnabledAttribute) as? Bool == false { throw ToolError("\(name) is disabled.") }
+        let frame = reveal(r)
+        let actions = LiveElement(r.element).actions()
+
+        if actions.contains(kAXPressAction) {
+            switch AXUIElementPerformAction(r.element, kAXPressAction as CFString) {
+            case .success: return "Clicked \(name)."
+            case .cannotComplete:
+                // The press was delivered; the app is busy, usually in a menu or modal dialog.
+                // Clicking again here could trigger the action twice.
+                return "Clicked \(name). The app has not answered yet, so a menu or dialog may be open."
+            case .invalidUIElement: throw ToolError("\(name) is gone. Call get_ui_tree again.")
+            default: break
+            }
+        } else if r.role == "Row", LiveElement.isSettable(r.element, kAXSelectedAttribute),
+            AXUIElementSetAttributeValue(r.element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success
+        {
+            return "Selected \(name)."
+        }
+        guard let frame else { throw ToolError("\(name) has no position on screen and does not support pressing.") }
+        try mouseClick(r, at: CGPoint(x: frame.midX, y: frame.midY))
+        return "Clicked \(name) with the mouse."
+    }
+
+    private func mouseClick(_ r: ElementRegistry.Record, at p: CGPoint) throws {
+        guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so it was not clicked.") }
+        if let w = LiveElement.child(r.element, kAXWindowAttribute) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
+        // Never click through to another app's window lying on top. The window order settles shortly after activation.
+        var cover: pid_t = 0
+        for _ in 0..<10 {
+            var hit: AXUIElement?
+            cover = 0
+            if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, let hit {
+                AXUIElementGetPid(hit, &cover)
+            }
+            // The logo lets clicks through, but the confirmation panel does not.
+            if cover == 0 || cover == r.app.pid { break }
+            usleep(50_000)
+        }
+        guard cover == 0 || cover == r.app.pid else {
+            let who = Apps.onMain { NSRunningApplication(processIdentifier: cover)?.localizedName } ?? "Another app"
+            throw ToolError("\(who) covers this element, so it was not clicked.")
+        }
+        try Input.click(at: p)
+    }
+
+    /// Dictation: inserts at the cursor of whatever has keyboard focus.
+    public func moveWindow(pid: pid_t, from: CGRect, to: CGPoint) throws -> String {
+        try requireTrust()
+        let windows = LiveElement.elements(LiveElement.copy(AXUIElementCreateApplication(pid), kAXWindowsAttribute))
+        func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 2 }
+        guard
+            let w = windows.first(where: { LiveElement.frame($0).map { near($0.minX, from.minX) && near($0.minY, from.minY) && near($0.width, from.width) && near($0.height, from.height) } ?? false })
+        else { throw ToolError("No window has that frame.") }
+        var p = to
+        AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &p)!)
+        guard let now = LiveElement.frame(w), near(now.minX, to.x), near(now.minY, to.y) else { throw ToolError("The window did not move.") }
+        return "Moved."
+    }
+
+    /// Sends text to the frontmost app as key presses, for apps that have no text field.
+    public func pressKeys(_ text: String) throws -> String {
+        try requireTrust()
+        guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
+        let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute)
+        if let e, LiveElement.string(e, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { throw ToolError("A password field has the cursor. Use its id.") }
+        try Input.type(text, together: false)
+        return "Typed into \(app.name) with the keyboard."
+    }
+
+    public func typeFocused(_ text: String) throws -> String {
+        try requireTrust()
+        guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
+        guard let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute),
+            TreePruner.textInputs.contains(LiveElement.role(e)) || LiveElement.isSettable(e, kAXSelectedTextAttribute)
+        else {
+            throw ToolError("No text field has the cursor.")
+        }
+        if LiveElement.string(e, kAXSubroleAttribute) != kAXSecureTextFieldSubrole, LiveElement.isSettable(e, kAXSelectedTextAttribute) {
+            let before = LiveElement.string(e, kAXValueAttribute)
+            if AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success,
+                LiveElement.string(e, kAXValueAttribute) != before
+            {
+                return "Typed into \(app.name)."
+            }
+        }
+        try Input.type(text)
+        return "Typed into \(app.name) with the keyboard."
+    }
+
+    public func type(id: Int, text: String, replace: Bool) throws -> String {
+        let r = try resolve(id)
+        let name = "\(r.role) \"\(r.label)\""
+        let frame = reveal(r)
+        let secure = r.role == "SecureTextField"
+        let e = r.element
+        guard TreePruner.textInputs.contains(LiveElement.role(e)) || LiveElement.isSettable(e, kAXSelectedTextAttribute) else {
+            throw ToolError("\(name) does not take text. Use click on it, or hotkey to press keys in the app.")
+        }
+
+        func value() -> String? { secure ? nil : LiveElement.string(e, kAXValueAttribute) }
+        func focused() -> Bool { LiveElement.copy(e, kAXFocusedAttribute) as? Bool ?? false }
+        if !focused() { AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+
+        let before = value()
+        if !secure {
+            if replace, LiveElement.isSettable(e, kAXValueAttribute),
+                AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) == .success,
+                value() == text
+            {
+                return "Set the text of \(name)."
+            }
+            // Some apps report success and ignore the edit, so check that the value moved.
+            if !replace, !text.isEmpty, LiveElement.isSettable(e, kAXSelectedTextAttribute),
+                AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+            {
+                let after = value()
+                if after != before, after?.contains(text) ?? false { return "Typed into \(name)." }
+                if after != before { throw ToolError("\(name) changed the text while it was typed. Read the tree before typing again.") }
+            }
+        }
+
+        guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so nothing was typed.") }
+        if !focused(), let frame { try mouseClick(r, at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
+        guard focused() else { throw ToolError("\(name) did not accept keyboard focus, so nothing was typed.") }
+        if replace { try Input.hotkey("cmd+a"); if text.isEmpty { try Input.hotkey("delete") } }
+        try Input.type(text)
+        return "Typed into \(name) with the keyboard."
+    }
+}

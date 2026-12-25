@@ -1,0 +1,34 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "daemon",
+      "type": "swift",
+      "request": "launch",
+      "program": "${workspaceFolder}/daemon/.build/debug/axon-daemon",
+      // The same server as over HTTP, but on a socket that only you can open, so it needs no token.
+      "args": ["--unix", "${workspaceFolder}/daemon/.build/debug.sock"],
+      "cwd": "${workspaceFolder}/daemon",
+      "preLaunchTask": "build"
+    },
+    {
+      "name": "test app",
+      "type": "swift",
+      "request": "launch",
+      "program": "${workspaceFolder}/daemon/.build/debug/axon-testapp",
+      "args": [],
+      "cwd": "${workspaceFolder}/daemon",
+      "preLaunchTask": "build"
+    },
+    {
+      // Uses the models in models/ and the libraries in vendor/, so run setup.sh first.
+      "name": "menu bar app",
+      "type": "swift",
+      "request": "launch",
+      "program": "${workspaceFolder}/menubar/.build/debug/axon-app",
+      "args": [],
+      "cwd": "${workspaceFolder}/menubar",
+      "preLaunchTask": "build"
+    }
+  ]
+}

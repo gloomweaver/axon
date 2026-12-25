@@ -1,0 +1,51 @@
+import AppKit
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Renders the real views to files, so the design can be checked without running the app.
+@MainActor
+public enum Preview {
+    /// The upper middle of a desktop, with the logo where the app puts it.
+    struct Desktop: View {
+        let wallpaper: NSImage?, dark: Bool, mood: Mood, t: Double, title: String
+        var body: some View {
+            VStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    Image(systemName: "apple.logo"); Text("Finder").bold(); Text("File"); Text("Edit"); Spacer(); Text(title).bold(); Spacer(); Image(systemName: "wifi"); Text("9:41")
+                }
+                .font(.system(size: 11)).foregroundStyle(dark ? .white : .black).padding(.horizontal, 12).frame(height: 24)
+                .background((dark ? Color.black : .white).opacity(0.25))
+                Badge(NeuronView(mood: mood, time: t))
+                Spacer(minLength: 0)
+            }
+            .frame(width: 400, height: 116)
+            .background { if let wallpaper { Image(nsImage: wallpaper).resizable().scaledToFill() } else { dark ? Color(white: 0.08) : Color(white: 0.97) } }
+            .clipped()
+        }
+    }
+    struct Sheet: View {
+        let papers: [(NSImage?, Bool)], t: Double
+        var body: some View {
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(Array(Mood.allCases.enumerated()), id: \.offset) { _, m in
+                    GridRow { ForEach(0..<papers.count, id: \.self) { i in Desktop(wallpaper: papers[i].0, dark: papers[i].1, mood: m, t: t, title: m.rawValue) } }
+                }
+            }.background(.black)
+        }
+    }
+    static func image(_ v: some View, scale: CGFloat) -> CGImage? { let r = ImageRenderer(content: v); r.scale = scale; return r.cgImage }
+
+    /// `papers` are wallpaper files, light first and then dark.
+    public static func write(to dir: URL, papers: [String]) {
+        let p: [(NSImage?, Bool)] = [false, true].enumerated().map { i, dark in (i < papers.count ? NSImage(contentsOfFile: papers[i]) : nil, dark) }
+        func save(_ frames: [CGImage], _ name: String, _ type: UTType) {
+            guard let d = CGImageDestinationCreateWithURL(dir.appendingPathComponent(name) as CFURL, type.identifier as CFString, frames.count, nil) else { return }
+            CGImageDestinationSetProperties(d, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+            for f in frames { CGImageDestinationAddImage(d, f, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFUnclampedDelayTime: 0.04]] as CFDictionary) }
+            CGImageDestinationFinalize(d)
+        }
+        save([1.42].compactMap { image(Sheet(papers: p, t: $0), scale: 2) }, "states.png", .png)
+        save((0..<112).compactMap { image(Sheet(papers: p, t: 0.5 + Double($0) * 0.04), scale: 1) }, "states.gif", .gif)
+    }
+}

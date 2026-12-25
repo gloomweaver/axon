@@ -1,0 +1,48 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build",
+      "detail": "Debug build of every Swift package in the repo",
+      "type": "process",
+      "command": "/bin/sh",
+      "args": ["-c", "for p in */Package.swift; do echo \"== ${p%/*}\"; swift build --package-path \"${p%/*}\" || exit 1; done"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": { "owner": "swift-task", "fileLocation": "absolute", "pattern": { "regexp": "^(/.+?):(\\d+):(\\d+): (error|warning): (.*)$", "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 } }
+    },
+    {
+      "label": "test",
+      "detail": "Unit tests of every Swift package in the repo. Starts no VM",
+      "type": "process",
+      "command": "/bin/sh",
+      "args": ["-c", "for p in */Package.swift; do echo \"== ${p%/*}\"; swift test --package-path \"${p%/*}\" -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing || exit 1; done"],
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": { "owner": "swift-task", "fileLocation": "absolute", "pattern": { "regexp": "^(/.+?):(\\d+):(\\d+): (error|warning): (.*)$", "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 } }
+    },
+    {
+      "label": "build Axon.app",
+      "detail": "Release builds, then menubar/dist/Axon.app",
+      "type": "process",
+      "command": "./build-app.sh",
+      "options": { "cwd": "${workspaceFolder}/menubar" },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "lint",
+      "detail": "Reports style problems without changing anything. Rules are in .swift-format",
+      "type": "process",
+      "command": "/bin/sh",
+      "args": ["-c", "for p in */Package.swift; do set -- \"$@\" \"${p%/*}\"; done; swift format lint --strict --recursive --parallel \"$@\"", "lint"],
+      "problemMatcher": { "owner": "swift-format", "fileLocation": ["autoDetect", "${workspaceFolder}"], "pattern": { "regexp": "^(.+?\\.swift):(\\d+):(\\d+): (error|warning): (.*)$", "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5 } }
+    },
+    {
+      "label": "format",
+      "detail": "Rewrites every Swift file to the rules in .swift-format",
+      "type": "process",
+      "command": "/bin/sh",
+      "args": ["-c", "for p in */Package.swift; do set -- \"$@\" \"${p%/*}\"; done; swift format --in-place --recursive --parallel \"$@\"", "format"],
+      "problemMatcher": []
+    }
+  ]
+}
