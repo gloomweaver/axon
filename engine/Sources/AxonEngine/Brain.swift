@@ -18,9 +18,16 @@ public protocol Brain {
     func look(_ image: String, _ question: String) async throws -> String
 }
 
-/// The runtime for a model name. AXON_MODEL picks it.
+/// The runtime for a model name. AXON_MODEL picks it: "apple" for the model built into macOS, anything else for Ollama.
 public func makeBrain(_ model: String = Config.model) -> Brain {
-    Ollama(model: model)
+    guard model == "apple" else { return Ollama(model: model) }
+    if #available(macOS 27, *) { return AppleBrain() }
+    return Missing(reason: "Apple's model needs macOS 27 or later. Set AXON_MODEL to an Ollama model instead.")
+}
+private struct Missing: Brain {
+    let reason: String
+    func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { throw AxonError(reason) }
+    func look(_ image: String, _ question: String) async throws -> String { throw AxonError(reason) }
 }
 
 public struct Ollama: Brain {
