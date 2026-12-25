@@ -3,6 +3,8 @@ import AxonEngine
 
 let usage = """
     axon [--target MODE] ["task"]    run one task, or start a prompt
+    axon --profile NAME ["task"]     the same, in a sandbox that sees only what the profile shares
+    axon profile ...                 make and change profiles, see: axon profile --help
     axon listen                      show what the microphone and the wake word hear, without recording
     axon vm init [--linux] [--force] build the sandbox image once
     axon vm start [--window]         start the macOS sandbox, optionally with its own window
@@ -83,11 +85,14 @@ func line(_ prompt: String) async -> String? {
 }
 
 @MainActor func main() async throws {
+    if args.first == "profile" { return try await profileCommand(Array(args.dropFirst())) }
     if flag("--help") || flag("-h") { return print(usage) }
     let force = flag("--force"), window = flag("--window"), linux = flag("--linux")
     if args == ["listen"] { return try await listen() }
     if args.first == "vm" { return try await vm(args.dropFirst().first, force: force, window: window, linux: linux) }
-    let name = try option("--target") ?? option("-t") ?? "host_current"
+    let profile = try option("--profile"), target = try option("--target") ?? option("-t")
+    if profile != nil, target != nil { throw AxonError("A profile has its own target, so leave out --target.") }
+    let name = target ?? "host_current"
     guard let mode = Mode.parse(name) else { throw AxonError("Unknown target \(name). Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).") }
     let engine = Engine(mode: mode)
     engine.onLog = { FileHandle.standardError.write(Data("  \($0)\n".utf8)) }
@@ -106,6 +111,7 @@ func line(_ prompt: String) async -> String? {
         }
     }
     stop.resume()
+    if let profile { try await engine.setProfile(profile) }
     if !args.isEmpty {
         do { print(try await engine.run(args.joined(separator: " "))) } catch { await engine.close(); throw error }
         return await engine.close()

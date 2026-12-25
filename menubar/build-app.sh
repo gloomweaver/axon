@@ -6,7 +6,7 @@ root="$(cd .. && pwd)"
 [ -f "$root/models/ggml-large-v3-turbo-q5_0.bin" ] && [ -d "$root/vendor" ] || { echo "Run ./setup.sh first."; exit 1; }
 # Separate packages, separate build folders: they build side by side.
 swift build -c release --package-path ../daemon & daemon=$!
-swift build -c release --package-path ../engine --product axon & engine=$!
+swift build -c release --package-path ../engine & engine=$!
 swift build -c release
 wait $daemon; wait $engine
 app=dist/Axon.app
@@ -15,7 +15,7 @@ mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
 cp .build/release/axon-app "$app/Contents/MacOS/Axon"
 cp ../engine/.build/release/axon "$app/Contents/Helpers/axon"
 res="$app/Contents/Resources"
-cp ../daemon/.build/release/axon-daemon "$res/"
+cp ../daemon/.build/release/axon-daemon ../engine/.build/release/axon-relay .build/release/axon-linux-view "$res/"
 # -L follows the version symlink, -c shares disk blocks with the originals.
 cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
 mkdir "$res/models"
@@ -41,6 +41,6 @@ cat > "$app/Contents/Info.plist" <<P
 </dict>
 </dict></plist>
 P
-codesign --force --sign - "$res/axon-daemon" "$res/libonnxruntime.dylib" "$app/Contents/Helpers/axon"
+codesign --force --sign - "$res/axon-daemon" "$res/axon-relay" "$res/axon-linux-view" "$res/libonnxruntime.dylib" "$app/Contents/Helpers/axon"
 codesign --force --sign - "$app"
 echo "$app"

@@ -59,7 +59,9 @@ public enum Gates {
 
 public struct Intent: Equatable {
     public var mode: Mode?, reset: Bool, task: String
-    public init(mode: Mode?, reset: Bool = false, task: String) { self.mode = mode; self.reset = reset; self.task = task }
+    /// The profile as the person said it. It may not exist.
+    public var profile: String?
+    public init(mode: Mode?, reset: Bool = false, task: String, profile: String? = nil) { self.mode = mode; self.reset = reset; self.task = task; self.profile = profile }
 
     static let phrases: [(String, Mode)] = [
         (#"(?i)\b(?:in|on|using) (?:the |a )?linux(?: (?:vm|sandbox|machine))?\b"#, .vmLinux),
@@ -67,9 +69,26 @@ public struct Intent: Equatable {
         (#"(?i)\b(?:in the background|on (?:the |a )?(?:virtual|hidden) (?:display|screen))\b"#, .hostVirtual),
         (#"(?i)\bon (?:my|this|the current) (?:mac|screen|display|desktop)\b"#, .hostCurrent),
     ]
+    private static let named = #"(?:the |my )?([\w-]+(?: [\w-]+){0,3}?) profile\b"#
+    /// A request that starts or ends this way means a profile, so an unknown name is an error. "Using" is needed, because
+    /// a sentence can end "with the new profile" and mean something else.
+    static let profilePhrases = [#"(?i)\A(?:please )?(?:using|use|switch to) "# + named + #"[\s,.:!]*"#, #"(?i)[\s,]+using "# + named + #"[.!?]?\z"#]
+    /// Anywhere else only the name of an existing profile counts.
+    static let looseProfile = #"(?i)[\s,]*\b(?:using|with|in) "# + named + #",?"#
+
+    private static func profile(_ text: String, _ find: (String) -> String?) -> Intent? {
+        for (pattern, strict) in profilePhrases.map({ ($0, true) }) + [(looseProfile, false)] {
+            guard let m = text.match(pattern), let whole = m[0], let name = m[1], strict || find(name) != nil, let r = text.range(of: whole) else { continue }
+            let rest = text.replacingCharacters(in: r, with: " ").replacing(#"\s+([,.!?])"#, with: "$1").replacing(#"\s{2,}"#, with: " ").trimmed
+            return Intent(mode: nil, task: rest.has(#"^[.!?]$"#) ? "" : rest, profile: name)
+        }
+        return nil
+    }
+
     /// Finds "in the sandbox" and similar in the person's own words, which need no confirmation.
-    public static func parse(_ text: String) -> Intent {
+    public static func parse(_ text: String, profile find: (String) -> String? = { _ in nil }) -> Intent {
         var task = text.trimmed
+        if let p = profile(task, find) { return p }
         if task.has(#"(?i)^(?:please )?(?:reset|wipe) (?:the )?(?:sandbox|vm)[.!]?$"#) { return Intent(mode: .vmMacOS, reset: true, task: "") }
         guard let (pattern, mode) = phrases.first(where: { task.has($0.0) }), let r = task.range(of: pattern, options: .regularExpression) else { return Intent(mode: nil, task: task) }
         task = task.replacingCharacters(in: r, with: " ").replacing(#"\s+([,.!?])"#, with: "$1").replacing(#"\s{2,}"#, with: " ").trimmed
