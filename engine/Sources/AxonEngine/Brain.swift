@@ -24,7 +24,8 @@ public struct Ollama: Brain {
     }()
     public init() {}
 
-    private func post(_ body: JSON) async throws -> JSON {
+    /// The message, and the whole reply around it.
+    private func post(_ body: JSON) async throws -> (JSON, JSON) {
         var r = URLRequest(url: url.appendingPathComponent("api/chat"))
         r.httpMethod = "POST"
         r.httpBody = try JSONSerialization.data(withJSONObject: body.merging(["stream": false, "keep_alive": "15m"]) { a, _ in a })
@@ -37,7 +38,7 @@ public struct Ollama: Brain {
             throw AxonError("\(name) is not downloaded yet. \(ModelSpec.list.contains { $0.name == name } ? "Axon's menu shows the download." : "Run: ollama pull \(name)")")
         }
         guard (reply as? HTTPURLResponse)?.statusCode == 200, let m = j?["message"] as? JSON else { throw AxonError("Ollama: \(j?["error"] as? String ?? "no answer")") }
-        return m
+        return (m, j ?? [:])
     }
     static func encode(_ m: Message) -> JSON {
         var j: JSON = ["role": m.role, "content": m.content]
@@ -46,16 +47,25 @@ public struct Ollama: Brain {
         return j
     }
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message {
-        let m = try await post([
-            "model": ModelRecord.load().model(Config.model, for: .thinking), "messages": messages.map(Self.encode), "think": Config.think,
+        let name = ModelRecord.load().model(Config.model, for: .thinking), asked = Date()
+        let (m, j) = try await post([
+            "model": name, "messages": messages.map(Self.encode), "think": Config.think,
             "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] as JSON,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ])
         let calls = (m["tool_calls"] as? [JSON] ?? []).compactMap { $0["function"] as? JSON }.map { ToolCall($0["name"] as? String ?? "", $0["arguments"] as? JSON ?? [:]) }
-        return Message(role: "assistant", content: m["content"] as? String ?? "", calls: calls)
+        let content = m["content"] as? String ?? ""
+        if let t = m["thinking"] as? String, !t.isEmpty { Trace.note(.thinking, name, t) }
+        Trace.note(
+            .model, "\(name), \(j["prompt_eval_count"] ?? "?") tokens in, \(j["eval_count"] ?? "?") out", ([content] + calls.map { "\($0.name) \(json($0.args))" }).filter { !$0.isEmpty }.joined(separator: "\n"),
+            took: -asked.timeIntervalSinceNow)
+        return Message(role: "assistant", content: content, calls: calls)
     }
     public func look(_ image: String, _ question: String) async throws -> String {
-        try await post(["model": ModelRecord.load().model(Config.visionModel, for: .seeing), "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])[
-            "content"] as? String ?? ""
+        let name = ModelRecord.load().model(Config.visionModel, for: .seeing), asked = Date()
+        let (m, _) = try await post(["model": name, "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])
+        let seen = m["content"] as? String ?? ""
+        Trace.note(.model, "\(name), looking at a picture", seen, took: -asked.timeIntervalSinceNow)
+        return seen
     }
 }

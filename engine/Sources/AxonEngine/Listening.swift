@@ -214,7 +214,7 @@ extension Engine {
                 }
                 // Not awaited, so that "Axon, stop" is still heard while the task runs.
                 Task {
-                    _ = try? await run(text); if !muted { await listener.followUp() }
+                    _ = try? await run(text, spoken: true); if !muted { await listener.followUp() }
                 }
             }
         }

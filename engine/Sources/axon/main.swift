@@ -119,6 +119,7 @@ func line(_ prompt: String) async -> String? {
     let name = try option("--target") ?? option("-t") ?? "host_current"
     guard let mode = Mode.parse(name) else { throw AxonError("Unknown target \(name). Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).") }
     let engine = Engine(mode: mode)
+    engine.traces = .shared
     engine.onLog = { FileHandle.standardError.write(Data("  \($0)\n".utf8)) }
     engine.ask = { q in (await line("\(q)\nAllow? [y/N] "))?.lowercased().hasPrefix("y") ?? false }
     signal(SIGINT, SIG_IGN)

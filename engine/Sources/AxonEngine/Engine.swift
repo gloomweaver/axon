@@ -39,6 +39,9 @@ public final class Engine: AgentHost {
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, hearing: Status?
     var phase = Status.thinking
 
+    /// Where requests are recorded. Nil records nothing.
+    public var traces: TraceStore?
+
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
     private var sandbox: SandboxControl { mode == .vmLinux ? linux : mac }
@@ -128,10 +131,10 @@ public final class Engine: AgentHost {
 
     /// Runs one request in the person's own words and returns the answer.
     @discardableResult
-    public func run(_ text: String) async throws -> String {
+    public func run(_ text: String, spoken: Bool = false) async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
-        let work = Task { try await perform(text) }
+        let work = Task { try await Trace.record(text, spoken: spoken, in: traces) { try await perform(text) } }
         running = work
         defer { running = nil; touch() }
         do { return try await work.value } catch {
@@ -144,6 +147,9 @@ public final class Engine: AgentHost {
         let intent = Intent.parse(text)
         if let m = intent.mode { await setTarget(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
+        Trace.note(
+            .route, "Step by step, with \(ModelRecord.load().model(Config.model, for: .thinking))",
+            "On \(mode.rawValue), \(intent.mode == nil ? "which was chosen before" : "which the request names"). Thinking is \(Config.think ? "on" : "off").")
         if intent.task.isEmpty { return "Now using \(mode.rawValue)." }
         let answer = try await agent.run(intent.task)
         log(answer)
@@ -165,6 +171,11 @@ public final class Engine: AgentHost {
     public func toggleDictation() { muted = false; onDictate() }
 
     func confirm(_ text: String) async throws -> Bool {
+        let asked = Date(), yes = try await wait(for: text)
+        Trace.note(.question, yes ? "Allowed" : "Not allowed", text, took: -asked.timeIntervalSinceNow)
+        return yes
+    }
+    private func wait(for text: String) async throws -> Bool {
         if let ask { return try await ask(text) }
         let id = UUID().uuidString
         return try await withTaskCancellationHandler {

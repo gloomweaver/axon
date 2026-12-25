@@ -8,6 +8,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case models = "Models"
     case components = "Components"
     case sandbox = "Sandbox"
+    case debug = "Debug"
     public var id: Self { self }
 
     var symbol: String {
@@ -16,6 +17,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: "brain"
         case .components: "shippingbox"
         case .sandbox: "macwindow.on.rectangle"
+        case .debug: "ladybug"
         }
     }
     @MainActor @ViewBuilder func view(_ model: Model) -> some View {
@@ -24,6 +26,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: ModelSettings(model: model, store: model.models)
         case .components: ComponentSettings(store: model.components)
         case .sandbox: SandboxSettings(model: model)
+        case .debug: DebugSettings(model: model, traces: model.traces)
         }
     }
 }
