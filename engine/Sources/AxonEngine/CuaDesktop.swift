@@ -106,6 +106,7 @@ public final class CuaDesktop: ToolClient {
     public func listTools() async throws -> [Tool] {
         let names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "run_shell", "frontmost_app"]
         return try await own.listTools().filter { names.contains($0.name) }.map { t in
+            if t.name == "open_app" { return Tool(name: t.name, description: "Open an app by name.", schema: ["type": "object", "properties": ["name": ["type": "string"]], "required": ["name"]]) }
             // Key presses without an element would need the real keyboard focus.
             guard t.name == "type" else { return t }
             return Tool(
@@ -123,6 +124,7 @@ public final class CuaDesktop: ToolClient {
         let named = args["app_name"] as? String
         switch name {
         case "run_shell": return try await own.call(name, args)
+        case "open_app" where args["url"] != nil: throw AxonError("Open the browser without url, then type the address into its address field.")
         case "open_app": return try await openApp("\(args["name"] ?? "")")
         case "frontmost_app": let a = try app(nil); return ToolOutput(a.name, structured: ["name": a.name, "bundle_id": a.bundleID])
         case "get_ui_tree": return try await tree(named)

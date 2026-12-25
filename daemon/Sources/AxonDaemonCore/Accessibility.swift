@@ -376,8 +376,24 @@ public final class Accessibility {
         guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
         let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute)
         if let e, LiveElement.string(e, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { throw ToolError("A password field has the cursor. Use its id.") }
+        if let e, isInATip(e) {
+            try Input.hotkey("escape")
+            usleep(400_000)
+        }
         try Input.type(text, together: false)
         return "Typed into \(app.name) with the keyboard."
+    }
+
+    /// Apps show tips such as "New: Mode Menu" in a popover that takes the keyboard. Keys meant for the window would be lost there.
+    private func isInATip(_ e: AXUIElement) -> Bool {
+        guard !TreePruner.textInputs.contains(LiveElement.role(e)) else { return false }
+        var at: AXUIElement? = e
+        for _ in 0..<12 {
+            guard let x = at else { return false }
+            if LiveElement.role(x) == kAXPopoverRole { return true }
+            at = LiveElement.child(x, kAXParentAttribute)
+        }
+        return false
     }
 
     public func typeFocused(_ text: String) throws -> String {

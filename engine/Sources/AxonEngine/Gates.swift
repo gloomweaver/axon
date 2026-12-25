@@ -77,3 +77,24 @@ public struct Intent: Equatable {
         return Intent(mode: mode, task: task)
     }
 }
+
+/// Requests that need no model.
+enum Shortcut {
+    /// The name in "open Safari" and nothing longer. It may turn out not to be an app.
+    static func appToOpen(_ task: String) -> String? {
+        let open = #"(?i)^(?:please )?(?:open|launch|start|открой|запусти)(?: up)?(?: the)? ([\p{L}\p{N}][\p{L}\p{N} +&'-]*?)(?: app| please)?[.!]?$"#
+        guard let name = task.trimmed.match(open)?[1], name.split(separator: " ").count <= 4, !name.has(#"(?i)(^| )(and|then|и|затем|in|on|with|a|an|my|new|в|на)( |$)"#) else { return nil }
+        return name
+    }
+    /// The arguments of open_app for "open example.com in Safari" and nothing longer. Without a browser the default one is used.
+    static func pageToOpen(_ task: String) -> [String: String]? {
+        let page = #"((?:https?://)?(?:[\p{L}\p{N}-]+\.)+([\p{L}]{2,})(/\S*?)?)"#
+        let open = #"(?i)^(?:please )?(?:open|go to|visit|открой|зайди на)(?: up)? "# + page + #"(?: (?:in|with|using|в) (\p{L}[\p{L}\p{N} ]*?))?(?: please)?[.!]?$"#
+        guard let m = task.trimmed.match(open), let url = m[1], let end = m[2] else { return nil }
+        // "report.pdf" is a file. Countries that share their letters with a kind of file are left to the model.
+        let sites = #"(?i)^(com|org|net|edu|gov|info|dev|рф|(?!md|rs|py|sh|pl|ps|js|ts|cs|cc|so|gz|rb|go|ml|db)[a-z]{2})$"#
+        guard end.has(sites) || url.has("(?i)^(https?://|www\\.)") else { return nil }
+        if let app = m[4] { return app.split(separator: " ").count <= 3 && !app.has(#"(?i)(^| )(and|then|и|затем|a|an|the|my|new)( |$)"#) ? ["name": app, "url": url] : nil }
+        return ["url": url]
+    }
+}

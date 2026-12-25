@@ -41,7 +41,7 @@ public final class AxonTools: ToolProvider {
             ["id": ["type": "integer"]], required: ["id"]),
         tool(
             "type",
-            "Type text into the element with this id. Text goes in at the cursor unless replace is true. Without an id, the text is sent as key presses to the frontmost app. That is the quick way to work apps such as Calculator: 12*7=",
+            "Type text into the element with this id. Text goes in at the cursor unless replace is true. Without an id, the text is sent as key presses to the frontmost app. That is the quick way to work apps such as Calculator: 12*7= To go on with a result, press = first: 7+5=/3= adds 7 and 5, then divides by 3.",
             [
                 "id": ["type": "integer"], "text": ["type": "string"],
                 "replace": ["type": "boolean", "description": "Replace the whole existing text. Default false."],
@@ -56,8 +56,11 @@ public final class AxonTools: ToolProvider {
                 "window_only": ["type": "boolean", "description": "Default true. False captures the whole main display."],
             ], readOnly: true),
         tool(
-            "open_app", "Open an app by name, or bring it to the front if it is running.",
-            ["name": ["type": "string"]], required: ["name"]),
+            "open_app", "Open an app by name, or bring it to the front if it is running. With url, a browser opens that web page.",
+            [
+                "name": ["type": "string"],
+                "url": ["type": "string", "description": "A web address for the browser to open. Use this instead of typing into its address field."],
+            ], required: ["name"]),
         tool(
             "run_shell", "Run a command with zsh in the home folder and return its output and exit code.",
             ["cmd": ["type": "string"], "timeout_s": ["type": "number", "description": "Default 60, at most 600."]], required: ["cmd"]),
@@ -113,7 +116,10 @@ public final class AxonTools: ToolProvider {
                 ["type": "text", "text": "\(TreePruner.clean(s.subject)) (\(s.width)x\(s.height))"],
             ])
         case "open_app":
-            return try locked { try openApp(try Self.string(args, "name")) }
+            let url = try (args["url"] as? String).flatMap { $0.isEmpty ? nil : try Self.webAddress($0) }
+            // A web address without a browser goes to the default one.
+            let name = url != nil && args["name"] == nil ? try Self.browser(for: url!) : try Self.string(args, "name")
+            return try locked { try openApp(name, url) }
         case "run_shell":
             let cmd = try Self.string(args, "cmd")
             let t = min(600, max(1, (args["timeout_s"] as? NSNumber)?.doubleValue ?? 60))
@@ -141,10 +147,23 @@ public final class AxonTools: ToolProvider {
         }
     }
 
-    private func openApp(_ name: String) throws -> ToolResult {
+    /// Only web pages: other kinds of address can open files or make apps act.
+    static func webAddress(_ s: String) throws -> URL {
+        let s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let u = URL(string: s.contains("://") ? s : "https://" + s), ["http", "https"].contains(u.scheme?.lowercased()), u.host?.isEmpty == false, u.user == nil else {
+            throw ToolError("\"\(s)\" is not a web address.")
+        }
+        return u
+    }
+    private static func browser(for url: URL) throws -> String {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { throw ToolError("No browser is set up.") }
+        return app.deletingPathExtension().lastPathComponent
+    }
+    private func openApp(_ name: String, _ url: URL?) throws -> ToolResult {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         p.arguments = name.contains(".") && !name.hasSuffix(".app") && !name.contains("/") && !name.contains(" ") ? ["-b", name] : ["-a", name]
+        if let url { p.arguments!.append(url.absoluteString) }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
@@ -161,7 +180,7 @@ public final class AxonTools: ToolProvider {
                     // A cold start shows its window slightly after activation.
                     let w = Date().addingTimeInterval(2)
                     while Date() < w, LiveElement.elements(LiveElement.copy(AXUIElementCreateApplication(a.pid), kAXWindowsAttribute)).isEmpty { usleep(50_000) }
-                    return .text("\(a.name) is open and in front.", structured: a.json)
+                    return .text("\(a.name) is open and in front." + (url.map { " It is opening \($0.absoluteString)" } ?? ""), structured: a.json)
                 }
             }
             usleep(100_000)

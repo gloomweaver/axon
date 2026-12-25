@@ -35,7 +35,7 @@ final class Agent {
         You are Axon, an agent that operates a \(mode == .vmLinux ? "Linux desktop" : "Mac") through tools. Current target: \(mode.rawValue).\(mode == .vmLinux ? " Shortcuts here use ctrl, not cmd." : "")
         Work in small steps: open_app, then click or type using ids from the screen you were just shown. Each action returns the new screen; use get_ui_tree to read it again or to read another app.
         One reply can hold several tool calls. When you already know the next steps, such as several buttons in a row, send them together.
-        Enter sums and other key presses with type and only text, such as {"text": "12*7="} in Calculator. Do not click number buttons.
+        Enter sums and other key presses with type and only text, such as {"text": "12*7="} in Calculator. Do not click number buttons. When the request has a next step, press = before it: "add 7 and 5, then divide by 3" is {"text": "7+5=/3="}, because 7+5/3= would divide first.
         Before you say that something is done, check that the newest screen shows it. If it shows something else, correct it first.
         Ids come only from the newest screen. Never guess an id.
         Do the work in the app itself. Report only values you can read on the screen or in a tool result, never ones you worked out yourself.
@@ -50,8 +50,9 @@ final class Agent {
 
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
+        if let args = Shortcut.pageToOpen(task) ?? Shortcut.appToOpen(task).map({ ["name": $0] }), let answer = try await open(args, task) { return answer }
         history.append(Message(role: "user", content: task))
-        var repeats = 0, silent = 0, last = ""
+        var results: [String: Int] = [:], silent = 0, doubted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
@@ -66,7 +67,18 @@ final class Agent {
                 continue
             }
             history.append(reply)
-            if reply.calls.isEmpty { return reply.content.trimmed }
+            if reply.calls.isEmpty {
+                guard !doubted, unseenNumber(in: reply.content) != nil else { return reply.content.trimmed }
+                doubted = true
+                // The app may have been slower than the last look at it.
+                var now: ToolOutput?
+                if let app { now = try await target.call("get_ui_tree", ["app_name": app.name]) }
+                if let now, !now.isError { remember(now) } else { now = nil }
+                guard let n = unseenNumber(in: reply.content, now?.text ?? "") else { return reply.content.trimmed }
+                let doubt = "Your answer says \(n), but no screen or tool result shows it. Look at the newest screen, correct the work in the app if needed, then answer with what it shows."
+                history.append(Message(role: "user", content: doubt, tree: now?.text))
+                continue
+            }
             for c in reply.calls {
                 try Task.checkCancellation()
                 host.log("\(c.name) \(json(c.args))")
@@ -78,14 +90,48 @@ final class Agent {
                 }
                 let isTree = c.name == "get_ui_tree" && !out.isError
                 let tree = isTree ? out.text : try await after(c.name, out)
-                history.append(Message(role: "tool", content: isTree ? "" : out.text, toolName: c.name, tree: tree))
-                let key = c.name + json(c.args) + out.text
-                repeats = key == last ? repeats + 1 : 0
-                last = key
-                if repeats >= 3 { return "I stopped because \(c.name) kept giving the same result." }
+                // The same action with the same screen after it, also with other actions in between, means the model is going in circles.
+                let times = results[c.name + json(c.args) + out.text + (tree ?? ""), default: 0] + 1
+                results[c.name + json(c.args) + out.text + (tree ?? "")] = times
+                let circling = times > 1 ? "You did this before, with the same result. If the task is done, say so. If not, do something else." : ""
+                history.append(Message(role: "tool", content: [isTree ? "" : out.text, circling].filter { !$0.isEmpty }.joined(separator: "\n"), toolName: c.name, tree: tree))
+                if times > 3 { return "I stopped because \(c.name) kept giving the same result." }
             }
         }
         return "I stopped after \(maxSteps) steps without finishing."
+    }
+
+    /// Opens an app or a web page without asking the model. Returns nil when there is no such app, so that the model can work out what was meant.
+    private func open(_ args: [String: String], _ task: String) async throws -> String? {
+        host.phase = .acting
+        host.log("open_app \(json(args))")
+        guard let out = try? await host.target().call("open_app", args), !out.isError else { try Task.checkCancellation(); return nil }
+        history += [
+            Message(role: "user", content: task), Message(role: "assistant", content: "", calls: [ToolCall("open_app", args)]),
+            Message(role: "tool", content: out.text, toolName: "open_app"), Message(role: "assistant", content: out.text),
+        ]
+        return out.text
+    }
+
+    /// The first new number in the answer when no screen or tool result shows any of them. Small models work sums out themselves, and get them wrong.
+    /// One that was seen is enough: a right answer may also name a step on the way, which the screen no longer shows.
+    private func unseenNumber(in answer: String, _ now: String = "") -> String? {
+        func numbers(_ s: String) -> [String] {
+            let s = s.replacing(#"\[\d+\]|(?<=\d),(?=\d{3})"#, with: "") // ids, and the comma in 1,234
+            return (try? NSRegularExpression(pattern: #"\d+(?:[.,]\d+)?"#).matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }) ?? []
+        }
+        guard history.contains(where: { $0.role == "tool" }) else { return nil }
+        let asked = Set(history.filter { $0.role == "user" }.flatMap { numbers($0.content) })
+        let shown = ([now] + history.flatMap { [$0.role == "tool" ? $0.content : "", $0.tree ?? ""] }).joined(separator: "\n"), seen = Set(numbers(shown))
+        // Calculator describes 1.5 as "one point five".
+        let words = NumberFormatter(), text = shown.lowercased().replacingOccurrences(of: "-", with: " ")
+        words.numberStyle = .spellOut; words.locale = Locale(identifier: "en_US")
+        func spelled(_ n: String) -> Bool {
+            guard let d = Double(n.replacingOccurrences(of: ",", with: ".")), let w = words.string(from: d as NSNumber) else { return false }
+            return text.has("\\b\(w.replacingOccurrences(of: "-", with: " "))\\b")
+        }
+        let new = numbers(answer).filter { !asked.contains($0) }
+        return new.contains { seen.contains($0) || spelled($0) } ? nil : new.first
     }
 
     /// Old trees are stale and large, so only the newest one stays in the prompt.

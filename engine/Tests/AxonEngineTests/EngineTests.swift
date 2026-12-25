@@ -20,10 +20,10 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false
+    var calls: [String] = [], closed = false, empty = false, counts = false, shows = ""
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
-        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused"].map {
+        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
             Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : [:])
         }
     }
@@ -32,9 +32,11 @@ final class FakeTarget: ToolClient {
         switch name {
         case "get_ui_tree":
             return ToolOutput(
-                "[1] Button \"Send\"", structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
+                "[1] Button \"Send\"" + (counts ? " \(calls.count)" : "") + shows,
+                structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
+        case "open_app": return args["name"] as? String == "Safari" ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
         case "run_shell" where args["cmd"] as? String == "hang": try await Task.sleep(for: .seconds(60)); return ToolOutput("late")
         default: return ToolOutput("ok")
         }
@@ -73,12 +75,77 @@ struct EngineTests {
         #expect(asked == ["Click Button \"Send\" in Notes"])
         #expect(r.target.calls == ["get_ui_tree {}", "click {\"id\":2}", "get_ui_tree {\"app_name\":\"Notes\"}"])
     }
+    @Test func opensAnAppWithoutTheModel() async throws {
+        let r = rig([.say("model")])
+        #expect(try await r.engine.run("Open Safari.") == "Safari is open and in front.")
+        #expect(r.brain.seen.isEmpty && r.target.calls == [#"open_app {"name":"Safari"}"#])
+        // The model still learns what happened, for a follow-up such as "close it".
+        #expect(try await r.engine.run("close it") == "model")
+        #expect(r.brain.seen[0].contains { $0.content == "Safari is open and in front." })
+    }
+    @Test func asksTheModelWhenThereIsNoSuchApp() async throws {
+        let r = rig([.say("model")])
+        #expect(try await r.engine.run("open the pod bay doors") == "model")
+        #expect(r.brain.seen[0].map(\.role) == ["system", "user"])
+    }
+    @Test(arguments: [
+        ("Open Safari.", "Safari"), ("please open the Calculator app", "Calculator"), ("launch Visual Studio Code", "Visual Studio Code"), ("Открой Заметки", "Заметки"),
+        ("Open Calculator and work out 12 times 7.", nil),
+        ("open TextEdit, write buy milk", nil), ("open a new tab", nil), ("open example.com", nil),
+        ("open my notes", nil), ("start in the background", nil),
+    ])
+    func onlyAPlainRequestSkipsTheModel(_ said: String, _ app: String?) { #expect(Shortcut.appToOpen(said) == app) }
+    @Test(arguments: [
+        ("Open youtube.com in Safari", ["name": "Safari", "url": "youtube.com"]), ("go to https://example.com/a?b=1.", ["url": "https://example.com/a?b=1"]),
+        ("Открой пример.рф в Google Chrome", ["name": "Google Chrome", "url": "пример.рф"]), ("please open news.bbc.co.uk", ["url": "news.bbc.co.uk"]),
+        ("open report.pdf", nil), ("open notes.md in TextEdit", nil), ("open Safari.app", nil), ("open youtube.com and search for cats", nil),
+        ("open youtube.com in Safari and search for cats", nil), ("open youtube.com in a new tab", nil), ("open Safari", nil),
+    ])
+    func onlyAPlainWebAddressSkipsTheModel(_ said: String, _ args: [String: String]?) { #expect(Shortcut.pageToOpen(said) == args) }
+    @Test func opensAWebPageWithoutTheModel() async throws {
+        let r = rig([.say("model")])
+        #expect(try await r.engine.run("Open youtube.com in Safari") == "Safari is open and in front.")
+        #expect(r.brain.seen.isEmpty && r.target.calls == [#"open_app {"name":"Safari","url":"youtube.com"}"#])
+    }
     @Test func anIncompleteCallGoesBackToTheModelInsteadOfAsking() async throws {
         let r = rig([.call("run_shell", ["command": "ls"])])
         r.engine.ask = neverAsk
         try await r.engine.run("go")
         #expect(r.target.calls.isEmpty)
         #expect(r.brain.seen[1].last!.content.contains("run_shell needs: cmd"))
+    }
+    @Test func aNumberThatIsNowhereOnTheScreenIsCheckedOnce() async throws {
+        let r = rig([.call("run_shell", ["cmd": "wc"]), .say("There are 20 lines."), .say("There are 21 lines.")], .vmMacOS)
+        #expect(try await r.engine.run("count them") == "There are 21 lines.")
+        #expect(r.brain.seen.count == 3 && r.brain.seen[2].last!.content.contains("says 20"))
+        // Numbers from the request and the screen need no check, and ids do not count as seen.
+        let fine = rig([.call("click", ["id": 2]), .say("Clicked 5 times.")], .vmMacOS)
+        #expect(try await fine.engine.run("click it 5 times") == "Clicked 5 times.")
+        #expect(fine.brain.seen.count == 2)
+        let step = rig([.call("click", ["id": 2]), .say("First 200, then 2.")], .vmMacOS)
+        step.target.counts = true
+        #expect(try await step.engine.run("work it out") == "First 200, then 2.")
+        let words = rig([.call("click", ["id": 2]), .say("It is 134.375.")], .vmMacOS)
+        words.target.shows = "one hundred thirty four point three seven five"
+        #expect(try await words.engine.run("work it out") == "It is 134.375.")
+        // The screen is read once more before the model is asked: the counter is at 3 by then.
+        let slow = rig([.call("click", ["id": 2]), .say("It is 3.")], .vmMacOS)
+        slow.target.counts = true
+        #expect(try await slow.engine.run("work it out") == "It is 3.")
+        #expect(slow.brain.seen.count == 2)
+        let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)
+        #expect(try await id.engine.run("what does it show") == "It shows nothing.")
+    }
+    @Test func aModelGoingInCirclesIsToldAndThenStopped() async throws {
+        let circle = (1...9).flatMap { _ in [Step.call("click", ["id": 2]), .call("get_ui_tree", [:])] }
+        let r = rig(circle, .vmMacOS)
+        #expect(try await r.engine.run("go").contains("same result"))
+        #expect(r.brain.seen.count == 7)
+        #expect(!r.brain.seen[2].last!.content.contains("did this before") && r.brain.seen[3].last!.content.contains("did this before"))
+        // Pressing one button often is fine as long as the screen changes.
+        let busy = rig((1...6).map { _ in .call("click", ["id": 2]) }, .vmMacOS)
+        busy.target.counts = true
+        #expect(try await busy.engine.run("go") == "done")
     }
     @Test func aSilentModelIsAskedAgainButNotForever() async throws {
         let r = rig([.say(""), .call("run_shell", ["cmd": "ls"]), .say("finished")], .vmMacOS)

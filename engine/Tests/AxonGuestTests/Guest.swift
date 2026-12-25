@@ -44,7 +44,7 @@ final class Guest: @unchecked Sendable {
         try FileManager.default.createDirectory(at: vm.workspace, withIntermediateDirectories: true) // a running VM loses the share if this is replaced
         if !keep { try await box.destroy() }
         _ = try await box.start()
-        if keep { try await VMInit.deploy(tart, name) }
+        try await VMInit.deploy(tart, name) // the base image has the daemon from the day it was made
         try await connect()
         try await installTestApp()
     }
