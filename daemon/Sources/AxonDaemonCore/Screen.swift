@@ -29,6 +29,7 @@ public enum Screen {
         } else {
             front = Apps.frontmost()
         }
+        if windowOnly, let front { try Guard.read(pid: front.pid) }
         let (image, subject): (CGImage, String) = try wait(15) {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let filter: SCContentFilter
@@ -46,7 +47,7 @@ public enum Screen {
                 guard let d = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
                     throw ToolError("There is no display to capture.")
                 }
-                filter = SCContentFilter(display: d, excludingApplications: content.applications.filter { $0.bundleIdentifier == Apps.ownUI }, exceptingWindows: [])
+                filter = SCContentFilter(display: d, excludingApplications: content.applications.filter { $0.bundleIdentifier == Apps.ownUI || Guard.hides($0.processID) }, exceptingWindows: [])
                 subject = "Main display"
             }
             let config = SCStreamConfiguration()
