@@ -38,6 +38,8 @@ public enum Config {
     public static let think = env("AXON_THINK", "1") == "1"
     public static let visionModel = env("AXON_VISION_MODEL", "qwen2.5vl:7b")
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
+    /// Who turns speech into text. The app started from Finder has no environment, so `defaults write dev.axon.app Speech apple` works too.
+    public static let speech = SpeechChoice(rawValue: env("AXON_SPEECH", CFPreferencesCopyAppValue("Speech" as CFString, "dev.axon.app" as CFString) as? String ?? "")) ?? .whisper
     /// The VM is suspended after this long without a call. 0 turns that off.
     public static let idleSuspend = (Double(env("AXON_IDLE_MINUTES", "10")) ?? 10) * 60
 
