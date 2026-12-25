@@ -66,6 +66,7 @@ final class Agent {
         When the task is done, or cannot be done, reply with no tool call and one short sentence that says the outcome, such as "The timer is running." Say it is done only if a tool result shows it. Never add how you know it, what the window looks like, ids or the steps you took.
         """
     }
+    static let asking = "I stopped because macOS is asking for a password or a permission. Please answer it yourself, then tell me to go on."
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
     func forget() { history = []; screen = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0 }
@@ -91,7 +92,7 @@ final class Agent {
         if let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
         history.append(Message(role: "user", content: task))
         self.task = task; tried = []; feed.forget(); pressed = [:]
-        var results: [String: Int] = [:], silent = 0, doubted = false
+        var results: [String: Int] = [:], silent = 0, doubted = false, acted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
@@ -99,6 +100,8 @@ final class Agent {
             host.phase = .thinking
             host.show(Activity.thinking)
             let reply = try await brain.chat([Message(role: "system", content: Self.system(host.mode))] + window(), tools: tools) { [weak host] in host?.think($0) }
+            // The dialog can take a moment to appear, and "done" would be wrong while it waits.
+            if acted, try await isAsking() { return stopForPerson() }
             if reply.calls.isEmpty, reply.content.trimmed.isEmpty {
                 // The model thought until its limit. The same request would end the same way, so change it.
                 silent += 1
@@ -159,10 +162,21 @@ final class Agent {
                 }
                 message.secret = app.map { $0.bundleID.has(Gates.passwordApps) } ?? false
                 history.append(message)
+                if ["click", "type", "hotkey", "open_app", "run_shell"].contains(c.name) {
+                    acted = true
+                    if try await isAsking() { return stopForPerson() }
+                }
                 if times > 3 { return "I stopped because \(c.name) kept giving the same result." }
             }
         }
         return "I stopped after \(maxSteps) steps without finishing."
+    }
+
+    /// The daemon refuses to operate these windows. Without a stop, the model would look for another way or call the task done.
+    private func isAsking() async throws -> Bool { try await host.target().call("guard", [:]).structured?["asking"] as? Bool == true }
+    private func stopForPerson() -> String {
+        history.append(Message(role: "assistant", content: Self.asking))
+        return Self.asking
     }
 
     private func use(_ c: ToolCall) async throws -> ToolOutput {

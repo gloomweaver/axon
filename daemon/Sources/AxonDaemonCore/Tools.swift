@@ -86,7 +86,7 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
             ]),
         tool("window_full_screen", "Put the window in front in full screen, or take it out.", ["on": ["type": "boolean"]], required: ["on"]),
         tool(
-            "guard", "Fails when Axon must not read an app or send it input. For the hidden display, where another program does both.",
+            "guard", "Fails when Axon must not read an app or send it input. For the hidden display, where another program does both. Also says whether macOS is asking for a password.",
             [
                 "pid": ["type": "integer"], "name": ["type": "string", "description": "An app that is about to be opened."],
                 "input": ["type": "boolean", "description": "Check for clicks and keys too."], "keys": ["type": "string"],
@@ -179,7 +179,7 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
                 try Guard.read(pid: pid)
                 if args["input"] as? Bool == true { try Guard.keyboard(try (args["keys"] as? String).map(Input.parse), to: pid) }
             }
-            return .text("Allowed.")
+            return .text("Allowed.", structured: ["asking": Guard.isAsking()])
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             var about = a.json

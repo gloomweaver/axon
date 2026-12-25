@@ -145,6 +145,7 @@ public final class CuaDesktop: ToolClient {
         let named = args["app_name"] as? String
         switch name {
         case "run_shell": return try await own.call(name, args)
+        case "guard" where display != nil: return try await own.call(name, args)
         case "sound" where display != nil: return try await own.call(name, args) // the hidden display has the sound of this Mac
         case "list_apps":
             guard display == nil else { return try await own.call(name, args) }
