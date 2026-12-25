@@ -33,13 +33,13 @@ func env(_ name: String, _ fallback: String) -> String {
 public enum Config {
     public static let state = URL(fileURLWithPath: env("AXON_STATE", NSHomeDirectory() + "/.axon"))
     public static let ollama = URL(string: env("AXON_OLLAMA", "http://127.0.0.1:11434"))!
-    public static let model = env("AXON_MODEL", ModelSpec.ollama(.thinking))
+    public static var model: String { Preference.model.value ?? ModelSpec.ollama(.thinking) }
     /// Lets the model reason before each step. About 3 times slower, but without it qwen3:8b gets Calculator sums wrong.
-    public static let think = env("AXON_THINK", "1") == "1"
-    public static let visionModel = env("AXON_VISION_MODEL", ModelSpec.ollama(.seeing))
+    public static var think: Bool { Preference.think.value ?? "1" == "1" }
+    public static var visionModel: String { Preference.visionModel.value ?? ModelSpec.ollama(.seeing) }
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// The VM is suspended after this long without a call. 0 turns that off.
-    public static let idleSuspend = (Double(env("AXON_IDLE_MINUTES", "10")) ?? 10) * 60
+    public static var idleSuspend: Double { (Preference.idleMinutes.value.flatMap(Double.init) ?? 10) * 60 }
 
     /// The checkout, when Axon runs from one. Axon.app carries everything in its own Resources instead.
     public static let checkout: URL? = {

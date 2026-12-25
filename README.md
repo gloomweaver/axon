@@ -84,16 +84,24 @@ Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.
 
 ## Settings
 
-Environment variables, all optional:
+*Settings…* in the menu bar opens a window with four pages:
+
+| Page | |
+| --- | --- |
+| General | Whether Axon listens, and whether it shows its logo |
+| Models | Which models Axon uses, what is downloaded, and pausing a download |
+| Components | Installs Ollama, whisper.cpp, Tart and the sandboxes, after showing what it will do |
+| Sandbox | When an idle sandbox is suspended, and the shared folder |
+
+The `axon` command uses the same choices. These environment variables count more than the window:
 
 | Name | Default | |
 | --- | --- | --- |
 | `AXON_MODEL` | `qwen3:8b` | `qwen3:30b-a3b` was faster on the same tasks, but needs about 19 GB of memory |
 | `AXON_VISION_MODEL` | `qwen2.5vl:7b` | Looks at windows that describe nothing to screen readers |
+| `AXON_THINK` | `1` | `0` skips the reasoning before each step |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
-
-`defaults write dev.axon.app Listen -bool false` keeps the microphone off.
 
 ## Develop
 

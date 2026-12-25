@@ -16,7 +16,7 @@ public protocol Brain {
 }
 
 public struct Ollama: Brain {
-    var url = Config.ollama, model = Config.model, vision = Config.visionModel, think = Config.think
+    var url = Config.ollama
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
@@ -47,7 +47,7 @@ public struct Ollama: Brain {
     }
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message {
         let m = try await post([
-            "model": ModelRecord.load().model(model, for: .thinking), "messages": messages.map(Self.encode), "think": think,
+            "model": ModelRecord.load().model(Config.model, for: .thinking), "messages": messages.map(Self.encode), "think": Config.think,
             "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] as JSON,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ])
@@ -55,7 +55,7 @@ public struct Ollama: Brain {
         return Message(role: "assistant", content: m["content"] as? String ?? "", calls: calls)
     }
     public func look(_ image: String, _ question: String) async throws -> String {
-        try await post(["model": ModelRecord.load().model(vision, for: .seeing), "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])[
+        try await post(["model": ModelRecord.load().model(Config.visionModel, for: .seeing), "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])[
             "content"] as? String ?? ""
     }
 }

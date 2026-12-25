@@ -9,7 +9,9 @@ public final class ModelStore: ObservableObject {
         /// Ollama does not answer, so nobody knows.
         case unknown
     }
-    public let specs: [ModelSpec]
+    @Published public private(set) var specs: [ModelSpec]
+    /// Every model in Ollama, with what it can do.
+    @Published private var installed: [String: Set<String>?] = [:]
     @Published public private(set) var states: [String: State] = [:]
     /// The model that is being downloaded.
     @Published public private(set) var current: String?
@@ -71,8 +73,16 @@ public final class ModelStore: ObservableObject {
         }
     }
 
+    /// The models in Ollama that could do a job, for the settings. The ones whose abilities are unknown count too.
+    public func choices(for use: ModelSpec.Use) -> [String] { installed.filter { $0.value?.contains(use == .seeing ? "vision" : "tools") ?? true }.keys.sorted() }
+    /// Whether a model can reason before it answers. Ollama refuses to ask the others for it.
+    public func thinks(_ name: String) -> Bool { (installed[name] ?? nil)?.contains("thinking") ?? true }
+    /// Takes over a new choice of models.
+    public func follow(_ needed: [ModelSpec] = ModelSpec.needed) async { specs = needed; await check() }
+
     /// Looks again at what is here.
     public func check() async {
+        installed = await ollama.abilities() ?? [:]
         let usesOllama = specs.contains { if case .ollama = $0.source { true } else { false } }
         let there = usesOllama ? await ollama.installed() : [:]
         for s in specs {

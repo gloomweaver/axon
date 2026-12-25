@@ -8,7 +8,7 @@ import Testing
 /// Files with HTTP ranges, and the two Ollama calls that Axon uses. It can drop connections halfway.
 final class ModelServer: @unchecked Sendable {
     private let listener = try! NWListener(using: .tcp, on: .any), queue = DispatchQueue(label: "models")
-    var file = Data(), page: String?, models: [String: String] = [:]
+    var file = Data(), page: String?, models: [String: String] = [:], abilities: [String: [String]] = [:]
     /// Bytes to send before each connection breaks. Empty sends everything.
     var cuts: [Int] = []
     /// Lines that /api/pull answers with, one entry for each call.
@@ -44,7 +44,7 @@ final class ModelServer: @unchecked Sendable {
                 completion: .contentProcessed { [self] _ in queue.asyncAfter(deadline: .now() + 0.1) { c.cancel() } })
         }
         if request.hasPrefix("GET /api/tags") {
-            let list = models.map { ["name": $0.key, "digest": $0.value] }
+            let list = models.map { m in abilities[m.key].map { ["name": m.key, "digest": m.value, "capabilities": $0] } ?? ["name": m.key, "digest": m.value] as [String: Any] }
             return send("200 OK", "", try! JSONSerialization.data(withJSONObject: ["models": list]))
         }
         if request.hasPrefix("DELETE /api/delete") {
@@ -94,6 +94,22 @@ struct ModelStoreTests {
     func done(_ s: ModelStore) async { s.download(); await s.wait() }
     func clean() { try? FileManager.default.removeItem(at: folder) }
 
+    @Test func theSettingsOfferOnlyModelsThatCanDoTheJob() async throws {
+        defer { clean() }
+        let server = await ModelServer()
+        server.models = ["eyes:1b": "x", "hands:1b": "x", "old:1b": "x"]
+        server.abilities = ["eyes:1b": ["completion", "vision"], "hands:1b": ["completion", "tools", "thinking"]]
+        let s = await store([chat], server)
+        #expect(s.choices(for: .thinking) == ["hands:1b", "old:1b"] && s.choices(for: .seeing) == ["eyes:1b", "old:1b"])
+        #expect(s.thinks("hands:1b") && !s.thinks("eyes:1b") && s.thinks("old:1b"))
+    }
+    @Test func anotherChoiceOfModelsIsCheckedAtOnce() async throws {
+        defer { clean() }
+        let server = await ModelServer(), s = await store([chat], server)
+        #expect(s.total == 100)
+        await s.follow([])
+        #expect(s.ready && s.total == 0)
+    }
     @Test func aDroppedDownloadContinuesWhereItStopped() async throws {
         defer { clean() }
         let server = await ModelServer(), f = spec(server), s = await store([f], server)
