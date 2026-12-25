@@ -46,6 +46,17 @@ and end with "stop dictation", or press Option-Command-D.
 sends the request, Option-Return starts a new line and Escape closes the field, which grows with the text. The app you were in stays in front, so "this" still means what you selected
 there. The menu offers other shortcuts, and `defaults write dev.axon.app TypeShortcut "ctrl+shift+k"` sets any other.
 
+**Axon talks back.** It speaks a short version of its answer when you asked by voice. Requests you type are answered on the
+screen. Say "read it aloud" to hear more, also as the last step of a task: "Axon, look up tomorrow's weather and read it
+aloud". That works with spoken answers switched off too.
+
+- It uses the voices that come with macOS, on your Mac, and picks one for the language of the text. You can download better
+  ones in System Settings, Accessibility, Read & Speak (called Spoken Content in older versions).
+- "Axon, stop", "Axon, be quiet", a new request, *Stop speaking* in the menu and Command-Shift-Escape cut it off at once.
+- It does not take orders from its own voice. A question waits until Axon is silent, and while it reads a text that contains
+  its name, only "stop" and "be quiet" work.
+- It leaves out what looks like a password, a key or a card number, and reads nothing aloud after a password manager was open.
+
 **The cell shows what Axon is doing.** At rest only its edge hangs from the top of the screen. While Axon works, tendrils
 hold glass panes with the request, the step, such as "Pressing 7 in Calculator", and the gist of its reasoning. Particles run
 through them: cyan while it listens, violet while it thinks, green while it acts. They don't take the focus, and clicks go
@@ -109,6 +120,20 @@ Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.
 
 ## Settings
 
+Say it, type it, or use *Settings* in the menu bar. These need no language model:
+
+| Setting | At first | For example |
+| --- | --- | --- |
+| Speak answers | on | "turn your voice off", "talk to me" |
+| Voice | automatic | "use another voice", "use the Daniel voice", "use your normal voice" |
+| Speaking speed | normal | "speak slower", "speak faster", "speak normally" |
+| Show the logo | on | "hide the logo", "show the logo" |
+| Suspend an idle sandbox | after 10 minutes | "suspend the sandbox after 30 minutes", "never suspend the sandbox" |
+| Microphone | on | "mute the microphone". Turn it on again in the menu, since Axon cannot hear you then |
+
+"What are your settings?" lists them. Russian works too: "говори медленнее", "выключи голос". Other ways to say it go to the
+model. They are kept in `~/.axon/settings.json`.
+
 Environment variables, all optional:
 
 | Name | Default | |
@@ -116,7 +141,7 @@ Environment variables, all optional:
 | `AXON_MODEL` | `qwen3.5:9b` | Any Ollama model that can call tools |
 | `AXON_THINK` | `0` | `1` lets the model think before each step, which is much slower and did not get more tasks right |
 | `AXON_VISION_MODEL` | `qwen3.5:9b` | Looks at windows that describe nothing to screen readers |
-| `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
+| `AXON_IDLE_MINUTES` | `10` | Used until you choose a time in the settings. `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
 
 `defaults write dev.axon.app Listen -bool false` keeps the microphone off.

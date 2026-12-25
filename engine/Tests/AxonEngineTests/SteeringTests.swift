@@ -163,7 +163,7 @@ private func sound(_ kind: Int16, _ n: Int) -> [PCM] { Array(repeating: PCM(repe
         #expect(r.brain.seen.last!.dropFirst().map(\.content) == ["make a note"])
     }
     @Test func stoppingDoesNotWaitForAStartingVM() async throws {
-        let e = Engine(mode: .vmMacOS, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Script([])) { _, _ in
+        let e = Engine(mode: .vmMacOS, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Script([]), settings: .temporary(), speaker: SilentSpeaker()) { _, _ in
             try await Task.sleep(for: .seconds(30)); return FakeTarget()
         }
         let run = Task { try await e.run("go") }
