@@ -30,12 +30,17 @@ final class Field: NSPanel, NSTextFieldDelegate {
 
     func open(busy: Bool) {
         input.stringValue = ""
-        input.placeholderString = busy ? "Type “stop” to end the task" : "Ask Axon…"
+        hint(busy ? "Type “stop” to end the task" : "Ask Axon…")
         makeKeyAndOrderFront(nil)
         makeFirstResponder(input)
     }
     /// The text appears together with the glass. What is typed before that is not lost.
     func follow(_ p: Form.Pane?) { input.alphaValue = p?.shows ?? 0 }
+    private func hint(_ s: String) {
+        let ink = Ink(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        input.textColor = ink.nsColor(1)
+        input.placeholderAttributedString = NSAttributedString(string: s, attributes: [.font: input.font!, .foregroundColor: ink.nsColor(0.75)])
+    }
     override func close() {
         guard isVisible else { return }
         input.alphaValue = 0
@@ -57,7 +62,7 @@ final class Field: NSPanel, NSTextFieldDelegate {
     }
     /// Shakes the field and says why.
     private func refuse() {
-        input.placeholderString = "Type “stop” to end the task"
+        hint("Type “stop” to end the task")
         NSAccessibility.post(
             element: input, notification: .announcementRequested, userInfo: [.announcement: "Axon is still working. Type stop to end the task.", .priority: NSAccessibilityPriorityLevel.high.rawValue])
         contentView?.wantsLayer = true

@@ -74,6 +74,11 @@ public enum Preview {
         }
         func path(_ r: CGRect) -> CGPath { let k = min(Scene.radius(r), r.width / 2); return CGPath(roundedRect: r, cornerWidth: k, cornerHeight: k, transform: nil) }
         for p in m.form.panes { c.addPath(path(p.rect)); c.setFillColor(CGColor(gray: dark ? 0.62 : 1, alpha: (dark ? 0.24 : 0.5) * p.alpha)); c.fillPath() }
+        for p in m.form.panes {
+            let view = ImageRenderer(content: Shade(size: p.rect.size, dark: dark).frame(width: p.rect.width, height: p.rect.height))
+            view.scale = scale
+            if let i = view.cgImage { c.saveGState(); c.addPath(path(p.rect)); c.clip(); c.setAlpha(p.alpha); c.draw(i, in: p.rect); c.restoreGState() }
+        }
         guard let p = m.form.picture(scale, look: GlassLook(dark: dark)) else { return nil }
         c.saveGState(); c.translateBy(x: p.frame.minX, y: p.frame.maxY); c.scaleBy(x: 1, y: -1); c.draw(p.image, in: CGRect(origin: .zero, size: p.frame.size)); c.restoreGState()
         for (s, mood, a) in m.nuclei where a > 0 {
@@ -95,17 +100,24 @@ public enum Preview {
                 c.saveGState(); c.addPath(path(r)); c.clip()
                 let a = a * pane.shows * pane.alpha
                 switch f {
-                case .pod(let x): write(x.text, Pod.font(x.kind), a * (x.kind == .request || x.kind == .gist ? 0.7 : 1), r)
+                case .pod(let x):
+                    // The app's own view, so that the text here is the text on screen.
+                    let view = ImageRenderer(content: PodText(pod: x, close: {}).frame(width: x.rect.width, height: x.rect.height).environment(\.ink, Ink(dark: dark)))
+                    view.scale = scale
+                    if let i = view.cgImage {
+                        c.saveGState(); c.setAlpha(a); c.translateBy(x: r.midX - x.rect.width / 2, y: r.minY + x.rect.height); c.scaleBy(x: 1, y: -1);
+                        c.draw(i, in: CGRect(origin: .zero, size: x.rect.size)); c.restoreGState()
+                    }
                 case .field(let text):
                     c.saveGState(); c.setAlpha(a); c.translateBy(x: r.minX + 15, y: r.midY - 9); Icons.draw(.listening, light: !dark, in: c); c.restoreGState()
-                    let left = r.minX + 47, end = write(text.isEmpty ? "Ask Axon…" : text, .systemFont(ofSize: 16), text.isEmpty ? a * 0.6 : a, r, left: left)
+                    let left = r.minX + 47, end = write(text.isEmpty ? "Ask Axon…" : text, .systemFont(ofSize: 16), text.isEmpty ? a * 0.75 : a, r, left: left)
                     if (m.t * 1.2).truncatingRemainder(dividingBy: 1) < 0.6 {
                         c.setFillColor(RGB.cyan.cg(a)); c.fill(CGRect(x: (text.isEmpty ? left : end) + 1, y: r.midY - 9, width: 1.5, height: 18))
                     }
                 case .question(let text):
                     let left = r.minX + 18
-                    write("Axon wants to:", .systemFont(ofSize: 11), a * 0.65, CGRect(x: r.minX, y: r.minY + 14, width: r.width, height: 14), left: left)
-                    write(text, .systemFont(ofSize: 13), a, CGRect(x: r.minX, y: r.minY + 36, width: r.width, height: 16), left: left)
+                    write("Axon wants to:", .systemFont(ofSize: 13.5), a * 0.88, CGRect(x: r.minX, y: r.minY + 14, width: r.width, height: 14), left: left)
+                    write(text, .systemFont(ofSize: 13.5, weight: .medium), a, CGRect(x: r.minX, y: r.minY + 36, width: r.width, height: 16), left: left)
                     for (label, x, wide) in [("Don't allow", r.maxX - 196, 88.0), ("Allow once", r.maxX - 100, 84)] {
                         let b = CGRect(x: x, y: r.minY + 70, width: wide, height: 24)
                         c.addPath(CGPath(roundedRect: b, cornerWidth: 12, cornerHeight: 12, transform: nil)); c.setFillColor(CGColor(gray: ink, alpha: a * 0.14)); c.fillPath()
@@ -188,5 +200,21 @@ public enum Preview {
             save(c.makeImage(), dark ? "states-dark.png" : "states-light.png", dir)
         }
         save(icon(1024), "icon.png", dir)
+        // The text alone, on every wallpaper given and in both appearances.
+        let words: [(Snapshot, Mood)] = [
+            (Demo.shot(.error, step: Demo.missing, request: "“Open calculator and calculate 5 + 5”", done: true, failed: true), .error),
+            (Demo.shot(.idle, step: "The design review starts at 9:30, lunch with Sam is at 13:00, and planning begins at 16:00.", request: "“What's on tomorrow?”", done: true), .idle),
+            (Demo.shot(.acting, step: "2/3 · Typing “On my way”", gist: "Anna is in Messages, so I open that first"), .acting),
+        ]
+        for (n, file) in papers.enumerated() {
+            for dark in [true, false] {
+                guard let c = context(1532, 476, 2) else { return }
+                for (i, w) in words.enumerated() {
+                    guard let p = draw(Moment(w.0, w.1, typing: false), paper: read(file), dark: dark, notch: false, size: CGSize(width: 760, height: 232), scale: 2) else { continue }
+                    c.draw(p, in: CGRect(x: Double(i % 2) * 772, y: Double(1 - i / 2) * 244, width: 760, height: 232))
+                }
+                save(c.makeImage(), "text-\(n)-\(dark ? "dark" : "light").png", dir)
+            }
+        }
     }
 }

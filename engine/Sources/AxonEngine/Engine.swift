@@ -82,7 +82,7 @@ public final class Engine: AgentHost {
         switch mode {
         case .hostCurrent:
             // Without this the model could open apps but not see them, and would look for a way around.
-            guard Accessibility.trusted else { throw AxonError("Axon needs the permission \(Accessibility.permission). Switch it on in System Settings, Privacy & Security.") }
+            guard Accessibility.trusted else { throw AxonError(Self.missingPermission) }
             return LocalTools(highlight: true)
         case .vmMacOS, .vmLinux: return try await sandbox.connect()
         case .hostVirtual:
@@ -103,6 +103,10 @@ public final class Engine: AgentHost {
         s.failed = s.done && failed
         if !now.step.isEmpty, now.step != Self.listening { s.request = trail.first?.text ?? "" }
         return s
+    }
+    /// Words that belong together stay on one line.
+    public static var missingPermission: String {
+        "Axon can't control this Mac yet. In System Settings, turn it on under \(Accessibility.permission.replacingOccurrences(of: " ", with: "\u{a0}")). If it's already on, remove it from the list and add it again."
     }
     /// The step while Axon listens and nothing runs.
     public static let listening = "Listening…"

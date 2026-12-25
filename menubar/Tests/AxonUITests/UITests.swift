@@ -1,4 +1,5 @@
 import AppKit
+import AxonDaemonCore
 import AxonEngine
 import Testing
 
@@ -99,7 +100,7 @@ import Testing
     v.cacheDisplay(in: v.bounds, to: r)
     let k = Double(r.pixelsWide) / Scene.size.width
     var inked = 0
-    for x in stride(from: Int(400 * k), to: Int(480 * k), by: 1) { for y in stride(from: Int(55 * k), to: Int(80 * k), by: 1) where (r.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 { inked += 1 } }
+    for x in stride(from: Int(400 * k), to: Int(480 * k), by: 1) { for y in stride(from: Int(55 * k), to: Int(80 * k), by: 1) where (r.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.9 { inked += 1 } }
     #expect(inked > 60)
     // The question keeps its size and shows its words and buttons too.
     let ask = Panels.panel(clickThrough: false), room = CGRect(x: 0, y: 0, width: 360, height: 180)
@@ -107,6 +108,22 @@ import Testing
     ask.setFrame(room, display: true)
     for _ in 0..<5 { ask.layoutIfNeeded(); RunLoop.main.run(until: .now + 0.02) }
     #expect(ask.frame.size == room.size)
+}
+@Test func textIsReadableOnAnyWallpaper() {
+    func light(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+    for dark in [true, false] {
+        let paper = dark ? 1.0 : 0.0, under = paper * (1 - Ink.shade) + (dark ? 0 : Ink.shade) // the worst wallpaper, with no help from the glass
+        for ink in [Ink(dark: dark).nsColor(1), Ink(dark: dark).nsColor(0.88)] {
+            let text = ink.whiteComponent * ink.alphaComponent + under * (1 - ink.alphaComponent), a = light(text), b = light(under)
+            #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5)
+        }
+    }
+}
+@MainActor @Test func longTextBreaksIntoEvenLines() throws {
+    let text = Engine.missingPermission, w = Pod.balanced(text, .failure, 380)
+    #expect(w <= 380 && Pod.height(text, .failure, w) == Pod.height(text, .failure, 380))
+    #expect(Pod.balanced("The design review is at 9:30 and lunch with Sam at 13:00.", .answer, 340) < 300)
+    #expect(!Accessibility.permission.contains("\u{a0}") && text.contains(Accessibility.permission.replacingOccurrences(of: " ", with: "\u{a0}")))
 }
 @Test func podsShowTheStepThenTheAnswer() {
     var s = Snapshot(status: .acting, mode: .hostCurrent, last: "", muted: false, step: "2/5 · Pressing 7 in Calculator", gist: "Now the seven")

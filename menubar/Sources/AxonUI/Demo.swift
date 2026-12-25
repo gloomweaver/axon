@@ -13,6 +13,8 @@ enum Demo {
         if let ask { s.question = .init(id: "demo", text: ask) }
         return s
     }
+    /// The longest message that people meet early on.
+    static let missing = Engine.missingPermission
     /// A whole request, from rest to rest. The typed one ends in an error.
     static func request(typed: Bool) -> [Cue] {
         var cues = [Cue(s: shot(.idle), mood: .idle, lasts: 0.8)]
