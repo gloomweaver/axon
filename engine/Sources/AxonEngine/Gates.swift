@@ -107,7 +107,6 @@ public enum Gates {
         if app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) {
             return "\(what)\(a.tool == "type" && a.element?.role != "SecureTextField" ? " \(shown("\(a.args["text"] ?? "")"))" : ""): \(place)"
         }
-        if a.element?.role == "SecureTextField" { return "Type into a password field in \(app.name)" }
         if a.tool == "click", let e = a.element, e.label.isEmpty || e.label.has(riskyLabel) { return "\(what) \(place)" }
         if app.bundleID.has(messaging) || app.name.has(messaging) {
             // Return sends a message in most chat apps, and so can a typed newline.

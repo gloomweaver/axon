@@ -26,6 +26,15 @@ public final class LiveElement: UIElementSource {
     public func attributes() -> UIAttributes {
         if let cached { return cached }
         var a = UIAttributes()
+        // A window can hold parts that belong to another process, such as a sign-in sheet.
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        if Guard.hides(pid) {
+            a.role = kAXStaticTextRole; a.value = "(hidden: protected by Axon)"
+            cached = a
+            cachedChildren = []
+            return a
+        }
         var raw: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, Self.names, AXCopyMultipleAttributeOptions(), &raw) == .success,
             let v = raw as? [AnyObject], v.count == 15
@@ -50,6 +59,7 @@ public final class LiveElement: UIElementSource {
         } else {
             cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map(LiveElement.init)
         }
+        if a.subrole == kAXSecureTextFieldSubrole { cachedChildren = [] } // some apps repeat the contents there
         if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
         // Safari calls it "smart search field", and models then use it to search the page that is open.
         if a.role == kAXTextFieldRole, Self.string(element, kAXIdentifierAttribute) == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" { a.description = "address" }
@@ -172,6 +182,7 @@ public enum Apps {
                 return InstalledApp(n, opens: path, isBrowser: browsers.contains(n), isRunning: running.contains { name(URL(fileURLWithPath: $0)) == n })
             }
     }
+    static let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "/System/Cryptexes/App/System/Applications", NSHomeDirectory() + "/Applications"]
     private static let aPage = URL(string: "https://example.com")!
     private static func name(_ app: URL) -> String { app.deletingPathExtension().lastPathComponent }
     public static func defaultBrowser() -> InstalledApp? { onMain { NSWorkspace.shared.urlForApplication(toOpen: aPage) }.map { InstalledApp(name($0), opens: $0.path, isBrowser: true) } }
@@ -345,6 +356,7 @@ public final class Accessibility {
             guard let front = Apps.frontmost(), front.bundleID != Apps.ownUI else { throw ToolError("No app is active.") }
             app = front
         }
+        try Guard.read(pid: app.pid)
         let root = AXUIElementCreateApplication(app.pid)
         if unlocker.unlock(app.pid, root) { waitForPage(root) }
         waitForPage(app.pid, root)
@@ -418,6 +430,7 @@ public final class Accessibility {
         guard !LiveElement.role(r.element).isEmpty else {
             throw ToolError("Element \(id) (\(r.role) \"\(r.label)\") is gone. Call get_ui_tree again.")
         }
+        try Guard.input(r.element)
         return r
     }
 
@@ -478,9 +491,9 @@ public final class Accessibility {
         try Input.click(at: p)
     }
 
-    /// Dictation: inserts at the cursor of whatever has keyboard focus.
     public func moveWindow(pid: pid_t, from: CGRect, to: CGPoint) throws -> String {
         try requireTrust()
+        try Guard.read(pid: pid)
         let windows = LiveElement.elements(LiveElement.copy(AXUIElementCreateApplication(pid), kAXWindowsAttribute))
         func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 2 }
         guard
@@ -497,7 +510,6 @@ public final class Accessibility {
         try requireTrust()
         guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
         let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute)
-        if let e, LiveElement.string(e, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { throw ToolError("A password field has the cursor. Use its id.") }
         if let e, isInATip(e) {
             try Input.hotkey("escape")
             usleep(400_000)
@@ -527,15 +539,17 @@ public final class Accessibility {
         return false
     }
 
+    /// Dictation: inserts at the cursor of whatever has keyboard focus. It never uses the clipboard, so there is nothing to restore.
     public func typeFocused(_ text: String) throws -> String {
         try requireTrust()
+        try Guard.keyboard()
         guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
         guard let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute),
             TreePruner.textInputs.contains(LiveElement.role(e)) || LiveElement.isSettable(e, kAXSelectedTextAttribute)
         else {
             throw ToolError("No text field has the cursor.")
         }
-        if LiveElement.string(e, kAXSubroleAttribute) != kAXSecureTextFieldSubrole, LiveElement.isSettable(e, kAXSelectedTextAttribute) {
+        if LiveElement.isSettable(e, kAXSelectedTextAttribute) {
             let before = LiveElement.string(e, kAXValueAttribute)
             if AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success,
                 LiveElement.string(e, kAXValueAttribute) != before
@@ -551,32 +565,29 @@ public final class Accessibility {
         let r = try resolve(id)
         let name = "\(r.role) \"\(r.label)\""
         let frame = reveal(r)
-        let secure = r.role == "SecureTextField"
         let e = r.element
         guard TreePruner.textInputs.contains(LiveElement.role(e)) || LiveElement.isSettable(e, kAXSelectedTextAttribute) else {
             throw ToolError("\(name) does not take text. Use click on it, or hotkey to press keys in the app.")
         }
 
-        func value() -> String? { secure ? nil : LiveElement.string(e, kAXValueAttribute) }
+        func value() -> String? { LiveElement.string(e, kAXValueAttribute) }
         func focused() -> Bool { LiveElement.copy(e, kAXFocusedAttribute) as? Bool ?? false }
         if !focused() { AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
 
         let before = value()
-        if !secure {
-            if replace, LiveElement.isSettable(e, kAXValueAttribute),
-                AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) == .success,
-                value() == text
-            {
-                return "Set the text of \(name)."
-            }
-            // Some apps report success and ignore the edit, so check that the value moved.
-            if !replace, !text.isEmpty, LiveElement.isSettable(e, kAXSelectedTextAttribute),
-                AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success
-            {
-                let after = value()
-                if after != before, after?.contains(text) ?? false { return "Typed into \(name)." }
-                if after != before { throw ToolError("\(name) changed the text while it was typed. Read the tree before typing again.") }
-            }
+        if replace, LiveElement.isSettable(e, kAXValueAttribute),
+            AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) == .success,
+            value() == text
+        {
+            return "Set the text of \(name)."
+        }
+        // Some apps report success and ignore the edit, so check that the value moved.
+        if !replace, !text.isEmpty, LiveElement.isSettable(e, kAXSelectedTextAttribute),
+            AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+        {
+            let after = value()
+            if after != before, after?.contains(text) ?? false { return "Typed into \(name)." }
+            if after != before { throw ToolError("\(name) changed the text while it was typed. Read the tree before typing again.") }
         }
 
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so nothing was typed.") }

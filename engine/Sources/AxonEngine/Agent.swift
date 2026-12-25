@@ -44,7 +44,7 @@ final class Agent {
     /// The request, and the buttons it did not ask for that the model tried to press.
     private var task = "", tried: Set<String> = []
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 
