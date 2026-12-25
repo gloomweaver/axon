@@ -122,9 +122,27 @@ public struct Intent: Equatable {
 /// Per-language word lists loaded from bundled `Resources/languages/<lang>.json` files.
 struct LanguageConfig: Decodable {
     var risky_buttons: [String] = []
-    var polite: [String] = [], open_app: [String] = [], open_page: [String] = []
+    var polite: [String] = [], polite_prefix: [String] = [], open_app: [String] = [], open_page: [String] = []
     var particle: [String] = [], article: [String] = [], app_suffix: [String] = []
-    var in_browser: [String] = [], browsers: [String] = [], stop_app: [String] = [], stop_browser: [String] = [], tlds: [String] = []
+    var in_browser: [String] = [], browsers: [String] = [], app_aliases: [String: String] = [:]
+    var switch_app_prefix: [String] = [], switch_app_wrap: [[String]] = []
+    var stop_app: [String] = [], stop_browser: [String] = [], tlds: [String] = []
+    var search_sites: [String: [String]] = [:]
+    var search_site_verbs: [String] = [], search_for: [String] = [], search_for_verbs: [String] = [], search_on: [String] = [], search_and_for: [String] = []
+    var search_prefix_verbs: [String] = [], search_site_prep: [String] = []
+    var search_stop_words: [String] = [], search_stop_prefixes: [String] = [], search_stop_phrases: [String] = []
+    var search_place_prep: [String] = [], search_place_nouns: [String] = []
+    var sound_volume: [String] = [], sound_media: [String] = [], sound_det: [String] = [], sound_pronoun: [String] = [], sound_mac: [String] = []
+    var sound_small_mod: [String] = [], sound_big_mod: [String] = [], sound_more: [String] = []
+    var sound_by: [String] = [], sound_to: [String] = [], sound_percent: [String] = []
+    var sound_turn: [String] = [], sound_up: [String] = [], sound_down: [String] = []
+    var sound_raise: [String] = [], sound_lower: [String] = [], sound_make_it: [String] = []
+    var sound_louder: [String] = [], sound_quieter: [String] = [], sound_set: [String] = []
+    var sound_mute_verb: [String] = [], sound_unmute_verb: [String] = [], sound_off: [String] = [], sound_on: [String] = []
+    var sound_mute_exact: [String] = [], sound_unmute_exact: [String] = []
+    var sound_pause_exact: [String] = [], sound_pause_verb: [String] = [], sound_stop_media_verb: [String] = []
+    var sound_play_exact: [String] = [], sound_play_verb: [String] = [], sound_play_media_verb: [String] = []
+    var sound_numbers: [String: Int] = [:]
     var popup_offers: [String: [String]] = [:]
     var popup_declines_prefix: [String] = [], popup_declines_word: [String] = []
 
@@ -176,12 +194,17 @@ enum Shortcut {
 
     /// The name in "open Safari" and nothing longer. It may turn out not to be an app.
     static func appToOpen(_ task: String) -> String? {
-        guard let p = patterns, let name = task.trimmed.match(p.openApp)?[1], name.split(separator: " ").count <= 4, !name.has(p.stopApp) else { return nil }
+        guard let p = patterns, let name = task.trimmed.match(p.openApp)?[1], isName(name) else { return nil }
         return name
+    }
+    /// Running apps are also found by a part of their name, so "it" could bring up TextEdit.
+    static func isName(_ s: String) -> Bool {
+        guard let p = patterns else { return false }
+        return s.split(separator: " ").count <= 4 && !s.has(p.stopApp)
     }
     /// The browser that a request names, as in "in Safari".
     static func browser(in task: String) -> String? {
-        patterns.flatMap { task.match($0.browser)?[1] }
+        patterns.flatMap { task.match($0.browser)?[1] }.map { appAliases[$0.lowercased()] ?? $0 }
     }
     /// The arguments of open_app for "open example.com in Safari" and nothing longer. Without a browser the default one is used.
     static func pageToOpen(_ task: String) -> [String: String]? {
