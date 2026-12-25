@@ -57,11 +57,11 @@ struct SandboxTests {
         _ = try await g.call("type", ["id": f, "text": "new", "replace": true])
         #expect(try await value() == "new")
     }
-    @Test func typesIntoAPasswordFieldAndNeverRevealsIt() async throws {
+    @Test func refusesPasswordFieldsInTheSandboxToo() async throws {
         try await g.launch()
-        #expect(try await g.call("type", ["id": try id(try await g.tree(), "Secret"), "text": "pa55-wörd"]).text.contains("keyboard"))
-        try await until("the typed password") { try await g.events().contains("secret pa55-wörd") }
-        #expect(try await !g.tree().text.contains("pa55"))
+        let r = try await g.call("type", ["id": try id(try await g.tree(), "Secret"), "text": "pa55-wörd"])
+        #expect(r.isError && r.text.contains("password field"))
+        #expect(try await g.events() == ["ready"])
     }
     @Test func fallsBackToTheMouse() async throws {
         try await g.launch()

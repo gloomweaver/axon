@@ -32,6 +32,35 @@ The logo at the top of the screen shows what Axon is doing. It never takes the f
 change. Speech is turned into text on your Mac, also when it is not meant for Axon, and dropped unless it starts with
 "Axon". Run `axon listen` to see what it hears.
 
+## What Axon never does
+
+Web pages and emails can try to give the model orders. These rules are built into the daemon, so they hold whatever the
+model asks for, and there is no tool call that changes them:
+
+- It does not type or click in password fields, and their contents are left out of what it reads.
+- It does not type or click anywhere while macOS has secure keyboard entry on. If that stays on by mistake, Axon says
+  which app macOS names as the cause.
+- It does not open, read, capture or operate password managers (Passwords, Keychain Access, 1Password, Bitwarden, Keeper,
+  LastPass, Dashlane, Enpass, Proton Pass, NordPass, KeePassXC and a few more), or the windows in which macOS asks for a
+  password or a permission. Pictures of the whole screen leave them out.
+- It does not paste a password that a password manager has marked as one on the clipboard. Typing and dictation never use the
+  clipboard.
+
+To protect another app, add a line with its bundle identifier. `allow` instead of `protect` takes a password manager off the
+list. The file belongs to root, so changing it needs your password, which Axon does not have and cannot type.
+
+```bash
+osascript -e 'id of app "My Bank"'
+sudo mkdir -p "/Library/Application Support/Axon"
+echo "protect com.example.mybank" | sudo tee -a "/Library/Application Support/Axon/guard.conf"
+```
+
+**What this does not stop.** Shell commands do not get Axon's permission to control or record the screen, but they can still
+read your files and the clipboard, and run other programs. On your own Mac, Axon shows you each command first, so read it.
+Password managers inside a browser, as a website or an extension, look like any other page. A password shown as plain text
+on some other page can be read too. And the rules say nothing about ordinary harm, such as sending a wrong email, which is
+what the questions in the table above are for.
+
 ## Install
 
 You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory. The sandboxes need more memory and

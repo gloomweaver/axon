@@ -2,6 +2,7 @@
 //   AXON_GUEST_TESTS=1 ./test.sh engine --filter AxonGuestTests
 // AXON_KEEP_VM=1 reuses running VMs between runs, to shorten the edit loop.
 import Foundation
+import ImageIO
 import Testing
 
 @testable import AxonEngine
@@ -77,4 +78,15 @@ final class Guest: @unchecked Sendable {
         let r = try await Programs.run(root.appendingPathComponent("menubar/.build/release/axon-vnc").path, [u] + steps)
         if r.code != 0 { throw AxonError(r.stderr) }
     }
+}
+
+/// The RGBA bytes of a picture.
+func pixels(_ file: URL) throws -> (bytes: [UInt8], width: Int, height: Int) {
+    guard let s = CGImageSourceCreateWithURL(file as CFURL, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, nil) else { throw AxonError("Not a picture: \(file.path)") }
+    var b = [UInt8](repeating: 0, count: i.width * i.height * 4)
+    let c = CGContext(
+        data: &b, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    c?.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height))
+    return (b, i.width, i.height)
 }
