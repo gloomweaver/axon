@@ -38,7 +38,7 @@ struct VoiceTests {
                 if let r = rest, r.count >= Embedder.chunk { out.yield(Array(r.prefix(Embedder.chunk))); rest = Array(r.dropFirst(Embedder.chunk)) } else { out.yield(quiet) }
             }
         }
-        let ears = Task { try await e.listen(to: sound, chime: false) { try await w.transcribe($0) } }
+        let ears = Task { try await e.listen(to: sound, chime: false, transcribe: { try await w.transcribe($0) }) }
         defer { mic.cancel(); ears.cancel() }
         try await until("the listener") { e.hears }
         let run = Task { try await e.run("go") }
