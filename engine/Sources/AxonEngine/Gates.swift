@@ -38,6 +38,8 @@ public enum Gates {
         switch a.tool {
         case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
+        // What a picture shows has no name that could be checked, so it is asked about like a button without a label.
+        case "click_seen": return "Click \"\(a.args["what"] ?? "")\" in \(a.app?.name ?? "an unknown app")"
         case "click", "type", "hotkey": break
         default: return "Use \(a.tool)"
         }

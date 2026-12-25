@@ -8,22 +8,22 @@ enum Step {
     case say(String)
 }
 final class Script: Brain {
-    var steps: [Step], seen: [[Message]] = []
+    var steps: [Step], seen: [[Message]] = [], offered: [[String]] = []
     init(_ s: [Step]) { steps = s }
     func chat(_ m: [Message], tools: [Tool]) async throws -> Message {
-        seen.append(m)
+        seen.append(m); offered.append(tools.map(\.name))
         switch steps.isEmpty ? .say("done") : steps.removeFirst() {
         case .say(let t): return Message(role: "assistant", content: t)
         case .call(let n, let a): return Message(role: "assistant", content: "", calls: [ToolCall(n, a)])
         }
     }
-    func look(_: String, _: String) async throws -> String { "a blue canvas" }
+    func look(_: String, _ q: String) async throws -> String { q.hasPrefix("Find") ? (q.contains("the red dot") ? "[100, 200, 300, 400]" : "NONE") : "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false, counts = false, shows = ""
+    var calls: [String] = [], closed = false, empty = false, counts = false, shows = "", shot = "x"
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
-        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
+        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app", "click_at"].map {
             Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : [:])
         }
     }
@@ -35,7 +35,7 @@ final class FakeTarget: ToolClient {
                 "[1] Button \"Send\"" + (counts ? " \(calls.count)" : "") + shows,
                 structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
-        case "screenshot": return ToolOutput("shot", images: ["x"])
+        case "screenshot": return ToolOutput("shot", images: [shot])
         case "open_app": return args["name"] as? String == "Safari" ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
         case "run_shell" where args["cmd"] as? String == "hang": try await Task.sleep(for: .seconds(60)); return ToolOutput("late")
         default: return ToolOutput("ok")
@@ -52,6 +52,9 @@ final class FakeSandbox: SandboxControl {
     func sharedFiles() async throws -> String { "" }
 }
 
+/// A PNG of one white pixel.
+private let onePixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
+
 @MainActor
 struct EngineTests {
     final class Rig { let target = FakeTarget(), vm = FakeSandbox(); var opened: [Mode] = []; let brain: Script; var engine: Engine!; init(_ b: Script) { brain = b } }
@@ -65,6 +68,17 @@ struct EngineTests {
     func neverAsk(_: String) async throws -> Bool { Issue.record("asked"); return false }
     func until(_ ok: () -> Bool) async throws { for _ in 0..<200 where !ok() { try await Task.sleep(for: .milliseconds(5)) }; #expect(ok()) }
 
+    @Test func whatOnlyThePictureShowsCanBeClicked() async throws {
+        let r = rig([.call("get_ui_tree", [:]), .call("click_seen", ["what": "the red dot"]), .call("click_seen", ["what": "a cat"]), .say("Done.")])
+        r.target.empty = true; r.target.shot = onePixel
+        var asked: [String] = []
+        r.engine.ask = { asked.append($0); return true }
+        _ = try await r.engine.run("click the red dot")
+        #expect(!r.brain.offered[0].contains("click_seen") && r.brain.offered[1].contains("click_seen") && !r.brain.offered[1].contains("click_at"))
+        #expect(r.target.calls.filter { $0.hasPrefix("click_at") } == [#"click_at {"app_name":"Notes","x":200,"y":300}"#])
+        #expect(asked == [#"Click "the red dot" in Notes"#, #"Click "a cat" in Notes"#])
+        #expect(r.brain.seen[2].last?.content.contains("a blue canvas") == true && r.brain.seen[3].last?.content.contains("is not in the window") == true)
+    }
     @Test func aDeclinedActionNeverReachesTheTarget() async throws {
         let r = rig([.call("get_ui_tree", [:]), .call("click", ["id": 1]), .call("click", ["id": 2])])
         var asked: [String] = []

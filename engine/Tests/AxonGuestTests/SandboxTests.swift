@@ -100,6 +100,19 @@ struct SandboxTests {
         let image = try #require(shot.images.first)
         #expect(Data(base64Encoded: image)?.dropFirst().prefix(3) == Data("PNG".utf8))
     }
+    @Test func clicksWhatOnlyThePictureShows() async throws {
+        try await g.launch("--canvas")
+        try await bringToFront()
+        // The main model answers when the small one is not installed.
+        let finder = Finder(makeBrain())
+        for (what, line) in [("the red box", "red box"), ("the green box", "green box")] {
+            let image = try #require(try await g.call("screenshot", ["app_name": "axon-testapp"]).images.first.flatMap { Data(base64Encoded: $0) }), start = Date()
+            let p = try #require(try await finder.find(what, in: image, window: "canvas"))
+            print("found \(what) in \(Int(-start.timeIntervalSinceNow * 1000)) ms")
+            _ = try ok(try await g.call("click_at", ["app_name": "axon-testapp", "x": Double(p.x), "y": Double(p.y)]))
+            try await until(line) { try await g.events().contains(line) }
+        }
+    }
     @Test func typesIntoTextEdit() async throws {
         try await g.fresh("TextEdit", "com.apple.TextEdit")
         _ = try ok(try await g.call("open_app", ["name": "TextEdit"]))

@@ -37,6 +37,9 @@ public enum Config {
     /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
     public static let think = env("AXON_THINK", "0") == "1"
     public static let visionModel = env("AXON_VISION_MODEL", "qwen3.5:9b")
+    /// The folder with the small model that finds things in pictures, as text.gguf and eyes.gguf.
+    public static let finder = URL(fileURLWithPath: env("AXON_FINDER", state.appendingPathComponent("finder").path))
+    public static let finderServer = env("AXON_LLAMA_SERVER", "")
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// The VM is suspended after this long without a call. 0 turns that off.
     public static let idleSuspend = (Double(env("AXON_IDLE_MINUTES", "10")) ?? 10) * 60

@@ -65,6 +65,15 @@ axon vm init --linux    # Linux, about 6 GB on disk
 
 `~/axon-workspace` is shared with both. A sandbox is suspended after 10 idle minutes, and `axon vm reset` wipes it.
 
+### Finder (optional)
+
+Some windows show things that they do not describe to screen readers, such as drawings and games. Axon finds these in a
+picture of the window, normally with the same model as everything else, which takes one to two seconds. A small model
+made for this needs a fraction of that. It uses about 2 GB of disk and memory, and runs in a process of its own.
+
+[finder/convert.py](finder/convert.py) says how to get it into `~/.axon/finder`. It runs in `llama-server`, which comes
+with the Ollama app.
+
 ### Hidden display (optional)
 
 Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.app`, then:
@@ -83,6 +92,8 @@ Environment variables, all optional:
 | `AXON_MODEL` | `qwen3.5:9b` | Any Ollama model that can call tools |
 | `AXON_THINK` | `0` | `1` lets the model think before each step, which is much slower and did not get more tasks right |
 | `AXON_VISION_MODEL` | `qwen3.5:9b` | Looks at windows that describe nothing to screen readers |
+| `AXON_FINDER` | `~/.axon/finder` | The folder with the small model that finds things in pictures |
+| `AXON_LLAMA_SERVER` | the one in the Ollama app, or Homebrew's | Runs that model |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
 
@@ -94,6 +105,7 @@ Environment variables, all optional:
 | --- | --- |
 | `daemon/` | Reads and operates the screen. An MCP server, also used inside the macOS sandbox |
 | `engine/` | The agent loop, speech, sandboxes, and the `axon` command |
+| `finder/` | Converts the small model that finds things in pictures |
 | `menubar/` | The app, the logo, Peek, and the Linux windows |
 | `wakeword/` | Trains the "Axon" wake word |
 

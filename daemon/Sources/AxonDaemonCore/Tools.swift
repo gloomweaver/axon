@@ -73,6 +73,10 @@ public final class AxonTools: ToolProvider {
                 "pid": ["type": "integer"], "from": ["type": "array", "items": ["type": "number"], "description": "x, y, width, height"],
                 "to": ["type": "array", "items": ["type": "number"], "description": "x, y"],
             ], required: ["pid", "from", "to"]),
+        tool(
+            "click_at", "Click at a point in an app's window, for things that only a picture of it shows.",
+            ["app_name": ["type": "string"], "x": ["type": "number", "description": "In thousandths of the window's width."], "y": ["type": "number", "description": "In thousandths of its height."]],
+            required: ["app_name", "x", "y"]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
     ]
 
@@ -140,6 +144,11 @@ public final class AxonTools: ToolProvider {
             let pid = try Self.int(args, "pid")
             guard let f = args["from"] as? [Double], f.count == 4, let t = args["to"] as? [Double], t.count == 2 else { throw ToolError("\"from\" needs 4 numbers and \"to\" needs 2.") }
             return .text(try locked { try ax.moveWindow(pid: pid_t(pid), from: CGRect(x: f[0], y: f[1], width: f[2], height: f[3]), to: CGPoint(x: t[0], y: t[1])) })
+        case "click_at":
+            let name = try Self.string(args, "app_name")
+            guard let app = Apps.find(name) else { throw ToolError("\"\(name)\" is not running.") }
+            guard let x = (args["x"] as? NSNumber)?.doubleValue, let y = (args["y"] as? NSNumber)?.doubleValue, 0...1000 ~= x, 0...1000 ~= y else { throw ToolError("\"x\" and \"y\" must be numbers from 0 to 1000.") }
+            return .text(try locked { try ax.click(in: app, x: x / 1000, y: y / 1000) })
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             return .text(a.name, structured: a.json)
