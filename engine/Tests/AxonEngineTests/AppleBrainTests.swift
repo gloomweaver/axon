@@ -40,6 +40,18 @@ struct FitTests {
     }
 }
 
+struct UsableTests {
+    @Test(arguments: ["[1] TextField \"Name\"\n[2] Button \"Save\"\n[3] Button \"Old\" (disabled)", "#1 TextField \"Name\"\n#2 Button \"Save\"\n#3 Button \"Old\" (disabled)"])
+    func onlyWorkingElementsAreOffered(_ screen: String) throws {
+        guard #available(macOS 27, *) else { return }
+        let click = Tool(name: "click", description: "", schema: ["properties": ["id": ["type": "integer"]] as JSON, "required": ["id"]])
+        let t = AppleBrain.usable([click], on: screen)
+        let ids = ((t.first?.schema["properties"] as? JSON)?["id"] as? JSON)?["enum"] as? [String]
+        #expect(ids?.count == 2 && ids?.last?.hasPrefix("2 ") == true && ids?.last?.hasSuffix("Button Save") == true)
+        #expect(AppleBrain.usable([click], on: nil).isEmpty)
+    }
+}
+
 @Suite(.enabled(if: live), .serialized)
 @MainActor
 struct AppleBrainTests {
