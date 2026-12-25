@@ -96,7 +96,7 @@ public enum Input {
     }
 
     /// With together false every character is its own key press, which apps without a text field need.
-    public static func type(_ text: String, together: Bool = true) throws {
+    public static func type(_ text: String, together: Bool = true, cancel: Cancellation = Cancellation()) throws {
         try requirePost()
         var chunk: [UniChar] = []
         func flush() throws {
@@ -113,6 +113,8 @@ public enum Input {
             chunk.removeAll()
         }
         for c in text {
+            // Between two key presses, so no key stays down.
+            if cancel.isCancelled { throw ToolError("Stopped while typing.") }
             if c == "\n" || c == "\r\n" { try flush(); try post(36, down: true, flags: []); try post(36, down: false, flags: []); continue }
             if c == "\t" { try flush(); try post(48, down: true, flags: []); try post(48, down: false, flags: []); continue }
             let units = Array(String(c).utf16)
