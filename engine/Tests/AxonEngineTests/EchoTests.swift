@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import Testing
 
@@ -15,9 +16,7 @@ struct Room {
     }
     func play(_ x: [Float]) -> [Float] {
         let driven = x.map { 12_000 * tanh($0 / 12_000) }
-        var out = [Float](repeating: 0, count: x.count)
-        for (k, h) in response.enumerated() where abs(h) > 0.002 { for i in k..<x.count { out[i] += h * driven[i - k] } }
-        return out
+        return vDSP.convolve([Float](repeating: 0, count: response.count - 1) + driven, withKernel: response.reversed())
     }
 }
 struct Seeded: RandomNumberGenerator { var s: UInt64; mutating func next() -> UInt64 { s = s &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407; return s ^ (s >> 32) } }

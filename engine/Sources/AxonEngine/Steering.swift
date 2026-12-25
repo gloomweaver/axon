@@ -47,6 +47,8 @@ struct Sound: Sendable {
     let pcm: PCM, at: Date
     /// The Mac was playing something, or it is not known whether it was.
     let playing: Bool
+    /// Axon itself was talking.
+    let own: Bool
 }
 
 extension Engine {
@@ -77,7 +79,7 @@ extension Engine {
 
     /// The question that sound from this moment may answer.
     func asking(_ at: Date) -> String? {
-        guard let q = question, let end = q.expires, let shown = q.shown, at.timeIntervalSince(shown) >= Self.settle, at <= end else { return nil }
+        guard !voice.sounding, let q = question, let end = q.expires, let shown = q.shown, at.timeIntervalSince(shown) >= Self.settle, at <= end else { return nil }
         return q.id
     }
     /// A bare "yes" is enough only while the Mac is silent and nobody else talks.
@@ -102,13 +104,13 @@ extension Engine {
     @discardableResult
     public func move(to m: Mode) async throws -> String {
         guard busy, m != mode, !request.isEmpty else { return "" }
-        let again = request, from = mode
+        let again = request, from = mode, aloud = aloud
         cancel()
         while busy { try await Task.sleep(for: .milliseconds(10)) }
         let done = agent.done
         agent.rewind()
         let here = done.isEmpty ? "" : "Already done on \(from.place) and not undone: \(done.joined(separator: ", "))."
-        return try await run(Intent(mode: m, task: again), note: [note, here].filter { !$0.isEmpty }.joined(separator: " "))
+        return try await run(Intent(mode: m, task: again), aloud: aloud, note: [note, here].filter { !$0.isEmpty }.joined(separator: " "))
     }
 }
 

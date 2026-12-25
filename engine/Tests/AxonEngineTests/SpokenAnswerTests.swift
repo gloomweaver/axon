@@ -144,7 +144,7 @@ private let speechModels = FileManager.default.fileExists(atPath: Config.modelFi
             for (says, to) in [("Axon, stop.", nil), ("Axon, actually do that in the sandbox.", Mode.vmMacOS)] as [(String, Mode?)] {
                 let said = try await speak(says, v), host = FakeTarget(), clock = Clock()
                 var opened: [Mode] = []
-                let e = Engine(mode: .hostCurrent, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Ollama()) { m, _ in
+                let e = Engine(mode: .hostCurrent, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Ollama(), settings: .temporary(), speaker: SilentSpeaker()) { m, _ in
                     opened.append(m)
                     return host
                 }

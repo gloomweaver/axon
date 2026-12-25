@@ -10,6 +10,8 @@ public final class Model: ObservableObject {
     @Published public var since = Date.now
     var previous: Mood
     @Published public var logoVisible = true
+    /// The value of every setting, so that the menu follows changes made by voice.
+    @Published var choices: [String: String] = [:]
     public let engine: Engine
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
@@ -23,6 +25,7 @@ public final class Model: ObservableObject {
         engine = Engine(linux: box)
         let now = engine.snapshot
         state = now; mood = now.status; previous = now.status
+        follow()
     }
 
     public func begin() async {
@@ -35,6 +38,7 @@ public final class Model: ObservableObject {
             while !Task.isCancelled {
                 let next = engine.snapshot
                 if next != state { state = next }
+                follow()
                 if next.status != mood { previous = mood; since = .now; mood = next.status }
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -44,6 +48,15 @@ public final class Model: ObservableObject {
             let mic = Microphone()
             do { try await engine.listen(to: mic.chunks(), playing: { mic.playing }) } catch { engine.fail(error) }
         }
+    }
+    func follow() {
+        let now = Dictionary(uniqueKeysWithValues: engine.settings.list.map { ($0.id, engine.settings[$0.id]) })
+        if now != choices { choices = now }
+        if logoVisible != (now["logo"] != "off") { logoVisible.toggle() }
+    }
+    func choose(_ s: Setting, _ value: String) {
+        do { try engine.settings.set(s.id, value, by: .hand) } catch { engine.fail(error) }
+        follow()
     }
     public func quit() {
         Task {
@@ -68,7 +81,19 @@ public struct MenuView: View {
         if model.state.peek != nil { Button("Peek at the sandbox", action: peek) }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
-        Toggle("Show the logo", isOn: $model.logoVisible)
+        if model.state.speaking { Button("Stop speaking") { model.engine.hush() } }
+        Menu("Settings") {
+            ForEach(model.engine.settings.list.filter(\.inMenu)) { s in
+                let options = model.engine.settings.options(s)
+                if options.map(\.value) == ["on", "off"] {
+                    Toggle(s.title, isOn: Binding(get: { model.choices[s.id] == "on" }, set: { model.choose(s, $0 ? "on" : "off") }))
+                } else {
+                    Picker(s.title, selection: Binding(get: { model.choices[s.id] ?? "" }, set: { model.choose(s, $0) })) {
+                        ForEach(options, id: \.value) { Text($0.title).tag($0.value) }
+                    }
+                }
+            }
+        }
         Divider()
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
         Button("Quit Axon") { model.quit() }
