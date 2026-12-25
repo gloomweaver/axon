@@ -18,7 +18,8 @@
   {"id": "web-video", "say": "Go to youtube.com in Safari and search for cats.", "check": [{"tree": "Safari", "match": "Window \"cats - YouTube"}]},
   {"id": "web-article", "say": "Open the Wikipedia article about Mount Everest in Safari.", "check": [{"tree": "Safari", "match": "Window \"Mount Everest"}], "unseen": true},
   {"id": "web-click", "say": "Open news.ycombinator.com in Safari and click on \"new\" at the top.", "check": [{"tree": "Safari", "match": "Window \"New Links"}], "unseen": true},
-  {"id": "web-answer", "say": "In Safari, look up Australia on Wikipedia and tell me its capital.", "check": [{"answer": "(?i)canberra"}, {"tree": "Safari", "match": "(?i)australia"}], "unseen": true},
+  {"id": "web-answer", "say": "In Safari, look up Australia on Wikipedia and tell me its capital.", "check": [{"answer": "(?i)canberra"}, {"tree": "Safari", "match": "(?i)australia"}]},
+  {"id": "web-deep", "say": "Open the Wikipedia article about Norway in Safari and tell me which currency it uses.", "check": [{"answer": "(?i)(krone|NOK)"}, {"tree": "Safari", "match": "Window \"Norway"}], "unseen": true},
   {"id": "two-apps", "say": "Write hello in TextEdit, then open Calculator and work out 9 times 9.", "check": [{"tree": "TextEdit", "match": "(?i)hello"}, {"tree": "Calculator", "match": "\\b81\\b"}, {"answer": "\\b81\\b"}], "unseen": true},
   {"id": "edit-text", "say": "In TextEdit, make a new document that says one two three, then replace all of it with four.", "check": [{"tree": "TextEdit", "match": "(?i)value=\"four\\.?\""}], "unseen": true}
 ]}
