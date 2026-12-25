@@ -30,7 +30,7 @@ extension Sandbox: SandboxControl {}
 public final class Engine: AgentHost {
     public typealias Connect = @MainActor (Mode, SandboxControl) async throws -> ToolClient
     public private(set) var mode: Mode
-    public var muted = false
+    public var muted = false { didSet { if muted { sounds.pause() } } }
     /// Asks in the terminal. Without it, a question waits for answer().
     public var ask: ((String) async throws -> Bool)?
     public var onLog: (String) -> Void = { _ in }
@@ -38,6 +38,13 @@ public final class Engine: AgentHost {
     /// Set by the voice pipeline.
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, hearing: Status?
     var phase = Status.thinking
+    public let triggers: TriggerStore
+    /// Hears the sounds of the triggers. The microphone feeds it.
+    public let sounds = SoundWatch()
+    /// The request before this one, for "if I snap my fingers, do that".
+    private(set) var lastTask = ""
+    /// The running request was started by a sound, which is weaker proof than a voice.
+    private var bySound = false
 
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
@@ -54,9 +61,12 @@ public final class Engine: AgentHost {
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
-    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
-        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
+    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), triggers: TriggerStore = TriggerStore(), open: @escaping Connect = Engine.connect) {
+        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open; self.triggers = triggers
         agent = Agent(host: self, brain: brain)
+        sounds.onHeard = { s in Task { @MainActor [weak self] in self?.heardSound(s) } }
+        sounds.onOwn = { s in Task { @MainActor [weak self] in self?.log("Ignored \(SoundTrigger(sound: s, task: "").name), because the Mac may have played it") } }
+        sounds.listen(for: triggers.active)
     }
 
     /// Opens the client for each target.
@@ -128,8 +138,10 @@ public final class Engine: AgentHost {
 
     /// Runs one request in the person's own words and returns the answer.
     @discardableResult
-    public func run(_ text: String) async throws -> String {
+    public func run(_ text: String) async throws -> String { try await run(text, bySound: false) }
+    func run(_ text: String, bySound: Bool) async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
+        self.bySound = bySound
         phase = .thinking
         let work = Task { try await perform(text) }
         running = work
@@ -141,6 +153,9 @@ public final class Engine: AgentHost {
         }
     }
     private func perform(_ text: String) async throws -> String {
+        // Before anything else, because the request in it may name a target of its own.
+        if let answer = try triggerAnswer(text) { log(answer); return answer }
+        if !bySound { lastTask = text }
         let intent = Intent.parse(text)
         if let m = intent.mode { await setTarget(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
@@ -206,6 +221,8 @@ public final class Engine: AgentHost {
     }
 
     private func reset() async throws {
+        // Said by voice this needs no question, but a sound can be a mistake.
+        if bySound, try await !confirm("Delete the sandbox and start a clean one") { throw AxonError("The sandbox was not reset.") }
         await disconnect()
         agent.forget()
         try await sandbox.reset()

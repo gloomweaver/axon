@@ -32,6 +32,22 @@ The logo at the top of the screen shows what Axon is doing. It never takes the f
 change. Speech is turned into text on your Mac, also when it is not meant for Axon, and dropped unless it starts with
 "Axon". Run `axon listen` to see what it hears.
 
+## Sound triggers
+
+"Axon, if I snap my fingers, open Safari." From then on a snap is enough, without the name. Axon listens with the sound
+classifier that is part of macOS, on your Mac. It knows about 300 sounds, such as clapping, a knock, a whistle, a doorbell
+or a dog. If it does not know yours, it says so and names similar ones.
+
+- **Any request works**, also one that names a sandbox. "Do this" means the request before.
+- **By voice:** "list my sound triggers", "turn off the snap trigger", "turn the sound triggers on", "forget the snap
+  trigger". Saying a new request for the same sound replaces the old one. The menu does the same.
+- **A sound proves less than a voice.** Everything that asks first still asks, a sound never answers a question or
+  interrupts a task, and resetting a sandbox asks too. Muting the microphone also stops the triggers.
+- **Sounds from your Mac do not count.** A snap that is also in a video or a song is ignored. Without the System Audio
+  Recording permission, Axon ignores every trigger while an app uses the speakers.
+- **It can be wrong.** Anybody's snap counts, and so can a similar noise. Do not tie a sound to something you would not want by
+  accident.
+
 ## Install
 
 You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory. The sandboxes need more memory and

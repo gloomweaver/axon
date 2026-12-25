@@ -1,12 +1,13 @@
 import AxonEngine
 import Foundation
 
-// axon-room VIDEO.wav PERSON.wav PLAIN.raw CLEAN.raw
-// Plays both files at once. PLAIN is what a microphone would hear and CLEAN is that without the video, both 16 kHz Int16.
+// axon-room VIDEO.wav PERSON.wav OUT.raw [SOUND]
+// Plays both files at once and writes what Axon's microphone delivers, 16 kHz Int16, until PERSON.wav ends.
 let a = CommandLine.arguments
-guard a.count == 5 else { print("usage: axon-room VIDEO.wav PERSON.wav PLAIN.raw CLEAN.raw"); exit(2) }
+guard a.count >= 4 else { print("usage: axon-room VIDEO.wav PERSON.wav OUT.raw [SOUND]"); exit(2) }
 func play(_ f: String) throws -> Process {
-    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); p.arguments = [f]
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); p.arguments = [f]
     try p.run()
     return p
 }
@@ -14,19 +15,16 @@ do {
     let video = try play(a[1]), person = try play(a[2])
     defer { video.terminate(); person.terminate() }
     var ids: [UInt32] = []
-    for _ in 0..<100 where ids.count < 2 { ids = [video, person].compactMap { RoomAudio.process($0.processIdentifier) }; usleep(20_000) }
+    for _ in 0..<100 where ids.count < 2 { ids = [video, person].compactMap { RoomAudio.process($0.processIdentifier) }; try await Task.sleep(for: .milliseconds(20)) }
     guard ids.count == 2 else { throw AxonError("The players made no sound.") }
-    let room = RoomAudio(), feed = EchoFeed(), lock = NSLock()
-    var plain = Data(), clean = Data()
-    try room.start(.processes(ids, person: ids[1])) { mic, speaker in
-        lock.withLock {
-            mic.map { Int16(max(-32768, min(32767, $0))) }.withUnsafeBytes { plain.append(contentsOf: $0) }
-            feed.push(mic, speaker).withUnsafeBytes { clean.append(contentsOf: $0) }
-        }
+    var out = Data()
+    // With a fourth argument it also says how often that sound was heard, and how often it was the Mac's own.
+    let watch = a.count > 4 ? SoundWatch() : nil
+    if let watch { watch.onHeard = { print("heard \($0)") }; watch.onOwn = { print("ignored \($0)") }; watch.listen(for: [a[4]]) }
+    for try await c in Microphone(access: { $0(true) }, source: { .processes(ids, person: ids[1]) }, sounds: watch).chunks() {
+        c.withUnsafeBytes { out.append(contentsOf: $0) }
+        if !person.isRunning { break }
     }
-    person.waitUntilExit()
-    room.stop()
-    try lock.withLock {
-        try plain.write(to: URL(fileURLWithPath: a[3])); try clean.write(to: URL(fileURLWithPath: a[4])); print("\(plain.count / 32000) seconds")
-    }
+    try out.write(to: URL(fileURLWithPath: a[3]))
+    print("\(out.count / 32000) seconds")
 } catch { print("failed: \(error.localizedDescription)"); exit(1) }
