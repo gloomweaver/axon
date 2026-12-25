@@ -124,14 +124,21 @@ public enum Input {
         try flush()
     }
 
-    public static func click(at p: CGPoint) throws {
+    public static func click(at p: CGPoint, count: Int = 1, right: Bool = false) throws {
         try requirePost()
-        for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: t, mouseCursorPosition: p, mouseButton: .left) else {
+        let press: [CGEventType] = right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+        for (n, t) in [(1, CGEventType.mouseMoved)] + (1...count).flatMap({ n in press.map { (n, $0) } }) {
+            guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: t, mouseCursorPosition: p, mouseButton: right ? .right : .left) else {
                 throw ToolError("Could not create a mouse event.")
             }
+            e.setIntegerValueField(.mouseEventClickState, value: Int64(n))
             e.post(tap: .cghidEventTap)
             usleep(20_000)
         }
     }
+
+    /// The name parse() reads for this key, or nil for a key it does not know.
+    static func name(_ code: CGKeyCode) -> String? { names[code] }
+    private static let names: [CGKeyCode: String] = Dictionary(
+        keyCodes.map { ($1, $0) }, uniquingKeysWith: { a, b in ["return", "delete", "escape", "=", "-"].contains(a) ? a : b })
 }

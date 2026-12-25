@@ -22,11 +22,13 @@ final class Agent {
     private var history: [Message] = []
     private var elements: [Int: Element] = [:]
     private var app: AppRef?
+    /// Sending or deleting twice is worse than asking once more, in a sandbox too.
+    private var pressed: [Element] = []
     private unowned let host: AgentHost
     private let brain: Brain
     private let maxSteps = 30
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "record", "find_step", "do_step"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 
@@ -48,9 +50,12 @@ final class Agent {
 
     func forget() { history = []; elements = [:]; app = nil }
 
-    func run(_ task: String) async throws -> String {
+    /// `pressed` is what a skill already used before the model took over, and `screen` what it left.
+    func run(_ task: String, pressed: [Element] = [], screen: ToolOutput? = nil) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
-        history.append(Message(role: "user", content: task))
+        self.pressed = pressed.filter { $0.label.has(Gates.riskyLabel) }
+        if let screen, !screen.isError { remember(screen) }
+        history.append(Message(role: "user", content: task, tree: screen?.text))
         var repeats = 0, silent = 0, last = ""
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
@@ -124,9 +129,13 @@ final class Agent {
         var lands = app
         if name == "hotkey" || name == "type" && args["id"] == nil { lands = Self.app(try await target.call("frontmost_app", [:]).structured) }
 
-        if let q = Gates.question(Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])), try await !host.confirm(q) {
+        let element = elements[elementID(args["id"])]
+        let again = name == "click" ? pressed.firstIndex { $0.label == element?.label } : nil
+        let action = Action(mode: host.mode, tool: name, args: args, app: lands, element: element)
+        if let q = again.map({ "Click \"\(pressed[$0].label)\" again. The skill already did" }) ?? Gates.question(action), try await !host.confirm(q) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }
+        if let again { pressed.remove(at: again) }
         try Task.checkCancellation()
         if host.ownTools().contains(where: { $0.name == name }) { return try await host.callOwn(name, args) }
 

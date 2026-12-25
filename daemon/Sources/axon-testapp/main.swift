@@ -36,7 +36,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         NSApp.mainMenu = menu
 
         let canvasOnly = CommandLine.arguments.contains("--canvas")
-        window = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 460, height: 360), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 460, height: 480), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = canvasOnly ? "Axon Canvas" : "Axon Test"
         if canvasOnly { window.contentView = Canvas(frame: window.contentLayoutRect) } else { window.contentView = form() }
         window.makeKeyAndOrderFront(nil)
@@ -51,13 +51,33 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         let mouse = MouseOnly(labelWithString: "Mouse target")
         mouse.setAccessibilityRole(.button); mouse.setAccessibilityLabel("Mouse target")
         let box = NSButton(checkboxWithTitle: "Agree", target: self, action: #selector(agree(_:)))
-        let v = NSStackView(views: [button("Increment", #selector(inc)), count, name, secret, box, off, mouse, button("Ask", #selector(modal))])
+        let size = NSPopUpButton(frame: .zero, pullsDown: false)
+        size.addItems(withTitles: ["Small", "Medium", "Large"]); size.setAccessibilityLabel("Size"); size.target = self; size.action = #selector(choose(_:))
+        // Two buttons that only their surroundings tell apart.
+        let row = NSStackView(
+            views: ["Alpha", "Beta"].map { n in
+                let b = button("Send", #selector(send(_:))), g = NSStackView(views: [NSTextField(labelWithString: n), b])
+                b.toolTip = n
+                g.setAccessibilityElement(true); g.setAccessibilityRole(.group); g.setAccessibilityLabel(n)
+                return g
+            })
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US"); day.dateFormat = "d MMM"
+        let today = button("Report – \(day.string(from: Date()))", #selector(report))
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Mark", action: #selector(mark), keyEquivalent: "").target = self
+        today.menu = menu
+        let v = NSStackView(views: [button("Increment", #selector(inc)), count, name, secret, box, off, mouse, button("Ask", #selector(modal)), size, row, today])
         v.orientation = .vertical; v.alignment = .leading; v.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         name.widthAnchor.constraint(equalToConstant: 300).isActive = true
         secret.widthAnchor.constraint(equalToConstant: 300).isActive = true
         return v
     }
     @objc func inc() { n += 1; count.stringValue = "Count: \(n)"; record("count \(n)") }
+    @objc func choose(_ b: NSPopUpButton) { record("size \(b.titleOfSelectedItem ?? "")") }
+    @objc func send(_ b: NSButton) { record("send \(b.toolTip ?? "")") }
+    @objc func report() { record("report") }
+    @objc func mark() { record("mark") }
     @objc func ping() { record("ping") }
     @objc func never() { record("disabled was clicked") }
     @objc func agree(_ b: NSButton) { record("agree \(b.state == .on)") }

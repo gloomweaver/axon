@@ -209,7 +209,7 @@ extension Engine {
             case .command(let text):
                 if busy {
                     // Speech during a task can only stop it.
-                    if text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel() }
+                    if text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel() } else { fill(nil, text) } // or give a value a skill asked for
                     continue
                 }
                 // Not awaited, so that "Axon, stop" is still heard while the task runs.

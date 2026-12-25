@@ -53,6 +53,9 @@ struct Pose: Equatable {
             p.palette = green
             p.levels = [0.9, 1, 0.8, 0.8, 0.8, 0.55 + 0.45 * wave(0.7)]
             p.signal = cycle(1.1); p.spark = still ? 0 : 0.8; p.glow = 0.75; p.sway *= 1.4
+        case .recording: // red, like a camera: the cell glows slowly and nothing is sent
+            p.palette = red
+            p.levels = [0.5, 1, 0.35, 0.35, 0.35, 0.35]; p.nucleus = 0.4 + 0.6 * wave(1.6); p.glow = 0.5 + 0.5 * wave(1.6); p.sway *= 0.4
         case .thinking: // light wanders between the capsules and does not reach the end
             let at = still ? 1 : 2 * wave(1.8)
             p.levels = [0.35, 0.85] + (0..<3).map { 0.3 + 0.7 * exp(-pow((at - Double($0)) / 0.55, 2)) } + [0.22]

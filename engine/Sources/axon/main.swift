@@ -3,6 +3,7 @@ import AxonEngine
 
 let usage = """
     axon [--target MODE] ["task"]    run one task, or start a prompt
+    axon skills                      list what Axon learned. In the prompt, "learn how I ..." records and "done" ends it
     axon listen                      show what the microphone and the wake word hear, without recording
     axon vm init [--linux] [--force] build the sandbox image once
     axon vm start [--window]         start the macOS sandbox, optionally with its own window
@@ -86,12 +87,17 @@ func line(_ prompt: String) async -> String? {
     if flag("--help") || flag("-h") { return print(usage) }
     let force = flag("--force"), window = flag("--window"), linux = flag("--linux")
     if args == ["listen"] { return try await listen() }
+    if args == ["skills"] {
+        for s in SkillStore().all() { print("\(s.name)\n" + s.steps.enumerated().map { "  \($0 + 1). \($1.summary)" }.joined(separator: "\n")) }
+        return
+    }
     if args.first == "vm" { return try await vm(args.dropFirst().first, force: force, window: window, linux: linux) }
     let name = try option("--target") ?? option("-t") ?? "host_current"
     guard let mode = Mode.parse(name) else { throw AxonError("Unknown target \(name). Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).") }
     let engine = Engine(mode: mode)
     engine.onLog = { FileHandle.standardError.write(Data("  \($0)\n".utf8)) }
     engine.ask = { q in (await line("\(q)\nAllow? [y/N] "))?.lowercased().hasPrefix("y") ?? false }
+    engine.askText = { q in await line("\(q) ") }
     signal(SIGINT, SIG_IGN)
     let stop = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
     stop.setEventHandler {
