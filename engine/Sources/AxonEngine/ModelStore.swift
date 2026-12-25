@@ -29,6 +29,8 @@ public final class ModelStore: ObservableObject {
     /// Models that did not pass their test. They get another chance when Axon starts again.
     private var refused: Set<String> = []
     private var record: ModelRecord
+    /// Whether a task is running. The app connects it to the engine.
+    public var working: () -> Bool = { false }
     private let test: @Sendable (ModelSpec, URL) async throws -> Void
     /// Room that stays free on the disk.
     static let spare: Int64 = 2_000_000_000
@@ -155,14 +157,17 @@ public final class ModelStore: ObservableObject {
         }
     }
     /// Switches to the listed models that are here and pass their test, and then deletes the ones they replace.
+    /// A task that is running finishes on the old model first.
     public func replace() async {
         guard let there = await ollama.installed() else { return pruneFiles() }
         record = .load(folder)
-        let before = record
+        var chosen: [String: String] = [:]
         for s in specs {
             guard case .ollama = s.source, there[s.name] != nil, !refused.contains(s.name) else { continue }
             for use in s.uses {
                 if let old = record.inUse[use.rawValue], old != s.name, there[old] != nil {
+                    // The test needs the memory that the old model has during a task.
+                    guard await idle() else { return }
                     do { try await ollama.test(s.name, use) } catch {
                         if Task.isCancelled { return }
                         refused.insert(s.name)
@@ -170,19 +175,33 @@ public final class ModelStore: ObservableObject {
                         continue
                     }
                 }
-                record.inUse[use.rawValue] = s.name
+                chosen[use.rawValue] = s.name
             }
         }
+        // From here to the saved record nothing else runs on the main actor, so no task can start in between.
+        guard await idle() else { return }
+        record = .load(folder)
+        let before = record
+        record.inUse.merge(chosen) { $1 }
         // Saved before anything is deleted, so that a crash cannot leave Axon with a model that is gone.
         do { if record != before { try record.save(folder) } } catch { failure = error.localizedDescription; return }
         let kept = Set(specs.map(\.name) + record.inUse.values + [Config.model, Config.visionModel])
-        for (name, digest) in record.pulled where !kept.contains(name) {
-            // With another digest, somebody else has pulled it again since.
-            if there[name] == digest, (try? await ollama.delete(name)) == nil { continue }
-            record.pulled[name] = nil
+        let old = record.pulled.filter { !kept.contains($0.key) }
+        if !old.isEmpty {
+            guard let now = await ollama.installed() else { return }
+            for (name, digest) in old {
+                // With another digest, somebody else has pulled it again since.
+                if now[name] == digest, (try? await ollama.delete(name)) == nil { continue }
+                record.pulled[name] = nil
+            }
+            try? record.save(folder)
         }
-        try? record.save(folder)
         pruneFiles()
+    }
+    /// Waits for the end of a running task. False when the download was paused meanwhile.
+    private func idle() async -> Bool {
+        while working() { do { try await Task.sleep(for: .milliseconds(200)) } catch { return false } }
+        return true
     }
     /// Axon's folder holds nothing but its own downloads. Old ones go once every listed file is here.
     private func pruneFiles() {

@@ -78,6 +78,7 @@ public final class Model: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
+        models.working = { [engine] in engine.busy }
         Task { await prepareModels() }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if voice, UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
