@@ -7,6 +7,7 @@ let usage = """
     axon profile ...                 make and change profiles, see: axon profile --help
     axon skills                      list what Axon learned. In the prompt, "learn how I ..." records and "done" ends it
     axon listen                      show what the microphone and the wake word hear, without recording
+    axon models [download]           show the models Axon needs, or download the missing ones
     axon mcp [--target MODE]         give a coding agent Axon's tools, over stdin and stdout
     axon vm init [--linux] [--force] build the sandbox image once
     axon vm start [--window]         start the macOS sandbox, optionally with its own window
@@ -80,6 +81,33 @@ func listen() async throws {
 }
 
 /// Reads a line without blocking the main thread, which the tools need.
+@MainActor func models(download: Bool) async throws {
+    let store = ModelStore()
+    await store.check()
+    for s in store.specs {
+        let state =
+            switch store.states[s.name] {
+            case .ready: "ready"
+            case .missing: s.optional ? "missing, optional" : "missing"
+            default: "unknown"
+            }
+        print("\(s.name.padding(toLength: 30, withPad: " ", startingAt: 0)) \(ModelStore.amount(s.size))  \(s.license), \(state)")
+    }
+    if let p = store.problem { print(p) }
+    if store.missing.isEmpty { return }
+    print("To download: \(ModelStore.amount(store.total - store.done)). Free on this Mac: \(ModelStore.amount(store.freeSpace)).")
+    guard download else { return }
+    store.download()
+    var shown = ""
+    while store.busy {
+        let now = "\(store.current ?? "")  \(ModelStore.amount(store.done)) of \(ModelStore.amount(store.total))"
+        if now != shown { print(now); shown = now }
+        try await Task.sleep(for: .milliseconds(500))
+    }
+    if let p = store.problem { throw AxonError(p) }
+    print("All models are here.")
+}
+
 func line(_ prompt: String) async -> String? {
     await withCheckedContinuation { k in
         DispatchQueue.global().async {
@@ -93,6 +121,7 @@ func line(_ prompt: String) async -> String? {
     if flag("--help") || flag("-h") { return print(usage) }
     let force = flag("--force"), window = flag("--window"), linux = flag("--linux")
     if args == ["listen"] { return try await listen() }
+    if args == ["models"] || args == ["models", "download"] { return try await models(download: args.count == 2) }
     if args == ["skills"] {
         for s in SkillStore().all() { print("\(s.name)\n" + s.steps.enumerated().map { "  \($0 + 1). \($1.summary)" }.joined(separator: "\n")) }
         return

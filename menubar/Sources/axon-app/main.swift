@@ -53,7 +53,7 @@ struct AxonApp: App {
         MenuBarExtra {
             MenuView(model: model, peek: { Delegate.panels?.openPeek(oneWindow: $0) }, reasoning: { Delegate.panels?.openTrail() })
         } label: {
-            Image(nsImage: Preview.menuBar(model.mood))
+            MenuLabel(store: model.models, icon: Preview.menuBar(model.mood))
         }
     }
 }

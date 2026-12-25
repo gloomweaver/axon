@@ -77,7 +77,12 @@ public enum Config {
     public static var relay: URL { find("axon-relay", "engine/.build/release/axon-relay") }
     static var linuxView: URL { find("axon-linux-view", "menubar/.build/release/axon-linux-view") }
     public static var onnxRuntime: URL { find("libonnxruntime.dylib", "vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib") }
-    public static func modelFile(_ name: String) -> URL { find("models/\(name)", "models/\(name)") }
+    /// Where Axon keeps the files it downloads.
+    static let models = state.appendingPathComponent("models")
+    public static func modelFile(_ name: String) -> URL {
+        if let f = ModelSpec.list.first(where: { $0.name == name })?.place(in: models), FileManager.default.fileExists(atPath: f.path) { return f }
+        return find("models/\(name)", "models/\(name)")
+    }
     public static var controlSocket: String { state.appendingPathComponent("control.sock").path }
 }
 
