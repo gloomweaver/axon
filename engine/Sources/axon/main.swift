@@ -53,9 +53,9 @@ func vm(_ command: String?, force: Bool, window: Bool, linux: Bool) async throws
 func listen() async throws {
     print("Starting...")
     let (phrase, head) = WakeStore().current
-    let ears = try ModelEars(head), whisper = try await Whisper.start()
-    whisper.phrase = phrase
-    defer { whisper.stop() }
+    let ears = try ModelEars(head), recognizer = try await startRecognizer(Config.speech) { print($0) }
+    (recognizer as? Whisper)?.phrase = phrase
+    defer { recognizer.stop() }
     print("Say \"\(phrase.text)\" a few times, with a pause after each. Control-C ends this.\n\nlevel  voice  wake   heard as")
     var speech: PCM = [], before: [PCM] = [], quiet = 0, loud = 0, voice: Float = 0, wake: Float = 0, silent = 0
     for try await c in Microphone().chunks() {
@@ -70,7 +70,7 @@ func listen() async throws {
         speech += c
         loud = max(loud, peak); voice = max(voice, v); wake = max(wake, w); quiet = v > 0.5 ? 0 : quiet + 1
         guard quiet >= 9 || speech.count > 160_000 else { continue }
-        let text = try await whisper.transcribe(speech)
+        let text = try await recognizer.transcribe(speech)
         print(String(format: "%4d%%  %4.2f   %4.2f   ", loud * 100 / 32768, voice, wake) + text)
         speech = []; before = []; quiet = 0; loud = 0; voice = 0; wake = 0
     }
