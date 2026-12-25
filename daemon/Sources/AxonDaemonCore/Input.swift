@@ -53,8 +53,8 @@ public enum Input {
     ]
 
     public static func parse(_ keys: String) throws -> Chord {
-        let parts = keys.lowercased().split(separator: "+", omittingEmptySubsequences: true)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        // Models copy the way people say it, such as "shift command n".
+        let parts = keys.lowercased().split { $0 == "+" || $0.isWhitespace }.map(String.init)
         var mods: [Modifier] = []
         var key: CGKeyCode?
         for p in parts {
