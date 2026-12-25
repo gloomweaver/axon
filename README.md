@@ -60,6 +60,9 @@ axon --target vm "Use the Calculator to work out 61 times 3"
 On macOS 27 with Apple Intelligence switched on, Axon can use the model built into macOS, for text and for screenshots.
 Choose it in the menu bar under Model, or set `AXON_MODEL=apple`. Nothing has to be downloaded for Axon.
 
+This is experimental, and Ollama stays the default. Apple's model is good at opening apps, writing text and short commands. It
+often gets sums and longer tasks wrong, and sometimes does more than you asked.
+
 It holds 8,192 tokens at once, so Axon cuts long screens and drops old steps. Apple's safety filter can refuse harmless
 requests. Russian is not on Apple's list of supported languages.
 
