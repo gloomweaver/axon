@@ -63,6 +63,29 @@ struct SandboxTests {
         try await until("the typed password") { try await g.events().contains("secret pa55-wörd") }
         #expect(try await !g.tree().text.contains("pa55"))
     }
+    /// Presses Send in an app that shows the effect after 6 s, then tries again, as a model does when nothing seems to happen.
+    @MainActor @Test func aSlowSendIsPressedOnlyOnce() async throws {
+        final class Impatient: Brain {
+            var seen: [String] = []
+            func look(_: String, _: String) async throws -> String { "" }
+            func chat(_ m: [Message], tools _: [Tool]) async throws -> Message {
+                seen.append(m.last!.content)
+                let send = m.map(\.content).joined().match(#"#(\d+) Button "Send""#)?[1] ?? ""
+                switch seen.count {
+                case 1: return Message(role: "assistant", content: "", calls: [ToolCall("get_ui_tree", ["app_name": "axon-testapp"])])
+                case 2: return Message(role: "assistant", content: "", calls: [ToolCall("click", ["id": send]), ToolCall("click", ["id": send])])
+                case 3: return Message(role: "assistant", content: "", calls: [ToolCall("click", ["id": send])])
+                default: return Message(role: "assistant", content: "done")
+                }
+            }
+        }
+        try await g.launch("--slow")
+        let brain = Impatient(), e = Engine(mode: .vmMacOS, sandbox: g.box, brain: brain) { _, _ in try await g.open() }
+        try await e.run("send it")
+        await e.close()
+        #expect(try await g.events() == ["ready", "sent"])
+        #expect(brain.seen[3].contains("already sent once"))
+    }
     @Test func fallsBackToTheMouse() async throws {
         try await g.launch()
         #expect(try await g.call("click", ["id": try id(try await g.tree(), "Mouse target")]).text.contains("with the mouse"))

@@ -51,13 +51,19 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         let mouse = MouseOnly(labelWithString: "Mouse target")
         mouse.setAccessibilityRole(.button); mouse.setAccessibilityLabel("Mouse target")
         let box = NSButton(checkboxWithTitle: "Agree", target: self, action: #selector(agree(_:)))
-        let v = NSStackView(views: [button("Increment", #selector(inc)), count, name, secret, box, off, mouse, button("Ask", #selector(modal))])
+        // Acts at once and shows it late, like an app on a slow connection.
+        let slow = CommandLine.arguments.contains("--slow") ? [button("Send", #selector(send))] : []
+        let v = NSStackView(views: slow + [button("Increment", #selector(inc)), count, name, secret, box, off, mouse, button("Ask", #selector(modal))])
         v.orientation = .vertical; v.alignment = .leading; v.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
         name.widthAnchor.constraint(equalToConstant: 300).isActive = true
         secret.widthAnchor.constraint(equalToConstant: 300).isActive = true
         return v
     }
     @objc func inc() { n += 1; count.stringValue = "Count: \(n)"; record("count \(n)") }
+    @objc func send() {
+        record("sent")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.count.stringValue = "Message sent" }
+    }
     @objc func ping() { record("ping") }
     @objc func never() { record("disabled was clicked") }
     @objc func agree(_ b: NSButton) { record("agree \(b.state == .on)") }
