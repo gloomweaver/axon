@@ -23,7 +23,7 @@ final class FakeTarget: ToolClient {
     var calls: [String] = [], closed = false, empty = false
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
-        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused"].map {
+        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
             Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : [:])
         }
     }
@@ -35,6 +35,7 @@ final class FakeTarget: ToolClient {
                 "[1] Button \"Send\"", structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
+        case "open_app": return args["name"] as? String == "Safari" ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
         case "run_shell" where args["cmd"] as? String == "hang": try await Task.sleep(for: .seconds(60)); return ToolOutput("late")
         default: return ToolOutput("ok")
         }
@@ -73,6 +74,26 @@ struct EngineTests {
         #expect(asked == ["Click Button \"Send\" in Notes"])
         #expect(r.target.calls == ["get_ui_tree {}", "click {\"id\":2}", "get_ui_tree {\"app_name\":\"Notes\"}"])
     }
+    @Test func opensAnAppWithoutTheModel() async throws {
+        let r = rig([.say("model")])
+        #expect(try await r.engine.run("Open Safari.") == "Safari is open and in front.")
+        #expect(r.brain.seen.isEmpty && r.target.calls == [#"open_app {"name":"Safari"}"#])
+        // The model still learns what happened, for a follow-up such as "close it".
+        #expect(try await r.engine.run("close it") == "model")
+        #expect(r.brain.seen[0].contains { $0.content == "Safari is open and in front." })
+    }
+    @Test func asksTheModelWhenThereIsNoSuchApp() async throws {
+        let r = rig([.say("model")])
+        #expect(try await r.engine.run("open the pod bay doors") == "model")
+        #expect(r.brain.seen[0].map(\.role) == ["system", "user"])
+    }
+    @Test(arguments: [
+        ("Open Safari.", "Safari"), ("please open the Calculator app", "Calculator"), ("launch Visual Studio Code", "Visual Studio Code"), ("Открой Заметки", "Заметки"),
+        ("Open Calculator and work out 12 times 7.", nil),
+        ("open TextEdit, write buy milk", nil), ("open a new tab", nil), ("open example.com", nil),
+        ("open my notes", nil), ("start in the background", nil),
+    ])
+    func onlyAPlainRequestSkipsTheModel(_ said: String, _ app: String?) { #expect(Shortcut.appToOpen(said) == app) }
     @Test func anIncompleteCallGoesBackToTheModelInsteadOfAsking() async throws {
         let r = rig([.call("run_shell", ["command": "ls"])])
         r.engine.ask = neverAsk

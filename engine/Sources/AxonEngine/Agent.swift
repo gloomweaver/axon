@@ -50,6 +50,7 @@ final class Agent {
 
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
+        if let name = Shortcut.appToOpen(task), let answer = try await open(name, task) { return answer }
         history.append(Message(role: "user", content: task))
         var repeats = 0, silent = 0, last = ""
         for _ in 0..<maxSteps {
@@ -86,6 +87,19 @@ final class Agent {
             }
         }
         return "I stopped after \(maxSteps) steps without finishing."
+    }
+
+    /// Opens an app without asking the model. Returns nil when there is no such app, so that the model can work out what was meant.
+    private func open(_ name: String, _ task: String) async throws -> String? {
+        host.phase = .acting
+        let args = ["name": name]
+        host.log("open_app \(json(args))")
+        guard let out = try? await host.target().call("open_app", args), !out.isError else { try Task.checkCancellation(); return nil }
+        history += [
+            Message(role: "user", content: task), Message(role: "assistant", content: "", calls: [ToolCall("open_app", args)]),
+            Message(role: "tool", content: out.text, toolName: "open_app"), Message(role: "assistant", content: out.text),
+        ]
+        return out.text
     }
 
     /// Old trees are stale and large, so only the newest one stays in the prompt.
