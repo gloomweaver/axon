@@ -20,7 +20,7 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false
+    var calls: [String] = [], closed = false, empty = false, counts = false
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
@@ -32,7 +32,8 @@ final class FakeTarget: ToolClient {
         switch name {
         case "get_ui_tree":
             return ToolOutput(
-                "[1] Button \"Send\"", structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
+                "[1] Button \"Send\"" + (counts ? " \(calls.count)" : ""),
+                structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
         case "open_app": return args["name"] as? String == "Safari" ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
@@ -111,6 +112,17 @@ struct EngineTests {
         #expect(fine.brain.seen.count == 2)
         let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)
         #expect(try await id.engine.run("what does it show") == "It shows nothing.")
+    }
+    @Test func aModelGoingInCirclesIsToldAndThenStopped() async throws {
+        let circle = (1...9).flatMap { _ in [Step.call("click", ["id": 2]), .call("get_ui_tree", [:])] }
+        let r = rig(circle, .vmMacOS)
+        #expect(try await r.engine.run("go").contains("same result"))
+        #expect(r.brain.seen.count == 7)
+        #expect(!r.brain.seen[2].last!.content.contains("did this before") && r.brain.seen[3].last!.content.contains("did this before"))
+        // Pressing one button often is fine as long as the screen changes.
+        let busy = rig((1...6).map { _ in .call("click", ["id": 2]) }, .vmMacOS)
+        busy.target.counts = true
+        #expect(try await busy.engine.run("go") == "done")
     }
     @Test func aSilentModelIsAskedAgainButNotForever() async throws {
         let r = rig([.say(""), .call("run_shell", ["cmd": "ls"]), .say("finished")], .vmMacOS)
