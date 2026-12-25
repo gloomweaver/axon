@@ -236,10 +236,13 @@ struct DesktopTests {
         try await until("78 in the Linux calculator") { try ok(try await shared.linux.call("get_ui_tree", [:])).text.contains("\"78\"") }
     }
     @Test func linux3_movesByItsOwnTitleBar() async throws {
-        let f = try await linuxWindow(360), a = at(f, 97, 22), x = Int(a[1])!, y = Int(a[2])!
-        try await screen(["drag", "\(x)", "\(y)", "\(x - 400)", "\(y + 100)", "wait", "300"])
-        try await until("the window 200 points to the left") {
-            let n = try await linuxWindow(360); return abs(n.minX - f.minX + 200) < 8 && abs(n.minY - f.minY - 50) < 8 && n.size == f.size
+        // There and back: Linux may answer while the pointer moves or after the button is up.
+        for (dx, dy) in [(-200, 50), (200, -50), (-200, 50), (200, -50), (-200, 50)] {
+            let f = try await linuxWindow(360), a = at(f, 97, 22), x = Int(a[1])!, y = Int(a[2])!
+            try await screen(["drag", "\(x)", "\(y)", "\(x + dx * 2)", "\(y + dy * 2)", "wait", "300"])
+            try await until("the window \(dx) points across") {
+                let n = try await linuxWindow(360); return abs(n.minX - f.minX - CGFloat(dx)) < 8 && abs(n.minY - f.minY - CGFloat(dy)) < 8 && n.size == f.size
+            }
         }
     }
     @Test func linux4_resizesFromItsCorner() async throws {
@@ -255,7 +258,7 @@ struct DesktopTests {
     @Test func linux5_sharesTheClipboard() async throws {
         try await g.sh("printf 'copied on the Mac' | pbcopy; open -a TextEdit; sleep 0.5")
         let f = try await linuxWindow(600)
-        try await screen(at(f, 300, 200) + ["wait", "500", "chord", "cmd+v", "wait", "300"])
+        try await screen(at(f, 550, 400) + ["wait", "500", "chord", "cmd+v", "wait", "300"] + shot("linux-paste.png"))
         try await until("the pasted text") { try ok(try await shared.linux.call("get_ui_tree", [:])).text.contains("copied on the Mac") }
         try await screen(["keys", " and linux", "wait", "200", "chord", "cmd+a", "chord", "cmd+c", "wait", "400"] + shot("linux-windows.png"))
         try await until("the text back on the Mac") { try await g.sh("pbpaste").contains("copied on the Mac and linux") }
@@ -263,7 +266,7 @@ struct DesktopTests {
     /// The frame, in points from the top left, of the Linux window with this width.
     private func linuxWindow(_ width: CGFloat) async throws -> CGRect {
         var found: CGRect?
-        try await until("a Linux window \(width) points wide") {
+        try await until("a Linux window \(width) points wide", seconds: 30) {
             let list = try await g.sh(
                 "osascript -l JavaScript -e 'ObjC.import(\"CoreGraphics\"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))).filter(w => w.kCGWindowOwnerName == \"axon-linux-view\").map(w => w.kCGWindowBounds))'"
             )
