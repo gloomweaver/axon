@@ -139,7 +139,7 @@ struct Ask: View {
                 Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
             }
         }
-        .padding(16).frame(width: 340)
+        .padding(.horizontal, Pod.side).padding(.vertical, Pod.pad + 2).frame(width: 340)
     }
 }
 

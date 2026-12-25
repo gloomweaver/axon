@@ -12,7 +12,9 @@ struct Pod: Equatable, Identifiable {
     var long = false
     var id: Int { kind == .step || kind == .request ? 0 : 1 }
 
-    static let line = 34.0, widest = 440.0
+    static let line = 42.0, widest = 440.0, tallest = 220.0
+    /// The room above and below the text.
+    static let pad = 18.0
     /// One size for everything. What happens right now is a little stronger, and what it is about a little softer.
     static func font(_ k: Kind) -> NSFont { .systemFont(ofSize: 13.5, weight: k == .step ? .medium : .regular) }
     var quiet: Bool { kind == .gist || kind == .request }
@@ -49,7 +51,7 @@ struct Pod: Equatable, Identifiable {
             let shift = shown.count == 1 ? 0 : out.isEmpty ? -14.0 : 16
             if kind == .answer || kind == .failure, wide > widest - room || text.contains(where: \.isNewline) {
                 let extra = side + close + 6 + (kind == .failure ? icon : 0), inner = balanced(text, kind, widest - extra), w = inner + extra + 2
-                out.append(Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: y, width: w, height: min(210, height(text, kind, inner) + 26)), long: true))
+                out.append(Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: y, width: w, height: min(tallest, height(text, kind, inner) + 2 * pad)), long: true))
             } else {
                 // Widths come in steps, so the web does not twitch with every word. Reasoning changes all the time and keeps one width.
                 let w = kind == .gist ? 360 : min(widest, max(150, ((wide + room) / 30).rounded(.up) * 30))
@@ -163,7 +165,7 @@ struct PodText: View {
             }
             if pod.long {
                 let text = words.lineLimit(nil).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                if pod.rect.height < 210 { text } else { ScrollView { text.padding(.vertical, 13) } }
+                if pod.rect.height < Pod.tallest { text } else { ScrollView { text.padding(.vertical, Pod.pad) } }
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20).contentShape(.rect) }
                     .buttonStyle(.plain).foregroundStyle(ink.quiet).frame(width: Pod.close, alignment: .trailing).accessibilityLabel("Close")
             } else {
