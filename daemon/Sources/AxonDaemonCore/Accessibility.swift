@@ -52,7 +52,7 @@ public final class LiveElement: UIElementSource {
         }
         if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
         // Safari calls it "smart search field", and models then use it to search the page that is open.
-        if a.role == kAXTextFieldRole, Self.string(element, kAXIdentifierAttribute) == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" { a.description = "web address, not for searching this site" }
+        if a.role == kAXTextFieldRole, Self.string(element, kAXIdentifierAttribute) == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" { a.description = "address" }
         cached = a
         return a
     }
@@ -246,16 +246,15 @@ public final class Accessibility {
     /// Reading a page while it loads shows half of it, and the model then has to look again. A page that stopped growing is ready, even if pictures are still loading.
     private func waitForPage(_ pid: pid_t, _ app: AXUIElement) {
         let end = Date(timeIntervalSinceNow: 4)
-        var size = 0, same = 0
+        var size = 0, since = Date()
         while Date() < end {
             let page = (LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute)).flatMap { Self.scan($0) { LiveElement.role($0) == "AXWebArea" }.found }
             let expected = pageOpened.map { $0.in == pid && -$0.at.timeIntervalSinceNow < 6 } ?? false
             let loading = page.map { LiveElement.copy($0, "AXLoaded") as? Bool == false || expected && LiveElement.copy($0, kAXURLAttribute) == nil } ?? expected
             if !loading { break }
             let now = page.map { Self.scan($0).count } ?? 0
-            same = now == size ? same + 1 : 0
-            size = now
-            if size > 5, same >= 4 { break }
+            if now != size { size = now; since = Date() }
+            if size > 5, -since.timeIntervalSinceNow > 1 { break }
             usleep(100_000)
         }
         if pageOpened?.in == pid { pageOpened = nil }

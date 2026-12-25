@@ -48,7 +48,7 @@ public final class AxonTools: ToolProvider {
                 "enter": ["type": "boolean", "description": "Press Return afterwards, for example to start a search. Default false."],
             ], required: ["text"]),
         tool(
-            "hotkey", "Press a keyboard shortcut in the frontmost app, such as cmd+k, cmd+tab, return or escape.",
+            "hotkey", "Press a keyboard shortcut in the frontmost app, such as cmd+k, cmd+tab, return or escape. The screen shows only the visible part of a page or list: pagedown and pageup scroll it.",
             ["keys": ["type": "string"]], required: ["keys"]),
         tool(
             "screenshot", "Capture the active window as a PNG. Use it only when get_ui_tree has nothing useful or visuals matter.",
