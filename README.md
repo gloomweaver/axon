@@ -42,6 +42,22 @@ same request there, and tells you what was already done, because that is not und
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
 and end with "stop dictation", or press Option-Command-D.
 
+## Sound triggers
+
+"Axon, if I snap my fingers, open Safari." From then on a snap is enough, without the name. Axon listens with the sound
+classifier that is part of macOS, on your Mac. It knows about 300 sounds, such as clapping, a knock, a whistle, a doorbell
+or a dog. If it does not know yours, it says so and names similar ones.
+
+- **Any request works**, also one that names a sandbox. "Do this" means the request before.
+- **By voice:** "list my sound triggers", "turn off the snap trigger", "turn the sound triggers on", "forget the snap
+  trigger". Saying a new request for the same sound replaces the old one. The menu does the same.
+- **A sound proves less than a voice.** Everything that asks first still asks, a sound never answers a question or
+  interrupts a task, and resetting a sandbox asks too. Muting the microphone also stops the triggers.
+- **Sounds from your Mac do not count.** A snap that is also in a video or a song is ignored. Without the System Audio
+  Recording permission, Axon ignores every trigger while an app uses the speakers.
+- **It can be wrong.** Anybody's snap counts, and so can a similar noise. Do not tie a sound to something you would not want by
+  accident.
+
 **Type instead of talking** with Option-Space, a click on the cell at the top of the screen, or "Axon, let me type". Return
 sends the request, Option-Return starts a new line and Escape closes the field, which grows with the text. The app you were in stays in front, so "this" still means what you selected
 there. The menu offers other shortcuts, and `defaults write dev.axon.app TypeShortcut "ctrl+shift+k"` sets any other.

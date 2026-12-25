@@ -75,7 +75,7 @@ public final class Model: ObservableObject {
         }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if voice, UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
-            let mic = Microphone()
+            let mic = Microphone(sounds: engine.sounds)
             do { try await engine.listen(to: mic.chunks(), pause: mic.pause, playing: { mic.playing }) } catch { engine.fail(error) }
         }
     }
@@ -167,6 +167,7 @@ public struct MenuView: View {
         if model.shortcutTaken { Text("Another app already uses this shortcut. Choose another one.") }
         if let app = model.rival { Text("\(app) opens on this shortcut too.") }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
+        TriggersMenu(model: model)
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         if model.state.speaking { Button("Stop speaking") { model.engine.hush() } }
         Menu("Settings") {
