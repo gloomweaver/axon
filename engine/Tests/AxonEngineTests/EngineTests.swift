@@ -8,10 +8,10 @@ enum Step {
     case say(String)
 }
 final class Script: Brain {
-    var steps: [Step], seen: [[Message]] = []
+    var steps: [Step], seen: [[Message]] = [], beforeReply: () -> Void = {}
     init(_ s: [Step]) { steps = s }
     func chat(_ m: [Message], tools: [Tool]) async throws -> Message {
-        seen.append(m)
+        seen.append(m); beforeReply()
         switch steps.isEmpty ? .say("done") : steps.removeFirst() {
         case .say(let t): return Message(role: "assistant", content: t)
         case .call(let n, let a): return Message(role: "assistant", content: "", calls: [ToolCall(n, a)])
@@ -20,7 +20,7 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false
+    var calls: [String] = [], closed = false, empty = false, asksAfter = Int.max
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused"].map {
@@ -28,6 +28,7 @@ final class FakeTarget: ToolClient {
         }
     }
     func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
+        if name == "guard" { return ToolOutput("Allowed.", structured: ["asking": calls.count >= asksAfter]) }
         if name != "frontmost_app" { calls.append("\(name) \(json(args))") }
         switch name {
         case "get_ui_tree":
@@ -124,6 +125,21 @@ struct EngineTests {
     @Test func stopsWhenItKeepsRepeatingItself() async throws {
         let r = rig(Array(repeating: .call("click", ["id": 2]), count: 20), .vmMacOS)
         #expect(try await r.engine.run("go").contains("same result"))
+    }
+    @Test func stopsWhenMacOSAsksForAPassword() async throws {
+        let r = rig([.call("click", ["id": 2]), .call("type", ["text": "password"]), .call("hotkey", ["keys": "return"])], .vmMacOS)
+        r.target.asksAfter = 1
+        #expect(try await r.engine.run("go") == Agent.asking)
+        #expect(!r.target.calls.contains { $0.hasPrefix("type") || $0.hasPrefix("hotkey") })
+        // The person answered it, and the conversation goes on.
+        r.target.asksAfter = .max; r.brain.steps = [.say("finished")]
+        #expect(try await r.engine.run("go on") == "finished")
+        #expect(r.brain.seen.last!.contains { $0.content == Agent.asking })
+    }
+    @Test func aDialogThatAppearsLateAlsoStopsIt() async throws {
+        let r = rig([.call("run_shell", ["cmd": "ls"]), .say("Done.")], .vmMacOS)
+        r.brain.beforeReply = { if r.brain.seen.count == 2 { r.target.asksAfter = 0 } }
+        #expect(try await r.engine.run("go") == Agent.asking)
     }
     @Test func panicStopsARunningCallMutesAndSuspendsTheVM() async throws {
         let r = rig([.call("run_shell", ["cmd": "hang"]), .call("click", ["id": 2])], .vmMacOS)

@@ -133,6 +133,7 @@ public final class CuaDesktop: ToolClient {
         let named = args["app_name"] as? String
         switch name {
         case "run_shell": return try await own.call(name, args)
+        case "guard" where display != nil: return try await own.call(name, args)
         case "open_app": return try await openApp("\(args["name"] ?? "")")
         case "frontmost_app": let a = try app(nil); return ToolOutput(a.name, structured: ["name": a.name, "bundle_id": a.bundleID])
         case "get_ui_tree": return try await tree(named)

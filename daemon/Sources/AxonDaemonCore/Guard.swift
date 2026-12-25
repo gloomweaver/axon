@@ -216,6 +216,9 @@ public enum Guard {
         }
     }
 
+    /// True while macOS asks for a password or a permission.
+    static func isAsking() -> Bool { windows().contains { $0.alpha > 0 && $0.frame.height > 60 && $0.frame.width > 60 && isDialog(identity(pid: $0.pid)) } }
+
     private struct Window { let pid: pid_t, frame: CGRect, layer: Int, alpha: Double }
     /// Front to back.
     private static func windows() -> [Window] {

@@ -71,7 +71,7 @@ public final class AxonTools: ToolProvider {
                 "to": ["type": "array", "items": ["type": "number"], "description": "x, y"],
             ], required: ["pid", "from", "to"]),
         tool(
-            "guard", "Fails when Axon must not read an app or send it input. For the hidden display, where another program does both.",
+            "guard", "Fails when Axon must not read an app or send it input. For the hidden display, where another program does both. Also says whether macOS is asking for a password.",
             [
                 "pid": ["type": "integer"], "name": ["type": "string", "description": "An app that is about to be opened."],
                 "input": ["type": "boolean", "description": "Check for clicks and keys too."], "keys": ["type": "string"],
@@ -147,7 +147,7 @@ public final class AxonTools: ToolProvider {
                 try Guard.read(pid: pid)
                 if args["input"] as? Bool == true { try Guard.keyboard(try (args["keys"] as? String).map(Input.parse), to: pid) }
             }
-            return .text("Allowed.")
+            return .text("Allowed.", structured: ["asking": Guard.isAsking()])
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             return .text(a.name, structured: a.json)

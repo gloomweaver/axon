@@ -43,6 +43,7 @@ model asks for, and there is no tool call that changes them:
 - It does not open, read, capture or operate password managers (Passwords, Keychain Access, 1Password, Bitwarden, Keeper,
   LastPass, Dashlane, Enpass, Proton Pass, NordPass, KeePassXC and a few more), or the windows in which macOS asks for a
   password or a permission. Pictures of the whole screen leave them out.
+- When macOS asks for a password or a permission during a task, Axon stops and asks you to answer it.
 - It does not paste a password that a password manager has marked as one on the clipboard. Typing and dictation never use the
   clipboard.
 

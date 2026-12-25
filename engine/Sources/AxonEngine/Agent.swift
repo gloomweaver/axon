@@ -44,6 +44,7 @@ final class Agent {
         When the task is done, or cannot be done, reply with one short sentence and no tool call. Say it is done only if a tool result shows it.
         """
     }
+    static let asking = "I stopped because macOS is asking for a password or a permission. Please answer it yourself, then tell me to go on."
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
     func forget() { history = []; elements = [:]; app = nil }
@@ -51,13 +52,15 @@ final class Agent {
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         history.append(Message(role: "user", content: task))
-        var repeats = 0, silent = 0, last = ""
+        var repeats = 0, silent = 0, last = "", acted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
             let tools = try await target.listTools().filter { !Self.hidden.contains($0.name) } + host.ownTools()
             host.phase = .thinking
             let reply = try await brain.chat([Message(role: "system", content: Self.system(host.mode))] + window(), tools: tools)
+            // The dialog can take a moment to appear, and "done" would be wrong while it waits.
+            if acted, try await isAsking() { return stopForPerson() }
             if reply.calls.isEmpty, reply.content.trimmed.isEmpty {
                 // The model thought until its limit. The same request would end the same way, so change it.
                 silent += 1
@@ -79,6 +82,10 @@ final class Agent {
                 let isTree = c.name == "get_ui_tree" && !out.isError
                 let tree = isTree ? out.text : try await after(c.name, out)
                 history.append(Message(role: "tool", content: isTree ? "" : out.text, toolName: c.name, tree: tree))
+                if ["click", "type", "hotkey", "open_app", "run_shell"].contains(c.name) {
+                    acted = true
+                    if try await isAsking() { return stopForPerson() }
+                }
                 let key = c.name + json(c.args) + out.text
                 repeats = key == last ? repeats + 1 : 0
                 last = key
@@ -86,6 +93,13 @@ final class Agent {
             }
         }
         return "I stopped after \(maxSteps) steps without finishing."
+    }
+
+    /// The daemon refuses to operate these windows. Without a stop, the model would look for another way or call the task done.
+    private func isAsking() async throws -> Bool { try await host.target().call("guard", [:]).structured?["asking"] as? Bool == true }
+    private func stopForPerson() -> String {
+        history.append(Message(role: "assistant", content: Self.asking))
+        return Self.asking
     }
 
     /// Old trees are stale and large, so only the newest one stays in the prompt.
