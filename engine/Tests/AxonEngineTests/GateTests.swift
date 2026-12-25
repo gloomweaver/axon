@@ -23,6 +23,13 @@ private func allowed(_ tool: String = "click", _ args: JSON = [:], mode: Mode = 
     #expect(!allowed("brand_new_tool"))
     #expect(!allowed("type", e: Element(role: "SecureTextField", label: "Password")))
 }
+@Test func theQuestionShowsWhatWouldBeTypedIntoATerminalButNeverAPassword() {
+    let terminal = AppRef(name: "Terminal", bundleID: "com.apple.Terminal")
+    #expect(Gates.question(Action(mode: .hostCurrent, tool: "type", args: ["text": "ls\n"], app: terminal)) == "Type \"ls⏎\": Terminal")
+    #expect(Gates.question(Action(mode: .hostCurrent, tool: "type", args: ["text": String(repeating: "x", count: 999)], app: terminal))?.contains("(999 characters)") == true)
+    let secret = Gates.question(Action(mode: .hostCurrent, tool: "type", args: ["text": "hunter2"], app: terminal, element: Element(role: "SecureTextField", label: "Password")))
+    #expect(secret?.contains("hunter2") == false)
+}
 @Test func returnInAChatAppCountsAsSending() {
     #expect(!allowed("hotkey", ["keys": "cmd + Return"], app: slack, e: nil))
     #expect(allowed("hotkey", ["keys": "cmd+k"], app: slack, e: nil))

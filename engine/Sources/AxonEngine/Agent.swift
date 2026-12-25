@@ -103,7 +103,7 @@ final class Agent {
     }
 
     /// Small models rarely check their work, so every action comes back with the screen it led to.
-    private func after(_ name: String, _ out: ToolOutput) async throws -> String? {
+    func after(_ name: String, _ out: ToolOutput) async throws -> String? {
         guard !out.isError, ["click", "type", "hotkey", "open_app"].contains(name) else { return nil }
         try await Task.sleep(for: .milliseconds(350))
         // A click stays in its app. Opening an app or pressing keys can change which one is in front.
@@ -115,6 +115,13 @@ final class Agent {
     }
 
     private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
+        var out = try await perform(name, args, tools)
+        if name == "get_ui_tree", !out.isError, out.structured?["empty"] as? Bool == true { out.text += "\nWhat the window shows: \(try await see(try await host.target()))" }
+        if let image = out.images.first { return ToolOutput("What the screenshot shows: \(try await brain.look(image, Self.look))") }
+        return out
+    }
+    /// One checked tool call, without any model. Whoever asks for it, the person's yes comes first where the gates want it.
+    func perform(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
         guard let tool = tools.first(where: { $0.name == name }) else { return ToolOutput("There is no tool named \(name).", isError: true) }
         // Checked before asking, so a question never shows an incomplete action.
         let missing = (tool.schema["required"] as? [String] ?? []).filter { args[$0] == nil }
@@ -130,12 +137,8 @@ final class Agent {
         try Task.checkCancellation()
         if host.ownTools().contains(where: { $0.name == name }) { return try await host.callOwn(name, args) }
 
-        var out = try await target.call(name, args)
-        if name == "get_ui_tree", !out.isError {
-            remember(out)
-            if out.structured?["empty"] as? Bool == true { out.text += "\nWhat the window shows: \(try await see(target))" }
-        }
-        if let image = out.images.first { return ToolOutput("What the screenshot shows: \(try await brain.look(image, Self.look))") }
+        let out = try await target.call(name, args)
+        if name == "get_ui_tree", !out.isError { remember(out) }
         return out
     }
     private func see(_ target: ToolClient) async throws -> String {

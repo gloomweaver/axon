@@ -9,7 +9,7 @@ public enum ListenAddress {
 /// Streamable HTTP for MCP on /mcp. A POST is answered as an SSE event when the client accepts that, else as JSON.
 /// It can also serve plain JSON routes on a Unix socket.
 public final class HTTPServer {
-    public typealias Routes = (_ method: String, _ path: String, _ body: Data) -> (Int, Data)
+    public typealias Routes = (_ method: String, _ path: String, _ body: Data, _ cancel: Cancellation) -> (Int, Data)
     private let server: MCPServer?
     private let routes: Routes?
     private let address: ListenAddress
@@ -152,9 +152,23 @@ public final class HTTPServer {
         return zip(x, y).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
+    /// A client that hangs up has abandoned the call.
+    private func whileConnected<T>(_ fd: Int32, _ body: (Cancellation) -> T) -> T {
+        let cancel = Cancellation(), finished = Cancellation()
+        Thread.detachNewThread {
+            var b: UInt8 = 0
+            while !finished.isCancelled {
+                if recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0 { cancel.cancel(); return }
+                usleep(100_000)
+            }
+        }
+        defer { finished.cancel() }
+        return body(cancel)
+    }
+
     private func respond(_ fd: Int32, _ r: Request) -> Bool {
         if let routes {
-            let (code, body) = routes(r.method, r.path, r.body)
+            let (code, body) = whileConnected(fd) { routes(r.method, r.path, r.body, $0) }
             return send(fd, code, body, type: "application/json", extra: [:])
         }
         guard let server else { return false }
@@ -165,19 +179,7 @@ public final class HTTPServer {
         guard r.method == "POST" else { return send(fd, 405, "Method not allowed", extra: ["Allow": "POST"]) }
 
         let session = r.headers["mcp-session-id"] ?? UUID().uuidString
-        let cancel = Cancellation()
-        let finished = Cancellation()
-        // A client that hangs up has abandoned the call.
-        Thread.detachNewThread {
-            var b: UInt8 = 0
-            while !finished.isCancelled {
-                if recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT) == 0 { cancel.cancel(); return }
-                usleep(100_000)
-            }
-        }
-        let reply = server.handle(r.body, scope: session, cancel: cancel)
-        finished.cancel()
-        guard let reply else { return send(fd, 202, "") }
+        guard let reply = whileConnected(fd, { server.handle(r.body, scope: session, cancel: $0) }) else { return send(fd, 202, "") }
         let extra = ["Mcp-Session-Id": session, "Cache-Control": "no-store"]
         if r.headers["accept"]?.contains("text/event-stream") ?? false {
             var body = Data("event: message\ndata: ".utf8)

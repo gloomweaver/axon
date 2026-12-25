@@ -27,6 +27,12 @@ public enum Gates {
     static let riskyLabel =
         #"(?i)\b(send|reply|post|publish|submit|share|tweet|pay|buy|purchase|order|checkout|check out|transfer|withdraw|confirm|approve|authori[sz]e|delete|erase|remove|empty|install|sign|unsubscribe)\b"#
 
+    /// What would be typed, with its line breaks, since in a terminal the text is a command. Long text says how much is missing.
+    private static func shown(_ text: String) -> String {
+        let one = String(text.map { $0.isNewline ? "⏎" : $0 })
+        return one.count > 200 ? "\"\(one.prefix(200))…\" (\(one.count) characters)" : "\"\(one)\""
+    }
+
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {
         if a.tool == "set_target" {
@@ -45,7 +51,9 @@ public enum Gates {
         let keys = "\(a.args["keys"] ?? "")"
         let what = a.tool == "hotkey" ? "Press \(keys)" : a.tool == "type" ? "Type" : "Click"
         let place = a.element.map { "\($0.role) \"\($0.label)\" in \(app.name)" } ?? app.name
-        if app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) { return "\(what): \(place)" }
+        if app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) {
+            return "\(what)\(a.tool == "type" && a.element?.role != "SecureTextField" ? " \(shown("\(a.args["text"] ?? "")"))" : ""): \(place)"
+        }
         if a.element?.role == "SecureTextField" { return "Type into a password field in \(app.name)" }
         if a.tool == "click", let e = a.element, e.label.isEmpty || e.label.has(riskyLabel) { return "\(what) \(place)" }
         if app.bundleID.has(messaging) || app.name.has(messaging) {

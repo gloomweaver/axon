@@ -55,6 +55,29 @@ ln -s /Applications/Axon.app/Contents/Helpers/axon /usr/local/bin/axon
 axon --target vm "Use the Calculator to work out 61 times 3"
 ```
 
+### For coding agents (optional)
+
+`axon mcp` gives Claude Code, OpenCode, Cursor or another MCP client Axon's tools: read an app's accessibility tree, click,
+type, and take a screenshot when asked. The client brings its own model, so this needs no Ollama, speech models or microphone.
+If that is all you want, skip the steps above, run `menubar/build-app.sh --no-voice`, and move `Axon.app` to Applications.
+
+```bash
+claude mcp add axon -- /Applications/Axon.app/Contents/Helpers/axon mcp
+opencode mcp add axon -- /Applications/Axon.app/Contents/Helpers/axon mcp
+```
+
+For Cursor, put this in `~/.cursor/mcp.json`:
+
+```json
+{ "mcpServers": { "axon": { "type": "stdio", "command": "/Applications/Axon.app/Contents/Helpers/axon", "args": ["mcp"] } } }
+```
+
+- It starts in the macOS sandbox, which needs `axon vm init` (below). Add `--target linux` after `mcp` for the Linux one.
+- To use your own Mac, the agent has to ask. The question appears on your screen in Axon, and the client cannot answer it.
+  Risky steps there ask again, and shell commands run only in a sandbox.
+- The first call opens Axon, and Axon does the work. So macOS asks for permissions for Axon, not for your editor.
+- One agent works at a time, and your own requests to Axon come first. After Command-Shift-Escape it asks before it goes on.
+
 ### Sandboxes (optional)
 
 ```bash
