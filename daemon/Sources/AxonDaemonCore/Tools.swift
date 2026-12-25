@@ -34,10 +34,10 @@ public final class AxonTools: ToolProvider {
     public let definitions: [[String: Any]] = [
         tool(
             "get_ui_tree",
-            "Read the active window of the frontmost app, or of app_name, as an indexed list of elements such as [14] Button \"Save\". Call this before click or type, and again after the screen changes.",
+            "Read the active window of the frontmost app, or of app_name, as an indexed list of elements such as #14 Button \"Save\". Call this before click or type.",
             ["app_name": ["type": "string", "description": "Name of a running app. Omit for the frontmost app."]], readOnly: true),
         tool(
-            "click", "Click the element with this id from the latest get_ui_tree.",
+            "click", "Click the element with this id on the screen. For #14 it is 14.",
             ["id": ["type": "integer"]], required: ["id"]),
         tool(
             "type",
@@ -80,7 +80,7 @@ public final class AxonTools: ToolProvider {
     /// Small models often send numbers as strings.
     static func int(_ a: [String: Any], _ k: String) throws -> Int {
         if let n = a[k] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue == n.doubleValue.rounded(), abs(n.doubleValue) < 1e9 { return n.intValue }
-        if let s = a[k] as? String, let n = Int(s.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))) { return n }
+        if let s = a[k] as? String, let n = Int(s.trimmingCharacters(in: CharacterSet(charactersIn: "#[] "))) { return n }
         throw ToolError("\"\(k)\" must be an integer.")
     }
 

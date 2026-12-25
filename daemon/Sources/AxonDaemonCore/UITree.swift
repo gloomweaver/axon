@@ -39,6 +39,9 @@ public struct PrunedTree {
     public var entries: [TreeEntry] = []
     public var visited = 0
     public var truncated = false
+    /// Changes with anything these elements say, also with text that `lines` cuts off. Valid within one process.
+    public var digest = 0
+    var ids: Set<Int> = []
 }
 
 public struct TreePruner {
@@ -78,6 +81,11 @@ public struct TreePruner {
         }
         out.visited += 1
         let a = node.attributes()
+        var h = Hasher()
+        h.combine(out.digest)
+        for s in [a.role, a.title, a.description, a.value] { h.combine(s) }
+        h.combine(a.enabled); h.combine(a.selected); h.combine(a.focused)
+        out.digest = h.finalize()
         if a.role.isEmpty || a.role == "AXScrollBar" || a.role == "AXGrowArea" || a.role == "AXRuler" { return }
 
         // Elements scrolled out of view or collapsed cannot be acted on. A zero-size
@@ -149,7 +157,8 @@ public struct TreePruner {
         out: inout PrunedTree, assignID: (UIElementSource) -> Int
     ) {
         let id = assignID(node)
-        var line = "\(pad)[\(id)] \(Self.roleName(a))"
+        guard out.ids.insert(id).inserted else { return }
+        var line = "\(pad)#\(id) \(Self.roleName(a))"
         if !label.isEmpty { line += " \(Self.quote(label))" }
         if a.subrole == "AXSecureTextField" {
             line += " (secure)"

@@ -209,11 +209,14 @@ public final class ElementRegistry {
     public func id(for e: AXUIElement) -> Int {
         if let id = ids[Key(element: e)] { return id }
         defer { next += 1 }
+        ids[Key(element: e)] = next // some lists hold the same element twice
         return next
     }
-    public func replace(with entries: [TreeEntry], app: AppInfo) {
+    /// `window` keeps its id too, although it is no entry.
+    public func replace(with entries: [TreeEntry], window: (AXUIElement, Int)?, app: AppInfo) {
         ids.removeAll(keepingCapacity: true)
         records.removeAll(keepingCapacity: true)
+        if let window { ids[Key(element: window.0)] = window.1 }
         for e in entries {
             guard let live = e.source as? LiveElement else { continue }
             ids[Key(element: live.element)] = e.id
@@ -225,6 +228,7 @@ public final class ElementRegistry {
 
 public final class Accessibility {
     let registry = ElementRegistry()
+    private let unlocker = Unlocker()
     /// Draws a box around a target before acting on it (host mode).
     public var highlight: ((CGRect) -> Void)?
 
@@ -250,18 +254,17 @@ public final class Accessibility {
         }
         let start = DispatchTime.now().uptimeNanoseconds
         let root = AXUIElementCreateApplication(app.pid)
-        // Chromium and Electron build their tree only when asked.
-        AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        if unlocker.unlock(app.pid, root) { waitForPage(root) }
 
         let windows = LiveElement.elements(LiveElement.copy(root, kAXWindowsAttribute))
         let window = LiveElement.child(root, kAXFocusedWindowAttribute) ?? LiveElement.child(root, kAXMainWindowAttribute) ?? windows.first
         let menuBar = LiveElement.child(root, kAXMenuBarAttribute)
 
         let pruner = TreePruner()
-        // New ids handed out in this snapshot must be distinct before the registry is replaced.
         let win = pruner.prune(roots: window.map { [LiveElement($0)] } ?? []) { registry.id(for: ($0 as! LiveElement).element) }
         let menu = pruner.prune(roots: menuBar.map { [LiveElement($0)] } ?? []) { registry.id(for: ($0 as! LiveElement).element) }
-        registry.replace(with: win.entries + menu.entries, app: app)
+        let windowID = window.map { registry.id(for: $0) }
+        registry.replace(with: win.entries + menu.entries, window: window.map { ($0, windowID!) }, app: app)
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
 
         // Window controls alone mean the app draws its own interface.
@@ -282,13 +285,37 @@ public final class Accessibility {
             if let f = e.frame { d["frame"] = [Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)] }
             return d
         }
-        return (
-            lines.joined(separator: "\n"),
-            [
-                "app": app.json, "elements": elements, "empty": empty,
-                "truncated": win.truncated, "elapsed_ms": (ms * 10).rounded() / 10,
-            ]
-        )
+        var structured: [String: Any] = [
+            "app": app.json, "elements": elements, "empty": empty, "digest": win.digest ^ menu.digest,
+            "truncated": win.truncated, "elapsed_ms": (ms * 10).rounded() / 10,
+        ]
+        structured["window"] = windowID
+        return (lines.joined(separator: "\n"), structured)
+    }
+
+    /// After the request a page fills in with a delay. Waits until it has content that stays the same, or gives up.
+    private func waitForPage(_ root: AXUIElement) {
+        let end = Date().addingTimeInterval(4.5)
+        var last = 0
+        while Date() < end {
+            usleep(250_000)
+            guard let w = LiveElement.child(root, kAXFocusedWindowAttribute) ?? LiveElement.child(root, kAXMainWindowAttribute) else { continue }
+            let n = Self.pageSize(w)
+            if n > 3, n == last { return }
+            last = n
+        }
+    }
+    /// How many elements the web pages of a window hold, up to a limit.
+    static func pageSize(_ window: AXUIElement) -> Int {
+        var queue: [(AXUIElement, Bool)] = [(window, false)], visited = 0, n = 0
+        while !queue.isEmpty, visited < 600 {
+            let (e, inside) = queue.removeFirst()
+            visited += 1
+            if inside { n += 1 }
+            let page = inside || LiveElement.role(e) == "AXWebArea"
+            queue += LiveElement.elements(LiveElement.copy(e, kAXChildrenAttribute)).map { ($0, page) }
+        }
+        return n
     }
 
     func resolve(_ id: Int) throws -> ElementRegistry.Record {

@@ -10,7 +10,7 @@ public final class CuaDesktop: ToolClient {
     private let cua: ToolClient, session: String, own: ToolClient, display: (id: Int, area: CGRect)?
     private var apps: [App] = [], current: App?
     private var items: [Int: Item] = [:]
-    private var nextID = 1
+    private var ids = StableIDs()
 
     /// Without a hidden display this is Linux.
     private init(cua: ToolClient, session: String, own: ToolClient, display: (id: Int, area: CGRect)?) { self.cua = cua; self.session = session; self.own = own; self.display = display }
@@ -54,7 +54,7 @@ public final class CuaDesktop: ToolClient {
             let text = texts.contains(role)
             if !text, actions.isEmpty { continue } // the outer half of a menu button
             let hint = r["description"] as? String ?? "", label = text && given == value ? "" : given
-            var line = "[\(assign(r, role, clean(label.isEmpty ? hint : label)))] \(role)"
+            var line = "#\(assign(r, role, clean(label.isEmpty ? hint : label))) \(role)"
             if !label.isEmpty { line += " \(quote(label))" }
             if !hint.isEmpty, hint != label { line += " (\(clean(hint)))" }
             if role == "SecureTextField" { line += " (secure)" } else if !value.isEmpty, value != label { line += " value=\(quote(value))" }
@@ -87,7 +87,7 @@ public final class CuaDesktop: ToolClient {
             // Without a real label the driver repeats a text box's contents, or gives its internal name.
             let label = texts.contains(role) && (given == value || given == r["automation_id"] as? String) ? "" : given
             if ["Window", "Toolbar", "ScrollArea"].contains(role) { if !label.isEmpty, role != "ScrollArea" { out.append("\(space)\(role) \(quote(label)):") }; continue }
-            var text = "\(space)[\(assign(r, role, clean(label)))] \(role)" + (label.isEmpty ? "" : " \(quote(label))")
+            var text = "\(space)#\(assign(r, role, clean(label))) \(role)" + (label.isEmpty ? "" : " \(quote(label))")
             if role == "SecureTextField" { text += " (secure)" } else if !value.isEmpty, value != label, !["Button", "Row", "Link"].contains(role) { text += " value=\(quote(value))" }
             if r["enabled"] as? Bool == false { text += " (disabled)" }
             if r["focused"] as? Bool == true { text += " (focused)" }
@@ -251,19 +251,25 @@ public final class CuaDesktop: ToolClient {
             s = try await drive("get_window_state", ["pid": w.pid, "window_id": w.id, "include_screenshot": false, "full_output": true]).structured ?? [:]
             if display != nil || !Self.formatLinux("", s["elements"] as? [JSON] ?? [], assign: { _, _, _ in 0 }).isEmpty { break }
         }
-        items = [:]
-        // Ids are never used twice, so an old id cannot reach a different element.
-        let format = display == nil ? Self.formatLinux : Self.format
-        let lines = format(s["tree_markdown"] as? String ?? "", s["elements"] as? [JSON] ?? []) { r, role, label in
-            defer { nextID += 1 }
-            items[nextID] = Item(token: r["element_token"] as? String ?? "", role: role, label: label, pid: w.pid, window: w.id)
-            return nextID
+        let format = display == nil ? Self.formatLinux : Self.format, markdown = s["tree_markdown"] as? String ?? "", rows = s["elements"] as? [JSON] ?? []
+        // The driver numbers elements anew in every reading, so the first pass collects them and the second one writes their lasting ids.
+        var found: [(Item, StableIDs.Seen)] = []
+        _ = format(markdown, rows) { r, role, label in
+            let item = Item(token: r["element_token"] as? String ?? "", role: role, label: label, pid: w.pid, window: w.id)
+            found.append((item, .init(window: w.id, role: role, label: label, name: r["automation_id"] as? String ?? "", frame: json(r["frame"] as? JSON ?? [:]))))
+            return 0
+        }
+        let assigned = ids.assign(found.map(\.1))
+        items = Dictionary(uniqueKeysWithValues: zip(assigned, found.map(\.0)))
+        var at = 0
+        let lines = format(markdown, rows) { _, _, _ in
+            defer { at += 1 }; return assigned[at]
         }
         let elements: [JSON] = items.sorted { $0.key < $1.key }.map { ["id": $0.key, "role": $0.value.role, "label": $0.value.label] }
         let useful = items.values.contains { !["CloseButton", "MinimizeButton", "ZoomButton"].contains($0.role) } || lines.contains { $0.trimmed.hasPrefix("Text ") }
         return ToolOutput(
             (["App: \(app.name) (\(app.bundleID))"] + lines).joined(separator: "\n"),
-            structured: ["app": ["name": app.name, "bundle_id": app.bundleID], "elements": elements, "empty": !useful])
+            structured: ["app": ["name": app.name, "bundle_id": app.bundleID], "window": w.id, "elements": elements, "empty": !useful])
     }
 
     public func close() async {
