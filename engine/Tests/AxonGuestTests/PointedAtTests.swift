@@ -28,7 +28,10 @@ struct PointedAtTests {
         try await keys("cmd+a")
     }
 
-    @Test func a_boots() async throws { try await g.boot() }
+    @Test func a_boots() async throws {
+        try await g.boot()
+        if !keep { try await VMInit.deploy(g.tart, g.name); try await g.connect() } // the image may carry an older daemon
+    }
     @Test func readsSelectedTextAndWhetherItCanChange() async throws {
         try await open("he go to school\n")
         #expect(try await look()?.text ?? "" == "")
