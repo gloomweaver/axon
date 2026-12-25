@@ -86,7 +86,8 @@ struct SpeechTests {
             var out: [Heard] = []
             for k in chunks(gap + (try await speak(text, voice)) + gap + (try await speak("The report is on the desk", voice)) + gap) { if let h = try await l.push(k) { out.append(h) } }
             guard case .command(let t)? = out.first, out.count == 1 else { Issue.record("\(name): \(out)"); continue }
-            #expect(t.lowercased().contains(want), "\(name): \(t)")
+            // Whisper sometimes joins the words, as in "OpenNotes".
+            #expect(t.lowercased().replacing(" ", with: "").contains(want.replacing(" ", with: "")), "\(name): \(t)")
         }
     }
     @Test func listeningIsCheap() throws {
