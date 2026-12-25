@@ -20,6 +20,9 @@ static int failed(OrtStatus *st, char *error, size_t n) {
 
 static int load(const char *library, char *error, size_t n) {
   if (env) return 1;
+  // Microsoft's builds report usage over the network by default. This has to be set before the library loads:
+  // DisableTelemetryEvents alone comes after a first event has already been sent.
+  setenv("ORT_DISABLE_TELEMETRY", "1", 1);
   void *h = dlopen(library, RTLD_NOW | RTLD_LOCAL);
   if (!h) { snprintf(error, n, "%s", dlerror()); return 0; }
   const OrtApiBase *(*base)(void) = (const OrtApiBase *(*)(void))dlsym(h, "OrtGetApiBase");
