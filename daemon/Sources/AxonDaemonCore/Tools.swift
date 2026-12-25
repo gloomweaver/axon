@@ -5,6 +5,7 @@ public struct ToolResult {
     public var content: [[String: Any]]
     public var structured: [String: Any]?
     public var isError = false
+    public init(content: [[String: Any]], structured: [String: Any]? = nil, isError: Bool = false) { self.content = content; self.structured = structured; self.isError = isError }
     public static func text(_ s: String, structured: [String: Any]? = nil, isError: Bool = false) -> ToolResult {
         ToolResult(content: [["type": "text", "text": s]], structured: structured, isError: isError)
     }

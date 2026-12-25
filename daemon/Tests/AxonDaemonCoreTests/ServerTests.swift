@@ -51,6 +51,12 @@ func rpc(_ method: String, _ params: [String: Any] = [:], id: Any? = 1) -> Data 
         _ = await t.value
         #expect(stub.cancelled)
     }
+    @Test func aCallCancelledBeforeItStartsNeverRunsItsCourse() {
+        let stub = Stub(), s = MCPServer(tools: stub)
+        _ = s.handle(rpc("notifications/cancelled", ["requestId": 8], id: nil), scope: "a")
+        _ = s.handle(rpc("tools/call", ["name": "wait"], id: 8), scope: "a")
+        #expect(stub.cancelled)
+    }
 }
 
 @Suite struct ShellTests {

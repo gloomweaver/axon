@@ -34,7 +34,12 @@ public final class Model: ObservableObject {
     private var control: ControlServer?
     private let linuxWindows = LinuxWindows()
 
-    public init() {
+    /// False when a coding agent opened Axon, which must not ask for the microphone.
+    public let voice: Bool
+
+    public init(voice: Bool = true) {
+        // Without the speech models there is nothing to listen with.
+        self.voice = voice && FileManager.default.fileExists(atPath: Config.modelFile("silero_vad.onnx").path)
         let box = LinuxSandbox()
         box.windows = linuxWindows; box.screen = LinuxWindows.pixels
         box.onAttach = { [linuxWindows] in linuxWindows.attach($0) }
@@ -68,7 +73,7 @@ public final class Model: ObservableObject {
             }
         }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
-        if UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
+        if voice, UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
             let mic = Microphone()
             do { try await engine.listen(to: mic.chunks(), pause: mic.pause, playing: { mic.playing }) } catch { engine.fail(error) }
         }

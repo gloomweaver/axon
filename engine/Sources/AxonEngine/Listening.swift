@@ -352,8 +352,8 @@ extension Engine {
         }
         let reading = voice.active
         voice.stop()
-        // Speech during a task can only stop it or move it, unless all that is left of the task is to read something aloud.
-        if busy, steer(text, listener) || !reading { return }
+        // Speech during a task can only stop it or move it, unless all that is left of the task is to read something aloud. A coding agent makes way for any request.
+        if busy, !visitors.working, steer(text, listener) || !reading { return }
         cancel()
         work(listener) {
             while self.busy { try await Task.sleep(for: .milliseconds(10)) }

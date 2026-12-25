@@ -27,6 +27,13 @@ private func allowed(_ tool: String = "click", _ args: JSON = [:], mode: Mode = 
     for l in ["Delete", "Buy now", "Удалить", "УДАЛИТЬ ВСЁ", "Отправить письмо", "Оплатить 990 ₽", "Подтвердить", "Подписаться"] { #expect(!allowed(e: Element(role: "Button", label: l)), "\(l)") }
     for l in ["Sender", "Удалённые", "Отправленные", "Заказы", "Отмена", "Открыть"] { #expect(allowed(e: Element(role: "Button", label: l)), "\(l)") }
 }
+@Test func theQuestionShowsWhatWouldBeTypedIntoATerminalButNeverAPassword() {
+    let terminal = AppRef(name: "Terminal", bundleID: "com.apple.Terminal")
+    #expect(Gates.question(Action(mode: .hostCurrent, tool: "type", args: ["text": "ls\n"], app: terminal)) == "Type \"ls⏎\": Terminal")
+    #expect(Gates.question(Action(mode: .hostCurrent, tool: "type", args: ["text": String(repeating: "x", count: 999)], app: terminal))?.contains("(999 characters)") == true)
+    let secret = Gates.question(Action(mode: .hostCurrent, tool: "type", args: ["text": "hunter2"], app: terminal, element: Element(role: "SecureTextField", label: "Password")))
+    #expect(secret?.contains("hunter2") == false)
+}
 @Test func returnInAChatAppCountsAsSending() {
     #expect(!allowed("hotkey", ["keys": "cmd + Return"], app: slack, e: nil))
     #expect(allowed("hotkey", ["keys": "cmd+k"], app: slack, e: nil))

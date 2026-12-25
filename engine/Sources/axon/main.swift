@@ -4,6 +4,7 @@ import AxonEngine
 let usage = """
     axon [--target MODE] ["task"]    run one task, or start a prompt
     axon listen                      show what the microphone and the wake word hear, without recording
+    axon mcp [--target MODE]         give a coding agent Axon's tools, over stdin and stdout
     axon vm init [--linux] [--force] build the sandbox image once
     axon vm start [--window]         start the macOS sandbox, optionally with its own window
     axon vm suspend|reset|delete|status|peek
@@ -87,8 +88,17 @@ func line(_ prompt: String) async -> String? {
     let force = flag("--force"), window = flag("--window"), linux = flag("--linux")
     if args == ["listen"] { return try await listen() }
     if args.first == "vm" { return try await vm(args.dropFirst().first, force: force, window: window, linux: linux) }
-    let name = try option("--target") ?? option("-t") ?? "host_current"
+    let mcp = args.first == "mcp"
+    let name = try option("--target") ?? option("-t") ?? (mcp ? "vm_macos" : "host_current")
     guard let mode = Mode.parse(name) else { throw AxonError("Unknown target \(name). Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).") }
+    if mcp {
+        guard args == ["mcp"] else { throw AxonError(usage) }
+        return await withCheckedContinuation { k in
+            Thread.detachNewThread {
+                AxonMCP.serve(start: mode); k.resume()
+            }
+        }
+    }
     let engine = Engine(mode: mode)
     engine.onLog = { FileHandle.standardError.write(Data("  \($0)\n".utf8)) }
     engine.ask = { q in (await line("\(q)\nAllow? [y/N] "))?.lowercased().hasPrefix("y") ?? false }

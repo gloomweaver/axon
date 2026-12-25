@@ -7,8 +7,17 @@ public final class MCPServer {
     private let tools: ToolProvider
     private let lock = NSLock()
     private var running: [String: Cancellation] = [:]
+    /// Calls that were cancelled before they started.
+    private var early: Set<String> = []
+    private let info: [String: Any], instructions: String?
+    private var clientName = ""
+    /// What the newest client calls itself.
+    public var client: String { lock.lock(); defer { lock.unlock() }; return clientName }
 
-    public init(tools: ToolProvider) { self.tools = tools }
+    public init(tools: ToolProvider, name: String = "axon-daemon", version: String = MCPServer.version, instructions: String? = nil) {
+        self.tools = tools; self.instructions = instructions
+        info = ["name": name, "version": version]
+    }
 
     /// Returns the encoded reply, or nil when the message needs none. `scope` separates clients that reuse request ids.
     public func handle(_ data: Data, scope: String, cancel: Cancellation = Cancellation()) -> Data? {
@@ -22,7 +31,10 @@ public final class MCPServer {
         let params = msg["params"] as? [String: Any] ?? [:]
         guard let id = msg["id"], id is String || id is NSNumber else {
             if method == "notifications/cancelled", let rid = params["requestId"] {
-                lock.lock(); let c = running["\(scope)|\(rid)"]; lock.unlock()
+                let key = "\(scope)|\(rid)"
+                lock.lock(); let c = running[key]
+                if c == nil { if early.count > 1000 { early = [] }; early.insert(key) }
+                lock.unlock()
                 c?.cancel()
             }
             return nil
@@ -30,19 +42,23 @@ public final class MCPServer {
         switch method {
         case "initialize":
             let asked = params["protocolVersion"] as? String ?? ""
-            return Self.result(
-                id,
-                [
-                    "protocolVersion": Self.protocols.contains(asked) ? asked : Self.protocols[0],
-                    "capabilities": ["tools": [String: Any]()],
-                    "serverInfo": ["name": "axon-daemon", "version": Self.version],
-                ])
+            lock.lock(); clientName = (params["clientInfo"] as? [String: Any])?["name"] as? String ?? ""; lock.unlock()
+            var r: [String: Any] = [
+                "protocolVersion": Self.protocols.contains(asked) ? asked : Self.protocols[0],
+                "capabilities": ["tools": [String: Any]()],
+                "serverInfo": info,
+            ]
+            r["instructions"] = instructions
+            return Self.result(id, r)
         case "ping": return Self.result(id, [:])
         case "tools/list": return Self.result(id, ["tools": tools.definitions])
         case "tools/call":
             guard let name = params["name"] as? String else { return Self.error(id, -32602, "Missing tool name") }
             let key = "\(scope)|\(id)"
-            lock.lock(); running[key] = cancel; lock.unlock()
+            lock.lock(); running[key] = cancel
+            let tooLate = early.remove(key) != nil
+            lock.unlock()
+            if tooLate { cancel.cancel() }
             defer { lock.lock(); running[key] = nil; lock.unlock() }
             var r: ToolResult
             do {
@@ -69,13 +85,14 @@ public final class MCPServer {
 
 /// Newline-delimited JSON on stdin and stdout.
 public enum StdioTransport {
-    /// Blocks until stdin closes.
-    public static func run(_ server: MCPServer) {
-        let q = DispatchQueue(label: "axon.stdio", attributes: .concurrent)
+    /// Blocks until stdin closes. With `inOrder`, a tool call waits for the one before it.
+    public static func run(_ server: MCPServer, inOrder: Bool = false) {
+        let all = DispatchQueue(label: "axon.stdio", attributes: .concurrent), calls = DispatchQueue(label: "axon.stdio.calls")
         let lock = NSLock()
         while let line = readLine(strippingNewline: true) {
             guard !line.isEmpty else { continue }
-            q.async {
+            let isCall = inOrder && ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["method"] as? String == "tools/call"
+            (isCall ? calls : all).async {
                 guard var out = server.handle(Data(line.utf8), scope: "stdio") else { return }
                 out.append(0x0A)
                 lock.lock(); defer { lock.unlock() }
