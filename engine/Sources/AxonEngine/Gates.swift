@@ -73,7 +73,7 @@ public struct Intent: Equatable {
         if task.has(#"(?i)^(?:please )?(?:reset|wipe) (?:the )?(?:sandbox|vm)[.!]?$"#) { return Intent(mode: .vmMacOS, reset: true, task: "") }
         guard let (pattern, mode) = phrases.first(where: { task.has($0.0) }), let r = task.range(of: pattern, options: .regularExpression) else { return Intent(mode: nil, task: task) }
         task = task.replacingCharacters(in: r, with: " ").replacing(#"\s+([,.!?])"#, with: "$1").replacing(#"\s{2,}"#, with: " ").trimmed
-        if task.has(#"(?i)^(?:please )?(?:switch to|use|go|work|run(?: this| it)?|open(?: this| it)?|do(?: this| it)?|switch)?[\s,.!:]*$"#) { task = "" }
+        if task.has(#"(?i)^(?:please )?(?:switch to|use|go|work|run(?: this| that| it)?|open(?: this| that| it)?|do(?: this| that| it)?|switch)?[\s,.!:]*$"#) { task = "" }
         return Intent(mode: mode, task: task)
     }
 }

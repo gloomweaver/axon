@@ -28,6 +28,9 @@ public final class RoomAudio: @unchecked Sendable {
     static var defaultInput: AudioObjectID? { read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)).flatMap { $0 == 0 ? nil : $0 } }
     static var defaultOutput: AudioObjectID? { read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)).flatMap { $0 == 0 ? nil : $0 } }
 
+    /// Whether any app has the speakers open, even if it plays silence.
+    static var outputRuns: Bool { defaultOutput.flatMap { read($0, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) } ?? 1 != 0 }
+
     private func check(_ s: OSStatus, _ what: String) throws { if s != noErr { stop(); throw AxonError("\(what) failed (\(s)).") } }
     private func tap(_ d: CATapDescription) throws -> [String: Any] {
         d.isPrivate = true; d.muteBehavior = .unmuted

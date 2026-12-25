@@ -96,9 +96,9 @@ public final class AxonTools: ToolProvider {
             return .text(try locked { try ax.click(id: id) })
         case "type":
             let text = try Self.string(args, "text")
-            guard args["id"] != nil, !(args["id"] is NSNull) else { return .text(try locked { try ax.pressKeys(text) }) }
+            guard args["id"] != nil, !(args["id"] is NSNull) else { return .text(try locked { try ax.pressKeys(text, cancel: cancel) }) }
             let id = try Self.int(args, "id")
-            return .text(try locked { try ax.type(id: id, text: text, replace: args["replace"] as? Bool ?? false) })
+            return .text(try locked { try ax.type(id: id, text: text, replace: args["replace"] as? Bool ?? false, cancel: cancel) })
         case "type_focused":
             let text = try Self.string(args, "text")
             return .text(try locked { try ax.typeFocused(text) })

@@ -41,7 +41,8 @@ public final class Model: ObservableObject {
         }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
-            do { try await engine.listen(to: Microphone().chunks()) } catch { engine.fail(error) }
+            let mic = Microphone()
+            do { try await engine.listen(to: mic.chunks(), playing: { mic.playing }) } catch { engine.fail(error) }
         }
     }
     public func quit() {
@@ -82,17 +83,38 @@ struct Overlay: View {
 }
 
 struct Ask: View {
+    @ObservedObject var model: Model
     let question: Snapshot.Question
     let answer: (Bool) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Axon wants to:").font(.caption).foregroundStyle(.secondary)
             Text(question.text).font(.callout).textSelection(.enabled).lineLimit(8).fixedSize(horizontal: false, vertical: true)
+            if model.engine.hears { SpokenHint(question: model.state.question) }
             HStack {
                 Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
             }
         }
         .padding(14).frame(width: 340).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// What to say, and the time that is left. It keeps its height while there is nothing to say yet.
+struct SpokenHint: View {
+    let question: Snapshot.Question?
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { t in
+            let left = question?.expires.map { max(0, $0.timeIntervalSince(t.date)) }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Label(question?.hint ?? "", systemImage: "mic.fill"); Spacer()
+                    Text("\(Int((left ?? 0).rounded(.up))) s").monospacedDigit()
+                }
+                Capsule().fill(.tint).frame(height: 3).scaleEffect(x: min(1, (left ?? 0) / Engine.patience), anchor: .leading)
+            }
+            .font(.caption).foregroundStyle(.secondary).opacity(left == nil ? 0 : 1)
+        }
+        .help("No answer in time counts as no.")
     }
 }
 
@@ -145,7 +167,7 @@ public final class Panels {
         asked = q?.id
         guard let q else { return ask.orderOut(nil) }
         let v = NSHostingView(
-            rootView: Ask(question: q) { [weak self] yes in
+            rootView: Ask(model: model, question: q) { [weak self] yes in
                 self?.ask.orderOut(nil)
                 self?.model.engine.answer(q.id, yes)
             })
@@ -153,6 +175,7 @@ public final class Panels {
         ask.setContentSize(v.fittingSize)
         place()
         ask.orderFrontRegardless()
+        model.engine.shown(q.id)
     }
 
     /// A small window above all others that shows the headless sandbox.

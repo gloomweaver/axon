@@ -131,6 +131,22 @@ public final class Microphone: @unchecked Sendable {
     private var room: RoomAudio?, listener: AudioObjectPropertyListenerBlock?
     /// Why the Mac's own sound could not be removed, if so.
     public private(set) var note: String?
+    private let lock = NSLock()
+    /// When the speakers were last read, and when they last made a sound.
+    private var checked = Date.distantPast, sounded = Date.distantPast
+    /// Whether the speakers may be heard right now. True as well when that is not known.
+    public var playing: Bool {
+        let (c, s) = lock.withLock { (checked, sounded) }, now = Date()
+        // Without the permission for it, macOS gives silence instead of the Mac's sound.
+        if s == .distantPast, RoomAudio.outputRuns { return true }
+        return now.timeIntervalSince(c) > 1 || now.timeIntervalSince(s) < 0.5
+    }
+    private func note(_ speaker: [Float]) {
+        let loud = speaker.contains { abs($0) > 30 } // -60 dB
+        lock.withLock {
+            checked = Date(); if loud { sounded = checked }
+        }
+    }
     private let access: (@escaping @Sendable (Bool) -> Void) -> Void
     public init(access: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { AVCaptureDevice.requestAccess(for: .audio, completionHandler: $0) }) { self.access = access }
 
@@ -149,6 +165,7 @@ public final class Microphone: @unchecked Sendable {
             let room = RoomAudio(), feed = EchoFeed()
             do {
                 try room.start(.device(device)) { [weak self] mic, speaker in
+                    self?.note(speaker)
                     let clean = feed.push(mic, speaker)
                     self?.queue.async { self?.take(clean) }
                 }

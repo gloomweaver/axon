@@ -15,6 +15,8 @@ protocol AgentHost: AnyObject {
     func callOwn(_ name: String, _ args: JSON) async throws -> ToolOutput
     func confirm(_ question: String) async throws -> Bool
     func log(_ line: String)
+    /// Waits while the person is speaking to Axon.
+    func yield() async throws
 }
 
 @MainActor
@@ -22,6 +24,9 @@ final class Agent {
     private var history: [Message] = []
     private var elements: [Int: Element] = [:]
     private var app: AppRef?
+    /// What the current task has changed so far, for the person. A step that was cut short is in it too.
+    private(set) var done: [String] = []
+    private var start = 0
     private unowned let host: AgentHost
     private let brain: Brain
     private let maxSteps = 30
@@ -46,9 +51,25 @@ final class Agent {
     }
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; elements = [:]; app = nil }
+    func forget() { history = []; elements = [:]; app = nil; done = []; start = 0 }
+    /// Forgets the latest task only. On another target its steps would look done.
+    func rewind() { history.removeLast(max(0, history.count - start)); elements = [:]; app = nil }
+
+    /// Nil for tools that only read. Typed text stays out, since it can be a password.
+    private static func describe(_ tool: String, _ args: JSON, _ e: Element?, _ app: AppRef?) -> String? {
+        let place = app.map { " in \($0.name)" } ?? ""
+        switch tool {
+        case "open_app": return "opened \(args["name"] ?? "an app")"
+        case "click": return "clicked \(e.map { $0.label.isEmpty ? $0.role : $0.label } ?? "something")\(place)"
+        case "type": return "typed text\(place)"
+        case "hotkey": return "pressed \(args["keys"] ?? "keys")\(place)"
+        case "run_shell": return "ran \("\(args["cmd"] ?? "")".prefix(60))"
+        default: return nil
+        }
+    }
 
     func run(_ task: String) async throws -> String {
+        done = []; start = history.count
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         history.append(Message(role: "user", content: task))
         var repeats = 0, silent = 0, last = ""
@@ -68,6 +89,7 @@ final class Agent {
             history.append(reply)
             if reply.calls.isEmpty { return reply.content.trimmed }
             for c in reply.calls {
+                try await host.yield()
                 try Task.checkCancellation()
                 host.log("\(c.name) \(json(c.args))")
                 host.phase = .acting
@@ -130,7 +152,11 @@ final class Agent {
         try Task.checkCancellation()
         if host.ownTools().contains(where: { $0.name == name }) { return try await host.callOwn(name, args) }
 
+        let step = Self.describe(name, args, elements[elementID(args["id"])], lands)
+        if let step { done.append(step) }
         var out = try await target.call(name, args)
+        // A command that failed may still have changed something.
+        if out.isError, step != nil, name != "run_shell" { done.removeLast() }
         if name == "get_ui_tree", !out.isError {
             remember(out)
             if out.structured?["empty"] as? Bool == true { out.text += "\nWhat the window shows: \(try await see(target))" }

@@ -21,6 +21,14 @@ Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report 
 
 **Command-Shift-Escape stops everything** at once and mutes the microphone.
 
+**Answer with your voice.** When Axon asks before a risky step, say "yes", "no" or "cancel", or use the buttons. No answer
+within 15 seconds counts as no. While your Mac plays sound or other people talk, "yes" alone is not enough, so that a video
+cannot allow anything: say "Axon, yes". The question shows which one it needs. Somebody else in a quiet room can still say
+yes for you, so mute the microphone if that matters.
+
+**Change your mind halfway.** "Axon, stop" ends the task. "Axon, actually do that in the sandbox" stops it and starts the
+same request there, and tells you what was already done, because that is not undone. "Стоп", "да" and "нет" work too.
+
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
 and end with "stop dictation", or press Option-Command-D.
 
