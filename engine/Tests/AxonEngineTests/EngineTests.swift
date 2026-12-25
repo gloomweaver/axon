@@ -157,6 +157,18 @@ struct EngineTests {
         #expect(r.target.calls.filter { $0.hasPrefix("click") }.count == 1)
         #expect(texts(r, 3)[2].contains("was already sent once"))
     }
+    @Test func focusIsNoProofThatSendWorked() async throws {
+        let r = rig([.call("get_ui_tree", [:]), .call("click", ["id": 1]), .call("click", ["id": 1])], .vmMacOS)
+        r.target.screens = ["Window:\n  #1 Button \"Send\"\n  #2 TextField \"To\"", "Window:\n  #1 Button \"Send\"\n  #2 TextField \"To\" (focused)\nMenuBar:\n  #3 MenuBarItem \"File\""]
+        _ = try await r.engine.run("send it")
+        #expect(r.target.calls.filter { $0.hasPrefix("click") }.count == 1)
+    }
+    @Test func otherClicksDoNotMakeASecondSendANewOne() async throws {
+        let r = rig([.call("get_ui_tree", [:]), .call("click", ["id": 1]), .call("click", ["id": 2]), .call("click", ["id": 1])], .vmMacOS)
+        r.target.screens = [form, form, form + "\n#9 Text \"Bold\""]
+        try await r.engine.run("go")
+        #expect(r.target.calls.filter { $0.hasPrefix("click") }.count == 2)
+    }
     @Test func onTheHostAPersonDecidesAboutASecondPress() async throws {
         let r = rig([.call("get_ui_tree", [:]), .call("click", ["id": 1]), .call("click", ["id": 1])])
         var asked: [String] = []

@@ -130,7 +130,8 @@ final class Agent {
     }
 
     /// Acts, then watches the screen until it has changed and come to rest. No change by the deadline proves nothing.
-    private func perform(_ name: String, _ args: JSON, risky: Bool) async throws -> (ToolOutput, verified: Bool) {
+    /// An action that cannot be taken back counts as verified only when the change is `proven`.
+    private func perform(_ name: String, _ args: JSON, risky: Bool) async throws -> (ToolOutput, proven: Bool) {
         let target = try await host.target()
         let before = name == "open_app" ? nil : try? await read(for: name, args)
         try Task.checkCancellation()
@@ -140,14 +141,15 @@ final class Agent {
         // What changed while the model was thinking may go on changing.
         let restless = before.flatMap { b in feed.known.map { $0.samePlace(as: b) ? ScreenDiff(from: $0.text, to: b.text).keys : [] } } ?? []
         let clock = ContinuousClock(), start = clock.now
-        var seen: Screen?, changed = false, problem = ""
+        var seen: Screen?, changed = false, proven = false, problem = ""
         try await Task.sleep(for: .milliseconds(before == nil ? 300 : 120))
         while true {
             do {
                 let now = try await read(for: name, args)
                 let rests = seen.map { !now.differs(from: $0, ignoring: restless) } ?? false
                 seen = now
-                changed = before.map { now.differs(from: $0, ignoring: restless) } ?? false
+                proven = before.map { now.proves(since: $0, ignoring: restless) } ?? false
+                changed = proven || !risky && before.map { now.differs(from: $0, ignoring: restless) } ?? false
                 let time = clock.now - start
                 if rests, changed || before == nil { break }
                 if time > (changed || before == nil ? .milliseconds(1500) : risky ? .seconds(3) : .seconds(1)) { break }
@@ -160,9 +162,9 @@ final class Agent {
         }
         if let seen { screen = seen; out.screen = seen } else { out.text += "\n(the screen could not be read: \(problem))" }
         if name == "open_app" { return (out, true) }
-        out.text += changed ? "\naction_sent: true, verified: true" : "\naction_sent: true, verified: unknown (no change seen)"
+        out.text += changed ? "\naction_sent: true, verified: true" : "\naction_sent: true, verified: unknown (\(risky ? "no sign that it worked" : "no change seen"))"
         out.structured = (out.structured ?? [:]).merging(["action_sent": true, "verified": changed ? true : "unknown"]) { $1 }
-        return (out, changed)
+        return (out, proven)
     }
 
     private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
@@ -195,9 +197,9 @@ final class Agent {
         if Self.acting.contains(name) {
             // Noted first, because a lost answer does not mean a lost press.
             if let once { pressed[once] = Press(verified: false) }
-            let (out, verified) = try await perform(name, args, risky: once != nil)
+            let (out, proven) = try await perform(name, args, risky: once != nil)
             if out.isError, let once { pressed[once] = nil } // the tool refused, so nothing was pressed
-            if verified { pressed = once.map { [$0: Press(verified: true)] } ?? [:] } // work went on, so a later press is a new one
+            if proven, let once { pressed[once] = Press(verified: true) } else if proven, name == "type" { pressed = [:] } // new text makes the next Send a new one
             return out
         }
         var out = try await target.call(name, args)

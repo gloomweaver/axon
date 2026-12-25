@@ -81,6 +81,14 @@ struct Screen {
         if !d.keys.subtracting(restless).isEmpty || d.reordered { return true }
         return restless.isEmpty && digest != before.digest
     }
+    /// Whether this screen proves that something happened. Focus, selection and the menu bar also change for other reasons,
+    /// such as an app that is still coming to the front, so they prove nothing.
+    func proves(since before: Screen, ignoring restless: Set<String> = []) -> Bool {
+        guard samePlace(as: before) else { return app != before.app || window != nil && before.window != nil }
+        let d = ScreenDiff(from: before.lasting, to: lasting)
+        return !d.keys.subtracting(restless).isEmpty
+    }
+    private var lasting: String { (text.components(separatedBy: "\nMenuBar:").first ?? text).replacing(#" \((focused|selected)\)"#, with: "") }
 }
 
 /// Decides what the model gets to see of each screen: all of it once, then only the changes.
