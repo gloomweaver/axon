@@ -32,6 +32,10 @@ The logo at the top of the screen shows what Axon is doing. It never takes the f
 change. Speech is turned into text on your Mac, also when it is not meant for Axon, and dropped unless it starts with
 "Axon". Run `axon listen` to see what it hears.
 
+**Change the wake phrase** in the menu bar. Say the new phrase six times and read two sentences, and Axon learns it on your
+Mac. You try it before it replaces the old one, and you can always go back to "Axon". Type "Axon" as the new phrase to
+teach it your voice. English and Russian are tested. The recordings are never written to disk.
+
 ## Install
 
 You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory. The sandboxes need more memory and
@@ -94,7 +98,7 @@ Environment variables, all optional:
 | `daemon/` | Reads and operates the screen. An MCP server, also used inside the macOS sandbox |
 | `engine/` | The agent loop, speech, sandboxes, and the `axon` command |
 | `menubar/` | The app, the logo, Peek, and the Linux windows |
-| `wakeword/` | Trains the "Axon" wake word |
+| `wakeword/` | Trains the "Axon" wake word that comes with the app. New phrases are trained by `engine/` |
 
 ```bash
 ./test.sh engine        # unit tests, also for daemon and menubar

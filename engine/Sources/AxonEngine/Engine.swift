@@ -39,6 +39,17 @@ public final class Engine: AgentHost {
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, hearing: Status?
     var phase = Status.thinking
 
+    /// A wake phrase and the model that hears it. The id tells the listener that it changed.
+    struct Voice { let phrase: WakePhrase, head: WakeHead?, id = UUID() }
+    let store: WakeStore
+    var voice: Voice
+    /// While set, audio goes here instead of to the listener.
+    var tap: ((PCM) async -> Void)?
+    /// Speech to text for the setup of a phrase. Nil while nothing listens.
+    var speech: ((PCM, WakePhrase) async throws -> String)?
+    public var phrase: WakePhrase { voice.phrase }
+    public var hasOwnPhrase: Bool { voice.head != nil }
+
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
     private var sandbox: SandboxControl { mode == .vmLinux ? linux : mac }
@@ -54,7 +65,12 @@ public final class Engine: AgentHost {
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
-    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
+    public init(
+        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(),
+        open: @escaping Connect = Engine.connect
+    ) {
+        let (phrase, head) = store.current
+        self.store = store; voice = Voice(phrase: phrase, head: head)
         self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
         agent = Agent(host: self, brain: brain)
     }

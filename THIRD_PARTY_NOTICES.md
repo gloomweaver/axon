@@ -10,10 +10,12 @@ Axon's own code is under the [MIT license](LICENSE). The parts below keep their 
 | [Whisper large-v3-turbo](https://github.com/openai/whisper) weights, © OpenAI, in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) format | MIT | |
 | [Silero VAD](https://github.com/snakers4/silero-vad), © Silero Team | MIT | |
 | [openWakeWord](https://github.com/dscripka/openWakeWord) `melspectrogram.onnx` and `embedding_model.onnx`, © David Scripka | **CC BY-NC-SA 4.0** | Not for commercial use |
+| [openWakeWord features](https://huggingface.co/datasets/davidscripka/openwakeword_features) `validation_set_features.npy`, © David Scripka | **CC BY-NC-SA 4.0** | Used on your Mac to train your own wake phrase. Not for commercial use |
 | `models/axon.onnx`, the "Axon" wake word | **CC BY-NC-SA 4.0** | Trained for this project on openWakeWord's validation features (CC BY-NC-SA 4.0) and on clips of the macOS system voices, which Apple licenses for personal, non-commercial projects |
 
-The last two rows mean that **Axon.app as built here is not for commercial use**, even though its code is MIT.
-To lift that, replace those three model files with ones trained on freely licensed audio.
+The last three rows mean that **Axon.app as built here is not for commercial use**, even though its code is MIT.
+To lift that, replace those four files with ones made from freely licensed audio. A wake phrase you train in the app is
+made from the same features and system voices, so the same terms apply to it.
 
 ## Installed separately
 

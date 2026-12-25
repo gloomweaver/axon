@@ -15,6 +15,7 @@ public final class Model: ObservableObject {
     var onPeek: (Bool) -> Void = { _ in }
     private var control: ControlServer?
     private let linuxWindows = LinuxWindows()
+    let wakePhrase = WakePhraseWindow()
 
     public init() {
         let box = LinuxSandbox()
@@ -68,6 +69,7 @@ public struct MenuView: View {
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the logo", isOn: $model.logoVisible)
+        Button("Change the wake phrase…") { model.wakePhrase.open(model.engine) }
         Divider()
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
         Button("Quit Axon") { model.quit() }

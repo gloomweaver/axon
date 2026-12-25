@@ -72,6 +72,23 @@ struct SpeechTests {
         let ru = try await hear(w, "Milena", ["Аксон, открой заметки"])
         if case .command(let t)? = ru.heard.first { #expect(t.lowercased().contains("открой заметки")) } else { Issue.record("Russian: \(ru)") }
     }
+    /// The wake model here only knows "Axon", so this shows that the name check follows the phrase on its own.
+    @Test func hearsOtherPhrases() async throws {
+        let w = try await Whisper.start()
+        defer { w.stop() }
+        for (name, voice, text, want) in [
+            ("Jarvis", "Daniel", "Jarvis, open Notes", "open notes"), ("Hey computer", "Samantha", "Hey computer, open Notes", "open notes"),
+            ("Джарвис", "Milena", "Джарвис, открой заметки", "открой заметки"),
+        ] {
+            let phrase = WakePhrase(name)
+            w.phrase = phrase
+            let l = Listener(ears: try ModelEars(), phrase: phrase, transcribe: { try await w.transcribe($0) })
+            var out: [Heard] = []
+            for k in chunks(gap + (try await speak(text, voice)) + gap + (try await speak("The report is on the desk", voice)) + gap) { if let h = try await l.push(k) { out.append(h) } }
+            guard case .command(let t)? = out.first, out.count == 1 else { Issue.record("\(name): \(out)"); continue }
+            #expect(t.lowercased().contains(want), "\(name): \(t)")
+        }
+    }
     @Test func listeningIsCheap() throws {
         let ears = try ModelEars(), c = PCM(repeating: 0, count: Embedder.chunk), t = Date()
         for _ in 0..<200 { _ = try ears.wake(c); _ = try ears.voice(c) }
