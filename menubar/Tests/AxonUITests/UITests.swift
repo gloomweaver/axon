@@ -1,6 +1,7 @@
 import AppKit
 import AxonDaemonCore
 import AxonEngine
+import Foundation
 import Testing
 
 @testable import AxonUI
@@ -21,6 +22,10 @@ import Testing
         }
         #expect(seen.count == Mood.allCases.count)
     }
+}
+@MainActor @Test func theMenuMentionsModelsOnlyWhenSomethingIsMissing() {
+    #expect(ModelsLine.text(ModelStore([], missing: true)) == nil)
+    #expect(ModelsLine.text(ModelStore(ModelSpec.list, missing: true))?.hasPrefix("Download the models (") == true)
 }
 /// The two ways to draw the glass have to look the same, in every state and halfway between.
 @Test(.enabled(if: GlassGPU.shared != nil)) func theGPUDrawsTheSameGlass() async throws {

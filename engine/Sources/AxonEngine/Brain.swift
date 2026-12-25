@@ -72,7 +72,7 @@ public struct Ollama: Brain {
             let (bytes, reply) = try await Self.session.bytes(for: r)
             let status = (reply as? HTTPURLResponse)?.statusCode ?? 0
             if status == 404, let name = body["model"] as? String {
-                throw AxonError("\(name) is not downloaded yet. \(ModelSpec.list.contains { $0.name == name } ? "Axon's menu shows the download." : "Run: ollama pull \(name)")")
+                throw AxonError("\(name) is not downloaded yet. \(ModelSpec.list.contains { $0.name == name } ? "Axon's settings show the download." : "Run: ollama pull \(name)")")
             }
             for try await line in bytes.lines {
                 let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? JSON

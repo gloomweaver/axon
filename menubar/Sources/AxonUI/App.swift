@@ -213,10 +213,11 @@ public struct MenuView: View {
     public init(model: Model, peek: @escaping (Bool) -> Void, reasoning: @escaping () -> Void) { self.model = model; self.peek = peek; self.reasoning = reasoning }
     static let targets = [(Mode.hostCurrent, "This screen"), (.hostVirtual, "Hidden display"), (.vmMacOS, "macOS sandbox"), (.vmLinux, "Linux sandbox")]
 
+    /// Only what is needed often. Everything else has its place in the settings window.
     public var body: some View {
         if !model.state.heard.isEmpty { Text(model.state.heard.prefix(80)) }
-        Text(model.state.last.prefix(80))
-        ModelsMenu(store: model.models, model: model)
+        if !model.state.last.isEmpty { Text(model.state.last.prefix(80)) }
+        ModelsLine(store: model.models) { model.settings.open(model, .models) }
         Divider()
         Picker("Run on", selection: Binding(get: { model.state.mode }, set: { m in Task { await model.engine.setTarget(m) } })) {
             ForEach(Self.targets, id: \.0) { Text($0.1).tag($0.0) }
@@ -238,12 +239,10 @@ public struct MenuView: View {
         }
         if model.shortcutTaken { Text("Another app already uses this shortcut. Choose another one.") }
         if let app = model.rival { Text("\(app) opens on this shortcut too.") }
-        Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         SkillsMenu(model: model)
         TriggersMenu(model: model)
-        Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         if model.state.speaking { Button("Stop speaking") { model.engine.hush() } }
-        Menu("Settings") {
+        Menu("Voice & Overlay") {
             ForEach(model.engine.settings.list.filter(\.inMenu)) { s in
                 let options = model.engine.settings.options(s)
                 if options.map(\.value) == ["on", "off"] {
@@ -255,13 +254,16 @@ public struct MenuView: View {
                 }
             }
         }
-        Button("Settings…") { model.settings.open(model) }.keyboardShortcut(",")
         Button("Play a demo of the overlay") { model.playDemo() }.disabled(model.engine.busy)
         Button("Change the wake phrase…") { model.wakePhrase.open(model.engine) }
         GazeMenu(gaze: model.gaze)
         Divider()
+        Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command]).disabled(!model.listens)
+        Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }.disabled(!model.listens)
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
-        Button("Quit Axon") { model.quit() }
+        Divider()
+        Button("Settings…") { model.settings.open(model) }.keyboardShortcut(",")
+        Button("Quit Axon") { model.quit() }.keyboardShortcut("q")
     }
 }
 
