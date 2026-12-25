@@ -84,7 +84,7 @@ final class Agent {
                 host.log("\(c.name) \(json(c.args))")
                 host.phase = .acting
                 var out: ToolOutput
-                do { out = try await act(c.name, c.args, tools) } catch {
+                do { out = try await act(c.name, c.args, tools, for: task) } catch {
                     try Task.checkCancellation()
                     out = ToolOutput("Error: \(error.localizedDescription)", isError: true)
                 }
@@ -134,6 +134,26 @@ final class Agent {
         return new.contains { seen.contains($0) || spelled($0) } ? nil : new.first
     }
 
+    /// A long number or an address in a text to type that nobody gave: it is neither in the request nor on a screen or in a result so far.
+    /// When a small model cannot read what it should copy, it makes something up that looks right.
+    static func madeUp(in text: String, known: String) -> String? {
+        func plain(_ s: String) -> String { s.lowercased().replacing(#"(?<=\d)[\s().,/–-]+(?=\d)"#, with: "") }
+        let known = plain(known), s = plain(text)
+        let found = (try? NSRegularExpression(pattern: #"[\w.+-]+@[\w-]+(\.[\w-]+)+|\d{6,}"#).matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }) ?? []
+        // Tomorrow's date is worked out, not made up.
+        func isNear(_ n: String) -> Bool {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.isLenient = false
+            return n.count == 8 && ["yyyyMMdd", "ddMMyyyy", "MMddyyyy"].contains { f.dateFormat = $0; return f.date(from: n).map { abs($0.timeIntervalSinceNow) < 400 * 86400 } ?? false }
+        }
+        return found.first { !known.contains($0) && !isNear($0) }
+    }
+    /// The same, unless the request wants something new.
+    static func invented(_ text: String, _ task: String, known: String, _ brain: Brain) async throws -> String? {
+        guard let n = madeUp(in: text, known: known + "\n" + task) else { return nil }
+        let ask = "A request to an agent: \"\(task)\"\nThe agent wants to type this: \"\(text.prefix(500))\"\n\(n) is neither in the request nor on the screen. Does the request ask the agent to think up such a thing, work it out, or write it from its own knowledge? When it should be copied, looked up or is the data of a real person, it does not. Reply YES or NO."
+        return try await brain.chat([Message(role: "user", content: ask)], tools: []).content.has(#"(?i)^\W*yes\b"#) ? nil : n
+    }
+
     /// Old trees are stale and large, so only the newest one stays in the prompt.
     private func window() -> [Message] {
         let recent = Array(history.suffix(40).drop { $0.role == "tool" })
@@ -160,11 +180,14 @@ final class Agent {
         return t.text
     }
 
-    private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
+    private func act(_ name: String, _ args: JSON, _ tools: [Tool], for task: String) async throws -> ToolOutput {
         guard let tool = tools.first(where: { $0.name == name }) else { return ToolOutput("There is no tool named \(name).", isError: true) }
         // Checked before asking, so a question never shows an incomplete action.
         let missing = (tool.schema["required"] as? [String] ?? []).filter { args[$0] == nil }
         if !missing.isEmpty { return ToolOutput("\(name) needs: \(missing.joined(separator: ", ")).", isError: true) }
+        if name == "type", let text = args["text"] as? String, let n = try await Self.invented(text, task, known: history.flatMap { [$0.role == "assistant" ? "" : $0.content, $0.tree ?? ""] }.joined(separator: "\n"), brain) {
+            return ToolOutput("Nothing was typed. \(n) is neither in the request nor on a screen you read, so it would be made up. Read it first, with get_ui_tree or by scrolling. If you cannot find it, stop and tell the user what is missing.", isError: true)
+        }
         let target = try await host.target()
         // A hotkey goes wherever the keyboard focus is, not to the app read last.
         var lands = app
