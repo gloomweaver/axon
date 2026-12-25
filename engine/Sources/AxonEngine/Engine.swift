@@ -58,6 +58,16 @@ public final class Engine: AgentHost {
     var phase = Status.thinking
 
     public let settings: Settings, voice: Voice
+    /// A wake phrase and the model that hears it. The id tells the listener that it changed.
+    struct Wake { let phrase: WakePhrase, head: WakeHead?, id = UUID() }
+    let store: WakeStore
+    var wake: Wake
+    /// While set, audio goes here instead of to the listener.
+    var tap: ((PCM) async -> Void)?
+    /// Speech to text for the setup of a phrase. Nil while nothing listens.
+    var speech: ((PCM, WakePhrase) async throws -> String)?
+    public var phrase: WakePhrase { wake.phrase }
+    public var hasOwnPhrase: Bool { wake.head != nil }
     public let triggers: TriggerStore
     /// Hears the sounds of the triggers. The microphone feeds it.
     public let sounds = SoundWatch()
@@ -111,9 +121,11 @@ public final class Engine: AgentHost {
     private var resultUntil = Date.distantPast, failed = false
 
     public init(
-        mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = makeBrain(), settings: Settings? = nil, speaker: Speaker? = nil,
+        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = makeBrain(), settings: Settings? = nil, speaker: Speaker? = nil,
         triggers: TriggerStore = TriggerStore(), open: @escaping Connect = Engine.connect
     ) {
+        let (phrase, head) = store.current
+        self.store = store; wake = Wake(phrase: phrase, head: head)
         let settings = settings ?? Settings()
         self.settings = settings; voice = Voice(speaker ?? SystemSpeaker(), settings)
         self.mode = mode; mac = sandbox; self.linux = linux; self.open = open; self.triggers = triggers
