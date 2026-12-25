@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import AxonUI
@@ -38,4 +38,21 @@ import Testing
 @MainActor @Test func linuxFramesSurviveTheTripThroughMacCoordinates() {
     let f = CGRect(x: 100, y: 60, width: 720, height: 998)
     #expect(LinuxWindows.toLinux(LinuxWindows.toMac(f)) == f)
+}
+/// Linux asks for the move or resize after the button is up again.
+@MainActor @Test func aLateAnswerStillMovesAndResizesTheWindow() {
+    let owner = LinuxWindows(), w = LinuxWindow(id: 1, owner: owner, popup: true, framed: false), start = NSRect(x: 200, y: 200, width: 300, height: 200)
+    func mouse(_ t: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, ago: Double = 0) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: t, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime - ago, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+    func drag(_ direction: Int, ago: Double = 0) -> NSRect {
+        w.setFrame(start, display: false)
+        w.surface.mouseDown(with: mouse(.leftMouseDown, 290, 10, ago: ago)); w.surface.mouseUp(with: mouse(.leftMouseUp, 250, 30, ago: ago))
+        w.surface.drag(direction)
+        return w.frame
+    }
+    #expect(drag(8) == NSRect(x: 160, y: 220, width: 300, height: 200))
+    #expect(drag(4) == NSRect(x: 200, y: 220, width: 260, height: 180)) // the bottom right corner
+    #expect(drag(8, ago: 5) == start) // too late to be this drag
 }

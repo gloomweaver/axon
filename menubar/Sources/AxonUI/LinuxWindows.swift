@@ -140,7 +140,9 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
 final class LinuxSurface: NSView {
     private var canvas: CGContext?
     private var shadowFor: CGSize?
-    private var dirty = false, held: Set<UInt16> = [], pressed: NSEvent?
+    private var dirty = false, held: Set<UInt16> = []
+    /// The last press of the mouse button. Linux may ask for a move or resize only after the button is up again.
+    private var pressed: (event: NSEvent, mouse: NSPoint, frame: NSRect, up: (mouse: NSPoint, at: TimeInterval)?)?
     private var resizing: (direction: Int, mouse: NSPoint, frame: NSRect)?
     private var linux: LinuxWindow? { window as? LinuxWindow }
 
@@ -203,11 +205,15 @@ final class LinuxSurface: NSView {
     override func mouseDown(with e: NSEvent) {
         NSApp.activate()
         if window?.canBecomeKey == true { window?.makeKeyAndOrderFront(nil); window?.makeFirstResponder(self) }
-        pressed = e
+        pressed = window.map { (e, $0.convertPoint(toScreen: e.locationInWindow), $0.frame, nil) }
         button(e, 1, true)
     }
     override func mouseDragged(with e: NSEvent) { if resizing != nil { resize() } else { move(e) } }
-    override func mouseUp(with e: NSEvent) { pressed = nil; resizing = nil; button(e, 1, false) }
+    override func mouseUp(with e: NSEvent) {
+        if resizing != nil { pressed = nil } else { pressed?.up = (window?.convertPoint(toScreen: e.locationInWindow) ?? .zero, e.timestamp) }
+        resizing = nil
+        button(e, 1, false)
+    }
     override func rightMouseDown(with e: NSEvent) { button(e, 3, true) }
     override func rightMouseDragged(with e: NSEvent) { move(e) }
     override func rightMouseUp(with e: NSEvent) { button(e, 3, false) }
@@ -222,23 +228,35 @@ final class LinuxSurface: NSView {
     }
     /// The app asks to be moved or resized when its own title bar or edge is dragged.
     func drag(_ direction: Int) {
-        guard let e = pressed, let w = window else { return }
-        if direction == 8 {
+        guard let p = pressed, let w = window else { return }
+        if let up = p.up {
             pressed = nil
-            w.performDrag(with: e)
-            button(e, 1, false) // the Mac keeps the mouse-up of a window drag
+            guard ProcessInfo.processInfo.systemUptime - up.at < 2 else { return }
+            if direction == 8 {
+                w.setFrameOrigin(NSPoint(x: p.frame.minX + up.mouse.x - p.mouse.x, y: p.frame.minY + up.mouse.y - p.mouse.y))
+            } else {
+                resize(direction, p.frame, from: p.mouse, to: up.mouse)
+            }
+        } else if direction == 8 {
+            pressed = nil
+            w.performDrag(with: p.event)
+            button(p.event, 1, false) // the Mac keeps the mouse-up of a window drag
         } else if (0...7).contains(direction) {
-            resizing = (direction, NSEvent.mouseLocation, w.frame)
+            resizing = (direction, p.mouse, p.frame)
+            resize()
         }
     }
     private func resize() {
-        guard let r = resizing, let w = window else { return }
-        let m = NSEvent.mouseLocation, dx = m.x - r.mouse.x, dy = m.y - r.mouse.y, small = w.contentMinSize
-        var f = r.frame
-        if [0, 6, 7].contains(r.direction) { let d = min(dx, f.width - max(small.width, 80)); f.origin.x += d; f.size.width -= d }
-        if [2, 3, 4].contains(r.direction) { f.size.width = max(f.width + dx, small.width, 80) }
-        if [0, 1, 2].contains(r.direction) { f.size.height = max(f.height + dy, small.height, 60) }
-        if [4, 5, 6].contains(r.direction) { let d = min(dy, f.height - max(small.height, 60)); f.origin.y += d; f.size.height -= d }
+        if let r = resizing { resize(r.direction, r.frame, from: r.mouse, to: NSEvent.mouseLocation) }
+    }
+    private func resize(_ direction: Int, _ frame: NSRect, from a: NSPoint, to b: NSPoint) {
+        guard let w = window else { return }
+        let dx = b.x - a.x, dy = b.y - a.y, small = w.contentMinSize
+        var f = frame
+        if [0, 6, 7].contains(direction) { let d = min(dx, f.width - max(small.width, 80)); f.origin.x += d; f.size.width -= d }
+        if [2, 3, 4].contains(direction) { f.size.width = max(f.width + dx, small.width, 80) }
+        if [0, 1, 2].contains(direction) { f.size.height = max(f.height + dy, small.height, 60) }
+        if [4, 5, 6].contains(direction) { let d = min(dy, f.height - max(small.height, 60)); f.origin.y += d; f.size.height -= d }
         w.setFrame(f, display: true)
     }
 
