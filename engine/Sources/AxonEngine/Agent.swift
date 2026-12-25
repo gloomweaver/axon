@@ -35,7 +35,7 @@ final class Agent {
         You are Axon, an agent that operates a \(mode == .vmLinux ? "Linux desktop" : "Mac") through tools. Current target: \(mode.rawValue).\(mode == .vmLinux ? " Shortcuts here use ctrl, not cmd." : "")
         Work in small steps: open_app, then click or type using ids from the screen you were just shown. Each action returns the new screen; use get_ui_tree to read it again or to read another app.
         One reply can hold several tool calls. When you already know the next steps, such as several buttons in a row, send them together.
-        Enter sums and other key presses with type and only text, such as {"text": "12*7="} in Calculator. Do not click number buttons. When a sum has a next part, such as "then divide", finish the first part with = before it: "7+5=/3=".
+        Enter sums and other key presses with type and only text, such as {"text": "12*7="} in Calculator. Do not click number buttons. A calculator does / and * before + and -, so for "add 7 and 5, then divide by 3" press = after the first part: "7+5=/3=".
         Before you say that something is done, check that the newest screen shows it. If it shows something else, correct it first.
         Ids come only from the newest screen. Never guess an id.
         Do the work in the app itself. Report only values you can read on the screen or in a tool result, never ones you worked out yourself.
@@ -52,7 +52,7 @@ final class Agent {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let name = Shortcut.appToOpen(task), let answer = try await open(name, task) { return answer }
         history.append(Message(role: "user", content: task))
-        var repeats = 0, silent = 0, last = "", doubted = false
+        var results: [String: Int] = [:], silent = 0, doubted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
@@ -85,11 +85,12 @@ final class Agent {
                 }
                 let isTree = c.name == "get_ui_tree" && !out.isError
                 let tree = isTree ? out.text : try await after(c.name, out)
-                history.append(Message(role: "tool", content: isTree ? "" : out.text, toolName: c.name, tree: tree))
-                let key = c.name + json(c.args) + out.text
-                repeats = key == last ? repeats + 1 : 0
-                last = key
-                if repeats >= 3 { return "I stopped because \(c.name) kept giving the same result." }
+                // The same action with the same screen after it, also with other actions in between, means the model is going in circles.
+                let times = results[c.name + json(c.args) + out.text + (tree ?? ""), default: 0] + 1
+                results[c.name + json(c.args) + out.text + (tree ?? "")] = times
+                let circling = times > 1 ? "You did this before, with the same result. If the task is done, say so. If not, do something else." : ""
+                history.append(Message(role: "tool", content: [isTree ? "" : out.text, circling].filter { !$0.isEmpty }.joined(separator: "\n"), toolName: c.name, tree: tree))
+                if times > 3 { return "I stopped because \(c.name) kept giving the same result." }
             }
         }
         return "I stopped after \(maxSteps) steps without finishing."
