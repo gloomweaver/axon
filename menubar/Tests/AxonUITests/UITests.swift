@@ -142,6 +142,17 @@ import Testing
     let b = Snapshot(status: .thinking, mode: .hostCurrent, last: "", muted: false, step: "Thinking…", gist: "I need Calculator for this sum")
     #expect(Pod.plan(a, mood: .thinking, top: Scene.top).map(\.rect) == Pod.plan(b, mood: .thinking, top: Scene.top).map(\.rect))
 }
+@Test func noticesAnAppThatOpensOnTheSameShortcut() {
+    let old = Rival.Window(id: 1, app: 10, size: CGSize(width: 800, height: 600)), panel = Rival.Window(id: 2, app: 20, size: CGSize(width: 600, height: 60))
+    let own = Rival.Window(id: 3, app: 1, size: CGSize(width: 330, height: 98)), tooltip = Rival.Window(id: 4, app: 10, size: CGSize(width: 90, height: 20))
+    #expect(Rival.newcomer([old], [old, own, tooltip], own: 1) == nil)
+    #expect(Rival.newcomer([old], [old, own, panel], own: 1) == 20)
+    var r = Rival()
+    #expect(r.saw("Notes") == nil && r.saw(nil) == nil && r.saw("Notes") == nil) // chance
+    #expect(r.saw("Notes") == "Notes")
+    var none = Rival()
+    #expect(none.saw(nil) == nil && none.saw(nil) == nil)
+}
 @Test func shortcutsAreReadByKeyPlace() {
     #expect(Shortcut("opt+cmd+a")?.text == "⌥⌘A" && Shortcut("Option + Space")?.text == "⌥Space")
     #expect(Shortcut("a") == nil && Shortcut("shift+a") == nil && Shortcut("off") == nil && Shortcut("cmd+a+b") == nil)

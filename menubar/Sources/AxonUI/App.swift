@@ -20,6 +20,9 @@ public final class Model: ObservableObject {
     @Published var notice = ""
     /// Another app already has the shortcut.
     @Published var shortcutTaken = false
+    /// The app that opens on the same shortcut, once that is certain.
+    @Published var rival: String?
+    private var watcher = Rival()
     /// The mouse is over a long answer, which then stays.
     var reading = false
     public let engine: Engine
@@ -83,12 +86,29 @@ public final class Model: ObservableObject {
         }
     }
     private func listen() {
-        shortcutTaken = !HotKeys.open(shortcut) { [weak self] in self?.typing.toggle() }
+        shortcutTaken = !HotKeys.open(shortcut) { [weak self] in self?.pressed() }
+        rival = nil; watcher = Rival()
         guard shortcutTaken, let s = Shortcut(shortcut)?.text else {
             notice = ""
             return
         }
-        let text = "\(s) already belongs to another app.\nChoose another shortcut in Axon's menu."
+        tell("\(s) already belongs to another app.\nChoose another shortcut in Axon's menu.")
+    }
+    private func pressed() {
+        typing.toggle()
+        guard typing, rival == nil else { return }
+        let before = Rival.windows(), keys = shortcut
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, keys == shortcut else { return }
+            let app = Rival.newcomer(before, Rival.windows(), own: getpid()).flatMap(Rival.name)
+            guard let app = watcher.saw(app), let s = Shortcut(keys)?.text else { return }
+            rival = app
+            while typing { try? await Task.sleep(for: .milliseconds(200)) } // the message needs the room of the text field
+            tell("\(s) opens \(app) too.\nYou can choose another shortcut in Axon's menu.")
+        }
+    }
+    private func tell(_ text: String) {
         notice = text
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
@@ -117,6 +137,7 @@ public struct MenuView: View {
             ForEach(Shortcut.choices + (Shortcut.choices.contains(model.shortcut) ? [] : [model.shortcut]), id: \.self) { Text(Shortcut($0)?.text ?? "None").tag($0) }
         }
         if model.shortcutTaken { Text("Another app already uses this shortcut. Choose another one.") }
+        if let app = model.rival { Text("\(app) opens on this shortcut too.") }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the cell", isOn: $model.logoVisible)
