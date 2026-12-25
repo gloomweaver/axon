@@ -110,11 +110,11 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
             return .text(try locked { try ax.click(id: id) })
         case "type":
             let text = try Self.string(args, "text"), enter = args["enter"] as? Bool ?? false
-            guard args["id"] != nil, !(args["id"] is NSNull) else { return .text(try locked { try ax.pressKeys(enter ? text + "\n" : text) }) }
+            guard args["id"] != nil, !(args["id"] is NSNull) else { return .text(try locked { try ax.pressKeys(enter ? text + "\n" : text, cancel: cancel) }) }
             let id = try Self.int(args, "id")
             return .text(
                 try locked {
-                    let typed = try ax.type(id: id, text: text, replace: args["replace"] as? Bool ?? false)
+                    let typed = try ax.type(id: id, text: text, replace: args["replace"] as? Bool ?? false, cancel: cancel)
                     return enter ? typed + " " + (try ax.pressReturn(in: id)) : typed
                 })
         case "type_focused":
