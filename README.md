@@ -21,6 +21,9 @@ Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report 
 
 **Command-Shift-Escape stops everything** at once and mutes the microphone.
 
+**Everyday requests skip the language model**, so they take about a second: "open Notes", "switch to Safari", "search YouTube
+for lofi", "turn the volume down", "mute", "pause", "play". Anything longer goes to the model.
+
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
 and end with "stop dictation", or press Option-Command-D.
 

@@ -124,6 +124,7 @@ public final class CuaDesktop: ToolClient {
         let named = args["app_name"] as? String
         switch name {
         case "run_shell": return try await own.call(name, args)
+        case "sound" where display != nil: return try await own.call(name, args) // the hidden display has the sound of this Mac
         case "open_app" where args["url"] != nil: throw AxonError("Open the browser without url, then type the address into its address field.")
         case "open_app": return try await openApp("\(args["name"] ?? "")")
         case "frontmost_app": let a = try app(nil); return ToolOutput(a.name, structured: ["name": a.name, "bundle_id": a.bundleID])
