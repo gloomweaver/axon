@@ -33,6 +33,9 @@ public struct Ollama: Brain {
             where e.code == .cannotConnectToHost
         { throw AxonError("Ollama is not running. Start it with: ollama serve") }
         let j = try? JSONSerialization.jsonObject(with: data) as? JSON
+        if (reply as? HTTPURLResponse)?.statusCode == 404, let name = body["model"] as? String {
+            throw AxonError("\(name) is not downloaded yet. \(ModelSpec.list.contains { $0.name == name } ? "Axon's menu shows the download." : "Run: ollama pull \(name)")")
+        }
         guard (reply as? HTTPURLResponse)?.statusCode == 200, let m = j?["message"] as? JSON else { throw AxonError("Ollama: \(j?["error"] as? String ?? "no answer")") }
         return m
     }

@@ -126,7 +126,7 @@ public final class Whisper: @unchecked Sendable {
 
     public static func start() async throws -> Whisper {
         let model = Config.modelFile("ggml-large-v3-turbo-q5_0.bin")
-        guard FileManager.default.fileExists(atPath: model.path) else { throw AxonError("The speech model is missing. Run: ./setup.sh") }
+        guard FileManager.default.fileExists(atPath: model.path) else { throw AxonError("The speech model is missing. Run: axon models download") }
         let port = try freePort()
         let w = Whisper(try Helper("whisper-server", ["-m", model.path, "--host", "127.0.0.1", "--port", "\(port)", "-l", "auto", "-nt"]), URL(string: "http://127.0.0.1:\(port)")!)
         for _ in 0..<150 {

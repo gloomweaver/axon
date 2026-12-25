@@ -33,10 +33,10 @@ func env(_ name: String, _ fallback: String) -> String {
 public enum Config {
     public static let state = URL(fileURLWithPath: env("AXON_STATE", NSHomeDirectory() + "/.axon"))
     public static let ollama = URL(string: env("AXON_OLLAMA", "http://127.0.0.1:11434"))!
-    public static let model = env("AXON_MODEL", "qwen3:8b")
+    public static let model = env("AXON_MODEL", ModelSpec.ollama(.thinking))
     /// Lets the model reason before each step. About 3 times slower, but without it qwen3:8b gets Calculator sums wrong.
     public static let think = env("AXON_THINK", "1") == "1"
-    public static let visionModel = env("AXON_VISION_MODEL", "qwen2.5vl:7b")
+    public static let visionModel = env("AXON_VISION_MODEL", ModelSpec.ollama(.seeing))
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// The VM is suspended after this long without a call. 0 turns that off.
     public static let idleSuspend = (Double(env("AXON_IDLE_MINUTES", "10")) ?? 10) * 60
@@ -60,7 +60,12 @@ public enum Config {
     }
     public static var daemon: URL { find("axon-daemon", "daemon/.build/release/axon-daemon") }
     public static var onnxRuntime: URL { find("libonnxruntime.dylib", "vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib") }
-    public static func modelFile(_ name: String) -> URL { find("models/\(name)", "models/\(name)") }
+    /// Where Axon keeps the files it downloads.
+    static let models = state.appendingPathComponent("models")
+    public static func modelFile(_ name: String) -> URL {
+        if let f = ModelSpec.list.first(where: { $0.name == name })?.place(in: models), FileManager.default.fileExists(atPath: f.path) { return f }
+        return find("models/\(name)", "models/\(name)")
+    }
     public static var controlSocket: String { state.appendingPathComponent("control.sock").path }
 }
 

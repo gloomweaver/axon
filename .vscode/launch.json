@@ -21,7 +21,7 @@
       "preLaunchTask": "build"
     },
     {
-      // Uses the models in models/ and the libraries in vendor/, so run setup.sh first.
+      // Needs the libraries in vendor/, so run setup.sh first.
       "name": "menu bar app",
       "type": "swift",
       "request": "launch",
