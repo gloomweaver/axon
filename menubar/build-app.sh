@@ -20,6 +20,7 @@ cp ../daemon/.build/release/axon-daemon "$res/"
 cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
 mkdir "$res/models"
 cp -c ../models/*.onnx ../models/*.bin "$res/models/"
+.build/release/axon-app --icon "$res/Axon.icns"
 cp ../LICENSE ../THIRD_PARTY_NOTICES.md "$res/"
 cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -28,6 +29,7 @@ cat > "$app/Contents/Info.plist" <<P
 <key>CFBundleIdentifier</key><string>dev.axon.app</string>
 <key>CFBundleName</key><string>Axon</string>
 <key>CFBundleExecutable</key><string>Axon</string>
+<key>CFBundleIconFile</key><string>Axon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.4.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>

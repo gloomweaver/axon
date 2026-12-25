@@ -1,22 +1,112 @@
-import Foundation
+import AppKit
+import AxonEngine
 import Testing
 
 @testable import AxonUI
 
-@Test func everyMoodIsDistinctWithoutMotion() {
-    // People who turn motion off must still be able to tell the states apart.
-    let looks = Mood.allCases.map { m -> String in
-        let p = Pose.at(m, 0, still: true); return "\(p.levels)|\(p.nucleus)|\(p.palette)"
+@Test func everyMoodHasItsOwnMenuBarIconWithoutColor() throws {
+    // The shape alone has to tell the states apart, on a light and on a dark menu bar.
+    for light in [true, false] {
+        var seen: Set<Data> = []
+        for m in Mood.allCases {
+            // macOS colors a template itself, so that one is always black.
+            let light = light || Icons.menuBar(m).isTemplate
+            let c = try #require(CGContext(data: nil, width: 44, height: 36, bitsPerComponent: 8, bytesPerRow: 44, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            c.setFillColor(gray: light ? 1 : 0, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: 44, height: 36))
+            c.translateBy(x: 0, y: 36); c.scaleBy(x: 2, y: -2)
+            Icons.draw(m, light: light, in: c)
+            let ink = Data(bytes: try #require(c.data), count: 44 * 36).map { abs(Int($0) - (light ? 255 : 0)) > 40 ? UInt8(1) : 0 }
+            seen.insert(Data(ink))
+        }
+        #expect(seen.count == Mood.allCases.count)
     }
-    #expect(Set(looks).count == Mood.allCases.count)
 }
-@Test func brightnessStaysInRange() {
-    for m in Mood.allCases {
-        for i in 0..<300 {
-            let p = Pose.at(m, Double(i) * 0.037)
-            for v in p.levels + [p.nucleus, p.glow, p.spark, p.signal, p.ring, p.burst] { #expect(v >= 0 && v <= 1.0001) }
+@Test func listeningDrawsLightsInAndActingSendsThemOut() {
+    let threads = Scene.spread.form.glass.body.threads
+    func way(_ m: Mood) -> Double {
+        let all = Scene.spread.lights(m, threads)
+        #expect(!all.isEmpty && all.allSatisfy { (0..<1).contains($0.shift) && $0.period > 1 })
+        return all.reduce(0) { $0 + hypot($1.position(0.9).x, $1.position(0.9).y) - hypot($1.position(0.1).x, $1.position(0.1).y) }
+    }
+    #expect(way(.listening) < 0)
+    #expect(way(.acting) > 0)
+    #expect(Scene.spread.lights(.stopped, threads).isEmpty)
+}
+@Test func theWebStaysBelowTheMenuBarAndInsideItsWindow() throws {
+    let wide = CGRect(x: -220, y: 50, width: 440, height: 210)
+    for s in [Scene.resting, .spread, .holding([Field.rect, wide.offsetBy(dx: 0, dy: 55)]), .holding([wide])] {
+        let p = try #require(s.form.picture(1, look: GlassLook()))
+        #expect(p.frame.minY >= 0 && p.frame.maxY < Scene.size.height && p.frame.width < Scene.size.width)
+    }
+}
+@Test func everyChangeFlowsWithoutAJump() {
+    let pod = CGRect(x: -100, y: 50, width: 200, height: 34), next = CGRect(x: -80, y: 97, width: 300, height: 34)
+    let all = [Scene.resting, .spread, .holding([Field.rect]), .holding([pod]), .holding([pod, next])].map(\.form)
+    for a in all {
+        for b in all where a != b {
+            var last = a
+            #expect(a.toward(b, 1) == b)
+            for i in 1...60 {
+                let f = a.toward(b, Double(i) / 60)
+                #expect(abs(f.spread - last.spread) < 0.12 && abs(f.cell.width - last.cell.width) < 12)
+                // Nothing appears or goes away at full size.
+                for k in 0..<max(f.panes.count, last.panes.count) {
+                    if k < f.panes.count, k < last.panes.count {
+                        #expect(abs(f.panes[k].rect.width - last.panes[k].rect.width) < 45)
+                    } else {
+                        #expect((k < f.panes.count ? f : last).panes[k].grown < 0.3)
+                    }
+                }
+                last = f
+            }
         }
     }
+}
+@Test func theDrawnGlassFollowsTheGlassSettings() throws {
+    // How much of the wallpaper the middle of the cell lets through.
+    func alpha(_ l: GlassLook) throws -> Int {
+        let i = try #require(Glass(cell: CGSize(width: 78, height: 34), look: l).image(CGRect(x: -50, y: 0, width: 100, height: 50), 1)), d = try #require(i.dataProvider?.data as Data?)
+        return Int(d[14 * i.bytesPerRow + 50 * 4 + 3])
+    }
+    let all = try [GlassLook(), GlassLook(tint: 0.5), GlassLook(tint: 1), GlassLook(solid: true)].map(alpha)
+    #expect(all == all.sorted() && Set(all).count == 4 && all[3] > 235)
+    #expect(GlassLook.tint(nil) == 0 && GlassLook.tint("x") == 0 && GlassLook.tint(7) == 1)
+}
+@Test func branchesGrowOutOfTheirTendril() {
+    let all = Scene.spread.form.glass.body.threads
+    for g in stride(from: 0.05, through: 1, by: 0.05) {
+        let now = all.compactMap { $0.grown(g) }
+        // Every branch that is there starts on glass that is there.
+        for t in now where !t.main { #expect(now.contains { o in o.points[0] != t.points[0] && o.points.contains { hypot($0.x - t.points[0].x, $0.y - t.points[0].y) < 3.1 } }) }
+    }
+}
+@Test func podsShowTheStepThenTheAnswer() {
+    var s = Snapshot(status: .acting, mode: .hostCurrent, last: "", muted: false, step: "2/5 · Pressing 7 in Calculator", gist: "Now the seven")
+    #expect(Pod.plan(s, mood: .acting, top: Scene.top).map(\.kind) == [.step, .gist])
+    s.step = "84"; s.gist = ""; s.request = "“12 times 7”"; s.done = true
+    let short = Pod.plan(s, mood: .idle, top: Scene.top)
+    #expect(short.map(\.kind) == [.request, .answer] && short.allSatisfy { !$0.long })
+    #expect(!short[0].rect.intersects(short[1].rect))
+    s.step = String(repeating: "A long answer. ", count: 60)
+    #expect(Pod.plan(s, mood: .idle, top: Scene.top)[1].long)
+    s.failed = true
+    #expect(Pod.plan(s, mood: .error, top: Scene.top)[1].kind == .failure)
+}
+@Test func theWebDoesNotMoveWithEveryWordOfTheReasoning() {
+    let a = Snapshot(status: .thinking, mode: .hostCurrent, last: "", muted: false, step: "Thinking…", gist: "I need")
+    let b = Snapshot(status: .thinking, mode: .hostCurrent, last: "", muted: false, step: "Thinking…", gist: "I need Calculator for this sum")
+    #expect(Pod.plan(a, mood: .thinking, top: Scene.top).map(\.rect) == Pod.plan(b, mood: .thinking, top: Scene.top).map(\.rect))
+}
+@Test func shortcutsAreReadByKeyPlace() {
+    #expect(Shortcut("opt+cmd+a")?.text == "⌥⌘A" && Shortcut("Option + Space")?.text == "⌥Space")
+    #expect(Shortcut("a") == nil && Shortcut("shift+a") == nil && Shortcut("off") == nil && Shortcut("cmd+a+b") == nil)
+    #expect(Shortcut.choices.dropLast().allSatisfy { Shortcut($0) != nil })
+}
+@MainActor @Test func theAppIconIsAFullIconFile() throws {
+    let f = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).icns")
+    defer { try? FileManager.default.removeItem(at: f) }
+    #expect(Preview.icon(to: f, sizes: [16, 32, 128]))
+    #expect(try #require(NSImage(contentsOf: f)).representations.count == 3)
 }
 @Test func vncSignInMatchesAKnownAnswer() {
     // DES with key "password" bit-reversed, checked against openssl des-ecb.
