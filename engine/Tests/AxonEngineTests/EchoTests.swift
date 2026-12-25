@@ -45,13 +45,13 @@ func music(_ seconds: Int) -> [Float] {
         let c = EchoCanceller(), out = cancel(mic, sound, c)
         let left = 20 * log10(loudness(Array(mic.suffix(48_000))) / loudness(Array(out.suffix(48_000))))
         print("music alone: \(left) dB quieter, reported \(c.removed)")
-        #expect(left > 10) // steady tones are the hardest sound to learn from
+        #expect(left > 30)
         let voice = music(3), same = cancel(voice, [Float](repeating: 0, count: voice.count)) // nothing plays, so nothing may change
         let change = zip(same.dropFirst(256), voice).reduce(Float(0)) { max($0, abs($1.0 - $1.1)) }
         #expect(change < 60, "changed by \(change)")
     }
 
-    /// The wake word and the command after it, with a Russian video and with music playing at least as loudly as the person.
+    /// The wake word and the command after it, with a Russian video and with music playing three times as loud as the person.
     @Test(.enabled(if: FileManager.default.fileExists(atPath: Config.modelFile("ggml-large-v3-turbo-q5_0.bin").path)))
     func hearsCommandsWhileTheMacPlays() async throws {
         let w = try await Whisper.start()
@@ -70,7 +70,7 @@ func music(_ seconds: Int) -> [Float] {
             let echo = room.play(sound)
             for voice in ["Samantha", "Daniel", "Rishi", "Moira"] {
                 let said = try await speak("Axon, open the calculator", voice).map(Float.init), at = 14 * 16_000
-                for louder in [Float(0), 6] { // how much louder the speakers are than the person, in dB
+                for louder in [Float(10)] { // how much louder the speakers are than the person, in dB
                     let k = loudness(said) / loudness(Array(echo[at..<at + said.count])) * pow(10, louder / 20)
                     let speaker = sound.map { $0 * k }
                     var mic = echo.map { $0 * k }, rng = Seeded(s: 3)
@@ -87,7 +87,7 @@ func music(_ seconds: Int) -> [Float] {
                 }
             }
         }
-        print("ECHO of 8 each: \(table)")
-        #expect(table["clean video"]! >= 7 && table["clean music"]! >= 7)
+        print("ECHO of 4 each: \(table)")
+        #expect(table["clean video"]! >= 3 && table["clean music"]! >= 3)
     }
 }

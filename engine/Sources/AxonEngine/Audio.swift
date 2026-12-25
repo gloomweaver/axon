@@ -129,10 +129,17 @@ public final class Microphone: @unchecked Sendable {
     private var pending: PCM = [], observer: NSObjectProtocol?
     private var out: AsyncThrowingStream<PCM, Error>.Continuation?
     private var room: RoomAudio?, listener: AudioObjectPropertyListenerBlock?
-    /// Why the Mac's own sound could not be removed, if so.
-    public private(set) var note: String?
+    private let opening = DispatchQueue(label: "axon.room.open")
+    /// Counts starts, so that a late result of an earlier one is ignored.
+    private var round = 0
+    /// Why the plain microphone does not work, if so.
+    private var problem: AxonError?
     private let access: (@escaping @Sendable (Bool) -> Void) -> Void
-    public init(access: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { AVCaptureDevice.requestAccess(for: .audio, completionHandler: $0) }) { self.access = access }
+    private let source: () -> RoomAudio.Source?
+    public init(
+        access: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { AVCaptureDevice.requestAccess(for: .audio, completionHandler: $0) },
+        source: @escaping () -> RoomAudio.Source? = { RoomAudio.defaultInput.map { .device($0) } }
+    ) { self.access = access; self.source = source }
 
     public func chunks() -> AsyncThrowingStream<PCM, Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(250)) { k in
@@ -143,21 +150,37 @@ public final class Microphone: @unchecked Sendable {
             }
         }
     }
-    /// The microphone without the Mac's own sound. If the system refuses, the plain microphone still works.
+    /// Listens at once with the plain microphone, and moves to the one without the Mac's own sound as soon as macOS
+    /// allows it. Starting that one waits while macOS asks the person, so it must not hold up the listening.
     private func start() {
-        if let device = RoomAudio.defaultInput {
+        watch()
+        startPlain()
+        round += 1
+        open(round, tries: 30)
+    }
+    private func open(_ mine: Int, tries: Int) {
+        guard let source = source() else { out?.finish(throwing: problem ?? AxonError("There is no microphone.")); return }
+        opening.async { [weak self] in
             let room = RoomAudio(), feed = EchoFeed()
             do {
-                try room.start(.device(device)) { [weak self] mic, speaker in
+                try room.start(source) { [weak self] mic, speaker in
                     let clean = feed.push(mic, speaker)
-                    self?.queue.async { self?.take(clean) }
+                    self?.queue.async { if self?.room === room { self?.take(clean) } }
                 }
-                self.room = room
-                watch()
+            } catch {
+                room.stop()
+                self?.queue.async { if let p = self?.problem { self?.out?.finish(throwing: p) } } // neither way works
+                self?.queue.asyncAfter(deadline: .now() + 10) { [weak self] in
+                    if let self, mine == self.round, tries > 1 { self.open(mine, tries: tries - 1) }
+                }
                 return
-            } catch { room.stop(); note = "The Mac's own sound is not removed: \(error.localizedDescription)" }
+            }
+            guard let self else { return room.stop() }
+            self.queue.async {
+                guard mine == self.round else { return room.stop() }
+                self.haltPlain(); self.room = room
+            }
         }
-        startPlain()
     }
     /// Starts again when another microphone becomes the default, such as when headphones are plugged in.
     private func watch() {
@@ -170,12 +193,17 @@ public final class Microphone: @unchecked Sendable {
     private static var input = AudioObjectPropertyAddress(
         mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     private func startPlain() {
-        let input = engine.inputNode, source = input.outputFormat(forBus: 0), format = format
-        guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: format) else { out?.finish(throwing: AxonError("There is no microphone.")); return }
-        input.installTap(onBus: 0, bufferSize: 2048, format: source) { [weak self] buffer, _ in
+        problem = nil
+        let input = engine.inputNode, format = format
+        guard input.outputFormat(forBus: 0).sampleRate > 0 else { problem = AxonError("There is no microphone."); return }
+        var converter: AVAudioConverter?
+        // The device's format can change at any time, so it is taken from the sound itself.
+        input.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
+            let source = buffer.format
+            if converter?.inputFormat != source { converter = AVAudioConverter(from: source, to: format) }
             guard let o = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Double(buffer.frameLength) * 16_000 / source.sampleRate) + 32) else { return }
             var used = false
-            converter.convert(to: o, error: nil) { _, status in
+            converter?.convert(to: o, error: nil) { _, status in
                 status.pointee = used ? .noDataNow : .haveData
                 defer { used = true }
                 return used ? nil : buffer
@@ -184,11 +212,11 @@ public final class Microphone: @unchecked Sendable {
             let samples = Array(UnsafeBufferPointer(start: p, count: Int(o.frameLength)))
             self?.queue.async { self?.take(samples) }
         }
-        do { try engine.start() } catch { out?.finish(throwing: AxonError("The microphone did not start: \(error.localizedDescription)")); return }
-        // Plugging in headphones stops the engine; start again on the new device.
+        do { try engine.start() } catch { problem = AxonError("The microphone did not start: \(error.localizedDescription)"); return }
+        // A changed format stops the engine; start it again.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             self?.queue.async {
-                guard let self else { return }; self.halt(); self.engine = AVAudioEngine(); self.start()
+                guard let self, self.room == nil, self.out != nil else { return }; self.haltPlain(); self.startPlain()
             }
         }
     }
@@ -198,11 +226,11 @@ public final class Microphone: @unchecked Sendable {
     }
     private func halt() {
         if let listener { AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &Self.input, queue, listener) }
-        listener = nil
+        listener = nil; round += 1
         if let room { room.stop(); self.room = nil; return }
         haltPlain()
     }
-    private func haltPlain() { if let observer { NotificationCenter.default.removeObserver(observer) }; observer = nil; engine.stop(); engine.inputNode.removeTap(onBus: 0) }
+    private func haltPlain() { if let observer { NotificationCenter.default.removeObserver(observer) }; observer = nil; engine.stop(); engine.inputNode.removeTap(onBus: 0); engine = AVAudioEngine() }
     private func stop() {
         queue.async {
             self.halt(); self.out = nil
