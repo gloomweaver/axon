@@ -65,7 +65,9 @@ struct SandboxTests {
     }
     @Test func fallsBackToTheMouse() async throws {
         try await g.launch()
+        let before = try await g.pointer()
         #expect(try await g.call("click", ["id": try id(try await g.tree(), "Mouse target")]).text.contains("with the mouse"))
+        #expect(try await g.pointer() == before) // the person's cursor went back
         try await until("the mouse click") { try await g.events().contains("mouseonly") }
     }
     @Test func opensAModalDialogWithoutHanging() async throws {

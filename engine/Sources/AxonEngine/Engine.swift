@@ -7,7 +7,12 @@ public enum Status: String, CaseIterable, Codable, Sendable {
 public struct Snapshot: Codable, Equatable, Sendable {
     public struct Question: Codable, Equatable, Sendable { public let id: String, text: String }
     public var status: Status, mode: Mode, question: Question?, last: String, heard: String, peek: String?, muted: Bool
-    public init(status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool) {
+    /// What Axon is doing and the gist of why. Empty when there is nothing to show.
+    public var step: String, gist: String
+    public init(
+        status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool, step: String = "", gist: String = ""
+    ) {
+        self.step = step; self.gist = gist
         self.status = status; self.mode = mode; self.question = question; self.last = last; self.heard = heard; self.peek = peek; self.muted = muted
     }
 }
@@ -53,6 +58,10 @@ public final class Engine: AgentHost {
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
+    /// The current or latest task, step by step, with the full reasoning. Only kept in memory.
+    public private(set) var trail: [Activity] = []
+    /// The result stays readable for a moment after the task.
+    private var resultUntil = Date.distantPast
 
     public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
         self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
@@ -77,8 +86,22 @@ public final class Engine: AgentHost {
     func log(_ line: String) { last = line; onLog(line) }
     public var busy: Bool { running != nil }
     public var snapshot: Snapshot {
-        Snapshot(status: status, mode: mode, question: question.map { .init(id: $0.id, text: $0.text) }, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted)
+        let now = current
+        return Snapshot(
+            status: status, mode: mode, question: question.map { .init(id: $0.id, text: $0.text) }, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted, step: now.step,
+            gist: now.gist)
     }
+    private var current: (step: String, gist: String) {
+        if question != nil { return ("", "") } // the question says it all
+        if running == nil, hearing == .listening { return ("Listening…", "") }
+        guard running != nil || Date() < resultUntil, let now = trail.last else { return ("", "") }
+        // The request stays up until the first thought.
+        if trail.count == 2, now.text == Activity.thinking, now.thought.isEmpty { return (trail[0].text, "") }
+        return (now.text, Activity.gist(now.thought))
+    }
+    func show(_ step: String) { trail.append(Activity(text: step)) }
+    func think(_ more: String) { if !trail.isEmpty { trail[trail.count - 1].thought += more } }
+    private func finish(_ result: String) { show(result); resultUntil = Date(timeIntervalSinceNow: 6) }
     private var status: Status {
         if question != nil { return .confirming }
         if running != nil { return phase }
@@ -131,12 +154,18 @@ public final class Engine: AgentHost {
     public func run(_ text: String) async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
+        trail = [Activity(text: "“\(text.trimmed)”")]
         let work = Task { try await perform(text) }
         running = work
         defer { running = nil; touch() }
-        do { return try await work.value } catch {
-            if work.isCancelled { return "Stopped." }
+        do {
+            let answer = try await work.value
+            finish(answer)
+            return answer
+        } catch {
+            if work.isCancelled { finish("Stopped"); return "Stopped." }
             fail(error)
+            finish(error.localizedDescription)
             throw error
         }
     }

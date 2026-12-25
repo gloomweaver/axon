@@ -15,6 +15,10 @@ protocol AgentHost: AnyObject {
     func callOwn(_ name: String, _ args: JSON) async throws -> ToolOutput
     func confirm(_ question: String) async throws -> Bool
     func log(_ line: String)
+    /// Starts a new line of what the person sees.
+    func show(_ step: String)
+    /// Adds reasoning to the current line, as the model writes it.
+    func think(_ more: String)
 }
 
 @MainActor
@@ -57,7 +61,8 @@ final class Agent {
             let target = try await host.target()
             let tools = try await target.listTools().filter { !Self.hidden.contains($0.name) } + host.ownTools()
             host.phase = .thinking
-            let reply = try await brain.chat([Message(role: "system", content: Self.system(host.mode))] + window(), tools: tools)
+            host.show(Activity.thinking)
+            let reply = try await brain.chat([Message(role: "system", content: Self.system(host.mode))] + window(), tools: tools) { [weak host] in host?.think($0) }
             if reply.calls.isEmpty, reply.content.trimmed.isEmpty {
                 // The model thought until its limit. The same request would end the same way, so change it.
                 silent += 1
@@ -124,6 +129,7 @@ final class Agent {
         var lands = app
         if name == "hotkey" || name == "type" && args["id"] == nil { lands = Self.app(try await target.call("frontmost_app", [:]).structured) }
 
+        host.show(Activity.describe(name, args, element: elements[elementID(args["id"])], app: lands))
         if let q = Gates.question(Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])), try await !host.confirm(q) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }

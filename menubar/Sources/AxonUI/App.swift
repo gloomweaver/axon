@@ -1,4 +1,5 @@
 import AppKit
+import AxonDaemonCore
 import AxonEngine
 import Carbon.HIToolbox
 import SwiftUI
@@ -10,6 +11,7 @@ public final class Model: ObservableObject {
     @Published public var since = Date.now
     var previous: Mood
     @Published public var logoVisible = true
+    @Published var trail: [Activity] = []
     public let engine: Engine
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
@@ -32,9 +34,13 @@ public final class Model: ObservableObject {
         }
         engine.onPeek = { [weak self] in self?.onPeek($0) }
         Task {
+            var working = false
             while !Task.isCancelled {
                 let next = engine.snapshot
                 if next != state { state = next }
+                if engine.trail != trail { trail = engine.trail }
+                if !engine.busy, working { Pointer.hide() }
+                working = engine.busy
                 if next.status != mood { previous = mood; since = .now; mood = next.status }
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -53,8 +59,8 @@ public final class Model: ObservableObject {
 
 public struct MenuView: View {
     @ObservedObject var model: Model
-    let peek: () -> Void
-    public init(model: Model, peek: @escaping () -> Void) { self.model = model; self.peek = peek }
+    let peek: () -> Void, reasoning: () -> Void
+    public init(model: Model, peek: @escaping () -> Void, reasoning: @escaping () -> Void) { self.model = model; self.peek = peek; self.reasoning = reasoning }
     static let targets = [(Mode.hostCurrent, "This screen"), (.hostVirtual, "Hidden display"), (.vmMacOS, "macOS sandbox"), (.vmLinux, "Linux sandbox")]
 
     public var body: some View {
@@ -65,6 +71,7 @@ public struct MenuView: View {
             ForEach(Self.targets, id: \.0) { Text($0.1).tag($0.0) }
         }.disabled(model.engine.busy)
         if model.state.peek != nil { Button("Peek at the sandbox", action: peek) }
+        Button("Show steps and reasoning", action: reasoning)
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the logo", isOn: $model.logoVisible)
@@ -77,7 +84,13 @@ public struct MenuView: View {
 struct Overlay: View {
     @ObservedObject var model: Model
     var body: some View {
-        Badge(NeuronView(mood: model.mood, from: model.previous, since: model.since, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+        VStack(spacing: 0) {
+            Badge(NeuronView(mood: model.mood, from: model.previous, since: model.since, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+            // The window keeps its size, so nothing jumps when the line comes and goes.
+            ZStack(alignment: .top) { if !model.state.step.isEmpty { StepLine(step: model.state.step, gist: model.state.gist).transition(.opacity) } }
+                .animation(.easeOut(duration: 0.2), value: model.state.step.isEmpty)
+                .frame(width: 460, height: 30, alignment: .top)
+        }
     }
 }
 
@@ -92,7 +105,7 @@ struct Ask: View {
                 Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
             }
         }
-        .padding(14).frame(width: 340).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(14).frame(width: 340).glass(in: .rect(cornerRadius: 20))
     }
 }
 
@@ -105,6 +118,7 @@ public final class Panels {
     private var asked: String?
     private var peek: NSPanel?
     private var client: VNCClient?
+    private var trail: NSPanel?
     private var watch: [Any] = []
 
     static func panel(_ level: NSWindow.Level, clickThrough: Bool) -> NSPanel {
@@ -138,7 +152,7 @@ public final class Panels {
         guard let s = NSScreen.screens.first else { return }
         let top = s.visibleFrame.maxY + 4 // the logo's own margin is transparent
         logo.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - logo.frame.width / 2, y: top))
-        ask.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - ask.frame.width / 2, y: top - logo.frame.height))
+        ask.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - ask.frame.width / 2, y: top - Badge.size.height))
     }
     private func show(_ q: Snapshot.Question?) {
         guard q?.id != asked else { return }
@@ -153,6 +167,22 @@ public final class Panels {
         ask.setContentSize(v.fittingSize)
         place()
         ask.orderFrontRegardless()
+    }
+
+    public func openTrail() {
+        let w =
+            trail
+            ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 440), styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
+        if trail == nil {
+            w.title = "Steps and reasoning"
+            w.level = .floating
+            w.hidesOnDeactivate = false
+            w.isReleasedWhenClosed = false
+            w.contentView = NSHostingView(rootView: TrailView(model: model))
+            if let s = NSScreen.main?.visibleFrame { w.setFrameTopLeftPoint(NSPoint(x: s.maxX - w.frame.width - 20, y: s.maxY - 20)) }
+        }
+        trail = w
+        w.orderFrontRegardless()
     }
 
     /// A small window above all others that shows the headless sandbox.

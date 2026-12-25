@@ -284,5 +284,6 @@ public struct NeuronView: View {
 public struct Badge: View {
     let neuron: NeuronView
     public init(_ n: NeuronView) { neuron = n }
-    public var body: some View { neuron.frame(width: 196, height: 84) }
+    public var body: some View { neuron.frame(width: Self.size.width, height: Self.size.height) }
+    static let size = CGSize(width: 196, height: 84)
 }
