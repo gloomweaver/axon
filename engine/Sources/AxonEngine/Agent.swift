@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 func json(_ o: JSON) -> String { (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "{}" }
@@ -28,6 +29,8 @@ final class Agent {
     private var history: [Message] = []
     private var screen: Screen?, feed = ScreenFeed()
     private var app: AppRef? { screen?.app }
+    /// Whether a password field was clicked last.
+    private var inPasswordField = false
     /// The newest screen is a web page, whose ids only the browser tools know.
     private var onPage = false
     /// Irreversible actions of this task whose effect the model has not seen yet.
@@ -71,9 +74,9 @@ final class Agent {
     static let asking = "I stopped because macOS is asking for a password or a permission. Please answer it yourself, then tell me to go on."
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; screen = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0 }
+    func forget() { history = []; screen = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0; inPasswordField = false }
     /// Forgets the latest task only. On another target its steps would look done.
-    func rewind() { history.removeLast(max(0, history.count - start)); screen = nil; feed.forget(); pressed = [:]; onPage = false }
+    func rewind() { history.removeLast(max(0, history.count - start)); screen = nil; feed.forget(); pressed = [:]; onPage = false; inPasswordField = false }
 
     /// Nil for tools that only read. Typed text stays out, since it can be a password.
     private static func describe(_ tool: String, _ args: JSON, _ e: Element?, _ app: AppRef?) -> String? {
@@ -93,6 +96,7 @@ final class Agent {
     func run(_ task: String, note: String? = nil, pressed skillButtons: [Element] = [], screen initialScreen: ToolOutput? = nil) async throws -> String {
         done = []; start = history.count
         _ = try await host.target() // a target that cannot start must not leave the task in the history
+        if self.private { Trace.cover() } // the model still sees it
         if skillButtons.isEmpty, initialScreen == nil, let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
         skillPressed = skillButtons.filter { $0.label.has(Gates.riskyLabel) }
         if let initialScreen, !initialScreen.isError { self.screen = Screen(initialScreen) }
@@ -138,6 +142,8 @@ final class Agent {
                 try Task.checkCancellation()
                 host.log(c.name == Pointed.replace.name ? c.name : "\(c.name) \(json(c.args))") // the person's own text stays out of the log
                 host.phase = .acting
+                noteAction(c)
+                let began = Date()
                 var out: ToolOutput
                 do { out = try await act(c.name, c.args, tools) } catch {
                     try Task.checkCancellation()
@@ -149,6 +155,7 @@ final class Agent {
                     return answer
                 }
                 let isTree = c.name == "get_ui_tree" && !out.isError
+                Trace.note(isTree ? .screen : out.isError ? .error : .result, isTree ? app?.name ?? "" : "\(c.name)\(out.isError ? " failed" : "")", out.text, took: -began.timeIntervalSinceNow)
                 let page = out.structured?["page"] as? String
                 let tree = page ?? out.screen?.text
                 // The same action with the same screen after it, also with other actions in between, means the model is going in circles.
@@ -168,7 +175,8 @@ final class Agent {
                     // Asking again although nothing changed means the model lost track, so it gets everything.
                     message.diff = feed.changes(to: s, full: tooOld() || isTree && feed.known.map { !s.differs(from: $0) } ?? false)
                 }
-                message.secret = app.map { $0.bundleID.has(Gates.passwordApps) } ?? false
+                message.secret = app.map { $0.bundleID.has(Gates.passwordApps) || $0.name.has(Gates.passwordApps) } ?? false
+                if message.secret { Trace.cover() }
                 history.append(message)
                 if ["click", "type", "hotkey", "open_app", "run_shell"].contains(c.name) {
                     acted = true
@@ -258,7 +266,9 @@ final class Agent {
         let stay = name == "click" || name == "type" && args["id"] != nil ? app?.name : nil
         let t = try await host.target().call("get_ui_tree", stay.map { ["app_name": $0] } ?? [:])
         if t.isError { throw AxonError(t.text) }
-        return Screen(t)
+        let s = Screen(t)
+        if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
+        return s
     }
 
     /// Acts, then watches the screen until it has changed and come to rest. No change by the deadline proves nothing.
@@ -292,11 +302,25 @@ final class Agent {
             }
             try await Task.sleep(for: .milliseconds(120))
         }
-        if let seen { screen = seen; out.screen = seen } else { out.text += "\n(the screen could not be read: \(problem))" }
+        if let seen {
+            screen = seen; out.screen = seen
+            Trace.note(.screen, seen.app?.name ?? "", seen.text)
+        } else { out.text += "\n(the screen could not be read: \(problem))" }
         if name == "open_app" { return (out, true) }
         out.text += changed ? "\naction_sent: true, verified: true" : "\naction_sent: true, verified: unknown (\(risky ? "no sign that it worked" : "no change seen"))"
         out.structured = (out.structured ?? [:]).merging(["action_sent": true, "verified": changed ? true : "unknown"]) { $1 }
         return (out, proven)
+    }
+
+    /// What the model does next, with the name of what it touches. A password on its way into its field is never recorded.
+    private func noteAction(_ c: ToolCall) {
+        let e = screen?.elements[elementID(c.args["id"])]
+        var args = c.args
+        if c.name == "click" { inPasswordField = e?.role == "SecureTextField" }
+        if c.name == "type", let text = c.args["text"] as? String, e?.role == "SecureTextField" || e == nil && (inPasswordField || !host.mode.isVM && IsSecureEventInputEnabled()) {
+            Trace.secret(text); args["text"] = "•••"
+        }
+        Trace.note(.action, "\(c.name)\(e.map { " \($0.role) \"\($0.label)\"" } ?? "")\(e != nil && app != nil ? " in \(app!.name)" : "")", json(args))
     }
 
     private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
@@ -384,6 +408,7 @@ final class Agent {
         if out.isError, step != nil, name != "run_shell" { done.removeLast() }
         if name == "get_ui_tree", !out.isError {
             let s = Screen(out)
+            if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
             screen = s
             out.screen = s
         }

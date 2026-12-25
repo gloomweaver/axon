@@ -62,12 +62,12 @@ public struct Ollama: Brain {
     private static var options: JSON { ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] }
     public init(model: String? = nil) { self.fixedModel = model }
 
-    /// With onThought the answer comes in pieces, and the reasoning is passed on at once.
-    private func post(_ body: JSON, onThought: (@MainActor (String) -> Void)? = nil) async throws -> JSON {
+    /// The message (with streamed content/thinking/tool_calls merged), and the final reply chunk around it.
+    private func post(_ body: JSON, onThought: (@MainActor (String) -> Void)? = nil) async throws -> (JSON, JSON) {
         var r = URLRequest(url: url.appendingPathComponent("api/chat"))
         r.httpMethod = "POST"
         r.httpBody = try JSONSerialization.data(withJSONObject: body.merging(["stream": onThought != nil, "keep_alive": "15m"]) { a, _ in a })
-        var all: JSON?, content = "", calls: [JSON] = []
+        var all: JSON?, last: JSON = [:], content = "", thinking = "", calls: [JSON] = []
         do {
             let (bytes, reply) = try await Self.session.bytes(for: r)
             let status = (reply as? HTTPURLResponse)?.statusCode ?? 0
@@ -76,19 +76,24 @@ public struct Ollama: Brain {
             }
             for try await line in bytes.lines {
                 let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? JSON
+                if let j { last = j }
                 let m = try Self.message(j, status)
-                if m.isEmpty { return [:] }
+                if m.isEmpty { return ([:], [:]) }
                 all = m
                 content += m["content"] as? String ?? ""
                 calls += m["tool_calls"] as? [JSON] ?? []
-                if let t = m["thinking"] as? String, !t.isEmpty { await onThought?(t) }
+                if let t = m["thinking"] as? String, !t.isEmpty {
+                    thinking += t
+                    await onThought?(t)
+                }
             }
         } catch let e as URLError where e.code == .cancelled { throw CancellationError() } catch let e as URLError where e.code == .cannotConnectToHost {
             throw AxonError("Axon can't reach its language model. Open Ollama, then try again.")
         }
         guard var m = all else { throw AxonError("Ollama: no answer") }
         m["content"] = content; m["tool_calls"] = calls
-        return m
+        if !thinking.isEmpty { m["thinking"] = thinking }
+        return (m, last)
     }
     /// Now and then a model writes a tool call that Ollama cannot read. That counts as no answer, so the model is asked again and the task goes on.
     static func message(_ j: JSON?, _ status: Int) throws -> JSON {
@@ -105,16 +110,26 @@ public struct Ollama: Brain {
     }
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await chat(messages, tools: tools) { _ in } }
     public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
+        let name = ModelRecord.load().model(fixedModel ?? Config.model, for: .thinking), asked = Date()
         let request: JSON = [
-            "model": ModelRecord.load().model(fixedModel ?? Config.model, for: .thinking), "messages": messages.map(Self.encode), "think": think ?? Config.think, "options": Self.options,
+            "model": name, "messages": messages.map(Self.encode), "think": think ?? Config.think, "options": Self.options,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ]
-        let m = try await post(request, onThought: onThought)
+        let (m, j) = try await post(request, onThought: onThought)
         let calls = (m["tool_calls"] as? [JSON] ?? []).compactMap { $0["function"] as? JSON }.map { ToolCall($0["name"] as? String ?? "", $0["arguments"] as? JSON ?? [:]) }
-        return Message(role: "assistant", content: m["content"] as? String ?? "", calls: calls)
+        let content = m["content"] as? String ?? ""
+        if let t = m["thinking"] as? String, !t.isEmpty { Trace.note(.thinking, name, t) }
+        Trace.note(
+            .model, "\(name), \(j["prompt_eval_count"] ?? "?") tokens in, \(j["eval_count"] ?? "?") out", ([content] + calls.map { "\($0.name) \(json($0.args))" }).filter { !$0.isEmpty }.joined(separator: "\n"),
+            took: -asked.timeIntervalSinceNow)
+        return Message(role: "assistant", content: content, calls: calls)
     }
     public func look(_ image: String, _ question: String) async throws -> String {
+        let name = ModelRecord.load().model(Config.visionModel, for: .seeing), asked = Date()
         // With another context size than in chat, Ollama would load the same model again.
-        try await post(["model": ModelRecord.load().model(Config.visionModel, for: .seeing), "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
+        let (m, _) = try await post(["model": name, "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])
+        let seen = m["content"] as? String ?? ""
+        Trace.note(.model, "\(name), looking at a picture", seen, took: -asked.timeIntervalSinceNow)
+        return seen
     }
 }

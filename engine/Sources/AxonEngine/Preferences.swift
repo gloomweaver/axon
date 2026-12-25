@@ -6,6 +6,8 @@ public enum Preference: String, CaseIterable, Sendable {
     case visionModel = "VisionModel"
     case think = "Think"
     case idleMinutes = "IdleMinutes"
+    /// Whether requests are recorded for the Debug page.
+    case trace = "Trace"
 
     var variable: String {
         switch self {
@@ -13,6 +15,7 @@ public enum Preference: String, CaseIterable, Sendable {
         case .visionModel: "AXON_VISION_MODEL"
         case .think: "AXON_THINK"
         case .idleMinutes: "AXON_IDLE_MINUTES"
+        case .trace: "AXON_TRACE"
         }
     }
     private static let app = "dev.axon.app"

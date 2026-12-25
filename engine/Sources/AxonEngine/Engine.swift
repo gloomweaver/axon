@@ -67,6 +67,7 @@ public final class Engine: AgentHost {
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, onMute: (Bool) -> Void = { _ in }, hearing: Status?
     var phase = Status.thinking
 
+<<<<<<< HEAD
     public let settings: Settings, voice: Voice
     /// A wake phrase and the model that hears it. The id tells the listener that it changed.
     struct Wake { let phrase: WakePhrase, head: WakeHead?, id = UUID() }
@@ -93,6 +94,10 @@ public final class Engine: AgentHost {
     private(set) var aloud = false
     /// The request has read something aloud already.
     private var hasRead = false
+=======
+    /// Where requests are recorded. Nil records nothing.
+    public var traces: TraceStore?
+>>>>>>> cf0e3a9 (feat: record every request and show it on a Debug page)
 
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
@@ -346,8 +351,8 @@ public final class Engine: AgentHost {
     /// Runs one request in the person's own words and returns the answer. `aloud` also speaks the answer, unless the person
     /// switched that off. A request that ends in "read it aloud" is read in any case.
     @discardableResult
-    public func run(_ text: String, aloud: Bool = false, seen: Task<Pointed?, Never>? = nil) async throws -> String { try await run(text, aloud: aloud, bySound: false, seen: seen) }
-    func run(_ text: String, aloud: Bool = false, bySound: Bool, seen: Task<Pointed?, Never>? = nil) async throws -> String {
+    public func run(_ text: String, spoken: Bool = false, aloud: Bool = false, seen: Task<Pointed?, Never>? = nil) async throws -> String { try await run(text, spoken: spoken || aloud, aloud: aloud, bySound: false, seen: seen) }
+    func run(_ text: String, spoken: Bool = false, aloud: Bool = false, bySound: Bool, seen: Task<Pointed?, Never>? = nil) async throws -> String {
         if let change = settings.hear(text) {
             let said = change()
             log(said)
@@ -362,10 +367,10 @@ public final class Engine: AgentHost {
         if !bySound { lastTask = text }
         self.bySound = bySound
         defer { self.bySound = false }
-        return try await run(Intent.parse(text, profile: profiles.find), aloud: aloud, raw: text, seen: seen)
+        return try await run(Intent.parse(text, profile: profiles.find), spoken: spoken || aloud, aloud: aloud, raw: text, seen: seen)
     }
     /// The note goes in front of the answer.
-    func run(_ intent: Intent, aloud: Bool = false, note: String = "", raw: String? = nil, seen: Task<Pointed?, Never>? = nil) async throws -> String {
+    func run(_ intent: Intent, spoken: Bool = false, aloud: Bool = false, note: String = "", raw: String? = nil, seen: Task<Pointed?, Never>? = nil) async throws -> String {
         await visitors.yield()
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         voice.stop()
@@ -375,7 +380,8 @@ public final class Engine: AgentHost {
         trail = [Activity(text: "“\(intent.task.trimmed)”")]
         cachedGist = ""
         trailVersion += 1
-        let work = Task { try await perform(intent, note, raw: raw ?? intent.task, seen: seen) }
+        let recorded = raw ?? intent.task
+        let work = Task { try await Trace.record(recorded, spoken: spoken || aloud, in: traces) { try await perform(intent, note, raw: recorded, seen: seen) } }
         running = work
         defer { running = nil; touch() }
         do {
@@ -438,6 +444,9 @@ public final class Engine: AgentHost {
         if recording != nil, let answer = try await skillAnswer(raw) { log(answer); return answer }
         if let p = intent.profile { try await setProfile(p) } else if let m = intent.mode { await use(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
+        Trace.note(
+            .route, "Step by step, with \(ModelRecord.load().model(Config.model, for: .thinking))",
+            "On \(mode.rawValue), \(intent.mode == nil ? "which was chosen before" : "which the request names"). Thinking is \(Config.think ? "on" : "off").")
         if intent.task.isEmpty { return "Now using \(profileName.map { "the \($0) profile" } ?? mode.rawValue)." }
         if !note.isEmpty { log(note) }
         let body = if let a = try await skillAnswer(intent.task) { a } else { try await agent.run(intent.task, note: pointed?.note(mode)) }
@@ -479,6 +488,11 @@ public final class Engine: AgentHost {
     func confirm(_ text: String) async throws -> Bool {
         // What Axon says must not be heard as the answer, so it finishes first, and nothing is said while a question is open.
         try await voice.quiet()
+        let asked = Date(), yes = try await wait(for: text)
+        Trace.note(.question, yes ? "Allowed" : "Not allowed", text, took: -asked.timeIntervalSinceNow)
+        return yes
+    }
+    private func wait(for text: String) async throws -> Bool {
         let visitor = visitors.asking, text = text + (visitor.map { " (asked by \($0))" } ?? "")
         if let ask { return try await ask(text) }
         let id = UUID().uuidString
