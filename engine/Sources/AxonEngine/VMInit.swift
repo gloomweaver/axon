@@ -52,6 +52,18 @@ public enum VMInit {
         """#
     }
 
+    /// For the browser of a profile. The signature is checked, because Google offers no fixed version to compare with.
+    static let chrome = #"""
+        set -euo pipefail
+        cd /tmp
+        curl -fsSL -o chrome.dmg https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg
+        hdiutil attach -nobrowse -quiet -mountpoint /tmp/chrome chrome.dmg
+        codesign --verify --deep -R '=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"' "/tmp/chrome/Google Chrome.app"
+        cp -R "/tmp/chrome/Google Chrome.app" /Applications/
+        hdiutil detach -quiet /tmp/chrome
+        rm chrome.dmg
+        """#
+
     /// Copies the current daemon into a running VM and starts it there.
     public static func deploy(_ tart: Tart, _ vm: String, port: Int = VMConfig().port) async throws {
         let bin = try Data(contentsOf: Config.daemon)
@@ -84,6 +96,8 @@ public enum VMInit {
         try await tart.waitForGuest(draft)
         try await deploy(tart, draft, port: vm.port)
         try await tart.guest(draft, "for i in {1..60}; do curl -sf http://127.0.0.1:\(vm.port)/health | grep -q '\"accessibility\":true' && exit 0; sleep 1; done; cat /tmp/axon-daemon.log; exit 1")
+        log("Installing Chrome")
+        try await tart.guest(draft, "bash", input: Data(chrome.utf8))
         log("Shutting down cleanly")
         try await tart.shutDown(draft, "sudo shutdown -h now")
         try await tart.remove(vm.base)

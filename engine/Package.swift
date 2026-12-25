@@ -11,7 +11,7 @@ let package = Package(
         .target(name: "COrt", exclude: ["LICENSE.onnxruntime"]),
         .target(
             name: "AxonEngine", dependencies: ["COrt", .product(name: "AxonDaemonCore", package: "daemon")],
-            resources: [.copy("Resources/languages")], swiftSettings: v5),
+            resources: [.copy("Resources/languages"), .embedInCode("Resources/distill.js")], swiftSettings: v5),
         .executableTarget(name: "axon", dependencies: ["AxonEngine"], swiftSettings: v5),
         // Makes training data for the wake word. Only wakeword/train.py uses its output.
         .executableTarget(name: "axon-features", dependencies: ["AxonEngine"], swiftSettings: v5),
