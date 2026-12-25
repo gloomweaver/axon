@@ -155,6 +155,69 @@ struct EngineTests {
         #expect(try await run.value == "done")
         #expect(r.target.calls == ["run_shell {\"cmd\":\"ls\"}"])
     }
+    @Test func theStepsSayWhatHappensInPlainWords() async throws {
+        let r = rig([.call("get_ui_tree", [:]), .call("click", ["id": 2]), .call("run_shell", ["cmd": "ls"]), .say("All done.")])
+        var asking: Snapshot?
+        r.engine.ask = { [unowned r] _ in
+            asking = r.engine.snapshot; return true
+        }
+        try await r.engine.run("make it bold")
+        #expect(r.engine.trail.map(\.text).filter { $0 != Activity.thinking } == ["“make it bold”", "Reading the screen", "Pressing Bold in Notes", "Running ls", "All done."])
+        #expect(asking?.step == "Running ls")
+        #expect(r.engine.snapshot.step == "All done.") // stays up for a moment
+    }
+    @Test func reasoningIsKeptInFullAndShownAsAGist() async throws {
+        struct Thinker: Brain {
+            func chat(_: [Message], tools _: [Tool]) async throws -> Message { Message(role: "assistant", content: "84") }
+            func chat(_ m: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
+                for t in ["Okay, 12 times 7", " needs Calculator. Then"] { await onThought(t) }
+                try await Task.sleep(for: .milliseconds(100))
+                return try await chat(m, tools: tools)
+            }
+            func look(_: String, _: String) async throws -> String { "" }
+        }
+        let e = Engine(sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Thinker()) { _, _ in FakeTarget() }
+        let run = Task { try await e.run("12 times 7") }
+        try await until { e.snapshot.gist == "12 times 7 needs Calculator" }
+        #expect(e.snapshot.step == Activity.thinking)
+        #expect(try await run.value == "84")
+        #expect(e.trail[1].thought == "Okay, 12 times 7 needs Calculator. Then")
+    }
+    @Test func typedRequestsTakeTheSamePathAsSpokenOnes() async throws {
+        let r = rig([.call("run_shell", ["cmd": "ls"]), .say("done")])
+        #expect(r.engine.take("list my files"))
+        try await until { r.engine.snapshot.question != nil } // the same confirmation as for speech
+        #expect(!r.engine.take("open Notes")) // a running task can only be stopped
+        #expect(r.engine.take("Stop."))
+        try await until { !r.engine.busy }
+        #expect(r.target.calls.isEmpty && r.engine.snapshot.step == "Stopped" && r.engine.snapshot.done)
+    }
+    @Test func theTextFieldOpensByVoice() {
+        let r = rig([])
+        var opened = 0
+        r.engine.onType = { opened += 1 }
+        for t in ["Let me type.", "please let me type", "I'll type", "open the text field", "Дай мне напечатать", "открой поле ввода"] { #expect(r.engine.take(t)) }
+        #expect(opened == 6 && !r.engine.busy)
+        for t in ["type hello in Notes", "open the text file", "let me type hello"] { #expect(!Intent.wantsToType(t)) }
+    }
+    @Test func theResultSaysWhetherItWorkedAndCanBeClosed() async throws {
+        let r = rig([.say("All done.")])
+        try await r.engine.run("make it bold")
+        let s = r.engine.snapshot
+        #expect(s.done && !s.failed && s.request == "“make it bold”")
+        r.engine.dismissResult()
+        #expect(r.engine.snapshot.step.isEmpty)
+    }
+    @Test func actionsPlannedTogetherAreCounted() async throws {
+        #expect(Activity.describe("open_app", ["name": "Calculator"], element: nil, app: nil) == "Opening Calculator")
+    }
+    @Test func aPasswordIsNeverShown() {
+        let s = Activity.describe("type", ["id": 1, "text": "hunter2"], element: Element(role: "SecureTextField", label: "Password"), app: AppRef(name: "Safari", bundleID: ""))
+        #expect(s == "Typing a password in Safari")
+        #expect(Activity.describe("hotkey", ["keys": "cmd+shift+k"], element: nil, app: nil) == "Pressing ⌘⇧K")
+        #expect(Activity.gist("The value is 12.5 now") == "")
+        #expect(Activity.gist("So, the value is 12.5 now. I sho") == "The value is 12.5 now")
+    }
     @Test func dictationSkipsTheModelAndUsesThisScreenEvenWhileAVMIsTheTarget() async throws {
         let r = rig([], .vmMacOS)
         try await r.engine.dictate("hello\nworld")

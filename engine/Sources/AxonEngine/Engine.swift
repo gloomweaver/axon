@@ -5,9 +5,21 @@ public enum Status: String, CaseIterable, Codable, Sendable {
     case idle, listening, dictating, thinking, acting, confirming, stopped, error
 }
 public struct Snapshot: Codable, Equatable, Sendable {
-    public struct Question: Codable, Equatable, Sendable { public let id: String, text: String }
+    public struct Question: Codable, Equatable, Sendable {
+        public let id: String, text: String
+        public init(id: String, text: String) { self.id = id; self.text = text }
+    }
     public var status: Status, mode: Mode, question: Question?, last: String, heard: String, peek: String?, muted: Bool
-    public init(status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool) {
+    /// What Axon is doing and the gist of why. Empty when there is nothing to show.
+    public var step: String, gist: String
+    /// The task is over and `step` holds its answer, or what went wrong.
+    public var done = false, failed = false
+    /// The request in the person's own words, for as long as there is a step.
+    public var request = ""
+    public init(
+        status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool, step: String = "", gist: String = ""
+    ) {
+        self.step = step; self.gist = gist
         self.status = status; self.mode = mode; self.question = question; self.last = last; self.heard = heard; self.peek = peek; self.muted = muted
     }
 }
@@ -35,6 +47,8 @@ public final class Engine: AgentHost {
     public var ask: ((String) async throws -> Bool)?
     public var onLog: (String) -> Void = { _ in }
     public var onPeek: (Bool) -> Void = { _ in }
+    /// The person asked for the text field by voice.
+    public var onType: () -> Void = {}
     /// Set by the voice pipeline.
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, hearing: Status?
     var phase = Status.thinking
@@ -53,6 +67,10 @@ public final class Engine: AgentHost {
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
+    /// The current or latest task, step by step, with the full reasoning. Only kept in memory.
+    public private(set) var trail: [Activity] = []
+    /// The result stays readable for a moment after the task.
+    private var resultUntil = Date.distantPast, failed = false
 
     public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
         self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
@@ -64,7 +82,7 @@ public final class Engine: AgentHost {
         switch mode {
         case .hostCurrent:
             // Without this the model could open apps but not see them, and would look for a way around.
-            guard Accessibility.trusted else { throw AxonError("Axon needs the Accessibility permission. Switch it on in System Settings, Privacy & Security, Accessibility.") }
+            guard Accessibility.trusted else { throw AxonError(Self.missingPermission) }
             return LocalTools(highlight: true)
         case .vmMacOS, .vmLinux: return try await sandbox.connect()
         case .hostVirtual:
@@ -77,8 +95,36 @@ public final class Engine: AgentHost {
     func log(_ line: String) { last = line; onLog(line) }
     public var busy: Bool { running != nil }
     public var snapshot: Snapshot {
-        Snapshot(status: status, mode: mode, question: question.map { .init(id: $0.id, text: $0.text) }, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted)
+        let now = current
+        var s = Snapshot(
+            status: status, mode: mode, question: question.map { .init(id: $0.id, text: $0.text) }, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted, step: now.step,
+            gist: now.gist)
+        s.done = running == nil && !now.step.isEmpty && now.step != Self.listening
+        s.failed = s.done && failed
+        if !now.step.isEmpty, now.step != Self.listening { s.request = trail.first?.text ?? "" }
+        return s
     }
+    /// Words that belong together stay on one line.
+    public static var missingPermission: String {
+        "Axon can't control this Mac yet. In System Settings, turn it on under \(Accessibility.permission.replacingOccurrences(of: " ", with: "\u{a0}")). If it's already on, remove it from the list and add it again."
+    }
+    /// The step while Axon listens and nothing runs.
+    public static let listening = "Listening…"
+    private var current: (step: String, gist: String) {
+        if question != nil { return ("", "") } // the question says it all
+        if running == nil, hearing == .listening { return (Self.listening, "") }
+        guard running != nil || Date() < resultUntil, let now = trail.last else { return ("", "") }
+        // The request stays up until the first thought.
+        if trail.count == 2, now.text == Activity.thinking, now.thought.isEmpty { return (trail[0].text, "") }
+        return (now.text, Activity.gist(now.thought))
+    }
+    func show(_ step: String) { trail.append(Activity(text: step)) }
+    func think(_ more: String) { if !trail.isEmpty { trail[trail.count - 1].thought += more } }
+    /// Long answers stay up longer.
+    private func finish(_ result: String, failed: Bool = false) { show(result); self.failed = failed; resultUntil = Date(timeIntervalSinceNow: min(60, 6 + Double(result.count) / 15)) }
+    /// Keeps the result up while the person reads it.
+    public func keepResult() { if running == nil, Date() < resultUntil { resultUntil = max(resultUntil, Date(timeIntervalSinceNow: 4)) } }
+    public func dismissResult() { resultUntil = .distantPast; errorUntil = .distantPast }
     private var status: Status {
         if question != nil { return .confirming }
         if running != nil { return phase }
@@ -126,17 +172,38 @@ public final class Engine: AgentHost {
         }
     }
 
+    /// Takes a request the same way whether it was spoken or typed. A running task can only be stopped. Returns false when nothing came of the words.
+    @discardableResult
+    public func take(_ text: String, then: @escaping @MainActor () async -> Void = {}) -> Bool {
+        if busy {
+            guard text.has(#"(?i)^\W*(stop|cancel|abort|halt|стоп|отмена)\W*$"#) else { return false }
+            cancel(); return true
+        }
+        if Intent.wantsToType(text) { onType(); return true }
+        // Not awaited, so that "Axon, stop" is still heard while the task runs.
+        Task {
+            _ = try? await run(text); await then()
+        }
+        return true
+    }
+
     /// Runs one request in the person's own words and returns the answer.
     @discardableResult
     public func run(_ text: String) async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
+        trail = [Activity(text: "“\(text.trimmed)”")]
         let work = Task { try await perform(text) }
         running = work
         defer { running = nil; touch() }
-        do { return try await work.value } catch {
-            if work.isCancelled { return "Stopped." }
+        do {
+            let answer = try await work.value
+            finish(answer)
+            return answer
+        } catch {
+            if work.isCancelled { finish("Stopped"); return "Stopped." }
             fail(error)
+            finish(error.localizedDescription, failed: true)
             throw error
         }
     }

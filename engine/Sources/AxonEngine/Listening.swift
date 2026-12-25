@@ -148,8 +148,8 @@ public final class Whisper: @unchecked Sendable {
 
     /// Teaches whisper how the name is spelled. App names here make it hear the name in noise.
     static let prompt = "Axon."
-    /// The languages this Mac is set up for, in whisper's codes.
-    static let languages: Set<String> = {
+    /// The languages this Mac is set up for, in whisper's codes. macOS ends an app that reads its keyboards off the main thread.
+    @MainActor static let languages: Set<String> = {
         let sources = TISCreateInputSourceList([kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout as String] as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] ?? []
         let typed = sources.compactMap { s in
             TISGetInputSourceProperty(s, kTISPropertyInputSourceLanguages).flatMap { (Unmanaged<CFArray>.fromOpaque($0).takeUnretainedValue() as? [String])?.first }
@@ -160,7 +160,8 @@ public final class Whisper: @unchecked Sendable {
     public func transcribe(_ pcm: PCM) async throws -> String {
         let (text, language) = try await transcribe(pcm, "auto")
         let code = Self.codes[language] ?? language
-        return language.isEmpty || Self.languages.contains(code) ? text : try await transcribe(pcm, "en").0
+        let known = await Self.languages.contains(code)
+        return language.isEmpty || known ? text : try await transcribe(pcm, "en").0
     }
     /// Whisper answers with English names.
     private static let codes: [String: String] = Dictionary(
@@ -207,15 +208,7 @@ extension Engine {
             case nil: continue
             case .dictation(let text): do { try await dictate(text) } catch { fail(error) }
             case .command(let text):
-                if busy {
-                    // Speech during a task can only stop it.
-                    if text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel() }
-                    continue
-                }
-                // Not awaited, so that "Axon, stop" is still heard while the task runs.
-                Task {
-                    _ = try? await run(text); if !muted { await listener.followUp() }
-                }
+                take(text) { if !self.muted { await listener.followUp() } }
             }
         }
     }

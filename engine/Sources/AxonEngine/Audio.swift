@@ -139,7 +139,7 @@ public final class Microphone: @unchecked Sendable {
             out = k
             k.onTermination = { _ in self.stop() } // the stream keeps this object, and so the microphone, alive
             access { ok in
-                self.queue.async { if ok { self.start() } else { k.finish(throwing: AxonError("Axon may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone.")) } }
+                self.queue.async { if ok { self.start() } else { k.finish(throwing: AxonError("Axon can't hear you yet. In System Settings, turn it on under Privacy & Security, Microphone.")) } }
             }
         }
     }
