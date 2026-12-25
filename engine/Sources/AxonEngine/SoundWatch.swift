@@ -6,8 +6,10 @@ import SoundAnalysis
 public final class SoundWatch: @unchecked Sendable {
     /// Every sound the classifier can tell apart, such as `finger_snapping`.
     public static let known: Set<String> = Set((try? SNClassifySoundRequest(classifierIdentifier: .version1))?.knownClassifications ?? [])
-    /// Seconds of sound per look, and how sure the classifier has to be.
-    public static let window = 1.0, sure = 0.7
+    /// Seconds of sound per look.
+    static let window = 0.75
+    /// How sure the classifier has to be. Water drops, glass and crackling often pass for a snap at 0.8, and claps are seldom mistaken.
+    static func sure(_ sound: String) -> Double { ["finger_snapping", "knock"].contains(sound) ? 0.9 : 0.8 }
     /// Less than this in the speakers' own sound already means that the Mac made it.
     static let doubt = 0.05
     private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
@@ -64,9 +66,9 @@ public final class SoundWatch: @unchecked Sendable {
         for r in found {
             let end = AVAudioFramePosition((r.timeRange.end.seconds * 16_000).rounded())
             for s in sounds {
-                guard let c = r.classification(forIdentifier: s)?.confidence, c >= Self.sure / 2 else { continue }
+                guard let c = r.classification(forIdentifier: s)?.confidence, c >= Self.sure(s) / 2 else { continue }
                 let held = holds[s].map { end < $0 } ?? false
-                guard held || c >= Self.sure else { continue }
+                guard held || c >= Self.sure(s) else { continue }
                 // A sound that goes on counts once. It has to be gone for a second before it counts again.
                 holds[s] = end + 16_000 + 8_000
                 if held { continue }

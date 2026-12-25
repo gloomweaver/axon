@@ -16,9 +16,12 @@ struct SoundTests {
         try await g.sh("bash", VMInit.grant(path, byPath: true, services: ["AudioCapture", "Microphone"]))
         try await g.sh("pkill -x tccd; sudo pkill -x tccd; sleep 1; true")
         try await g.sh("cat > /tmp/axon-room; chmod +x /tmp/axon-room", Data(contentsOf: root.appendingPathComponent("engine/.build/release/axon-room")))
-        // Speech stands in for a snap, because the system voices can make it. The other player stays silent.
-        try await g.sh("cd /tmp && say -o said.aiff --data-format=BEI16@16000 '[[slnc 6000]] Good morning, this is the weather for the next days. [[slnc 4000]]' && say -o none.aiff --data-format=BEI16@16000 '[[slnc 14000]]'")
-        let video = try await g.sh("cd /tmp && ./axon-room said.aiff none.aiff out.raw speech"), person = try await g.sh("cd /tmp && ./axon-room none.aiff said.aiff out.raw speech")
+        // Speech stands in for a snap, because the system voices can make it.
+        try await g.sh("cd /tmp && say -o said.aiff --data-format=BEI16@16000 '[[slnc 6000]] Good morning, this is the weather for the next days. [[slnc 4000]]'")
+        // The other player gives one tone. Before the Mac made any sound, Axon cannot know whether it may hear the Mac.
+        let tone = (0..<14 * 16_000).map { $0 < 16_000 ? Int16(3000 * sin(Double($0) * 0.17)) : 0 }
+        try await g.sh("cat > /tmp/tone.wav", Wav.encode(tone))
+        let video = try await g.sh("cd /tmp && ./axon-room said.aiff tone.wav out.raw speech"), person = try await g.sh("cd /tmp && ./axon-room tone.wav said.aiff out.raw speech")
         print("SOUNDS in the video:\n\(video)SOUNDS from the person:\n\(person)")
         #expect(!video.contains("heard speech"))
         #expect(person.components(separatedBy: "heard speech").count == 2 && !person.contains("ignored"))
