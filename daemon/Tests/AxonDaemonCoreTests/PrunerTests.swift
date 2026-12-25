@@ -75,6 +75,14 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     }
 }
 
+@Suite struct PointedAtTests {
+    @Test func keepsOnlyTheTextAroundThePointer() {
+        #expect(PointedAt.around("0123456789", 5, 2) == "3456")
+        #expect(PointedAt.around("0123456789", 0, 3) == "012" && PointedAt.around("0123456789", 10, 3) == "789")
+        #expect(PointedAt.around("ab👋cd", 3, 1) == "👋") // never half a character
+        #expect(PointedAt.around("abc", 9) == "" && PointedAt.around("", 0) == "")
+    }
+}
 @Suite struct InputTests {
     @Test func parsesChords() throws {
         #expect(try Input.parse("cmd+k") == Chord(key: 40, modifiers: [.command]))

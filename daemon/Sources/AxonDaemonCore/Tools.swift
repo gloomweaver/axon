@@ -71,6 +71,7 @@ public final class AxonTools: ToolProvider {
                 "to": ["type": "array", "items": ["type": "number"], "description": "x, y"],
             ], required: ["pid", "from", "to"]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
+        tool("pointed_at", "Return the selected text or Finder files and the element under the mouse pointer.", readOnly: true),
     ]
 
     static func string(_ a: [String: Any], _ k: String) throws -> String {
@@ -137,6 +138,9 @@ public final class AxonTools: ToolProvider {
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             return .text(a.name, structured: a.json)
+        case "pointed_at":
+            try ax.requireTrust()
+            return .text("", structured: PointedAt.read())
         default: return nil
         }
     }

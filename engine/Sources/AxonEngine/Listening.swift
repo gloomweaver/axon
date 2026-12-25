@@ -37,11 +37,15 @@ public actor Listener {
     private let onState: @Sendable (Status?) -> Void, onWake: @Sendable () -> Void
     private let onText: @Sendable (String, Bool) -> Void
     private var reported: Status?
+    private let look: @Sendable () async -> Pointed?
+    /// What the person was pointing at when they started to speak to Axon. Read while they speak, so nothing waits for it.
+    private var seen: Task<Pointed?, Never>?
 
     public init(
         ears: Ears, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
-        transcribe: @escaping @Sendable (PCM) async throws -> String
+        look: @escaping @Sendable () async -> Pointed? = { nil }, transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
+        self.look = look
         self.ears = ears; self.onState = onState; self.onWake = onWake; self.onText = onText; self.transcribe = transcribe
     }
     private func report() {
@@ -52,7 +56,10 @@ public actor Listener {
     /// Keeps the microphone open for a while without the wake word.
     public func followUp() { state = .waiting; named = false; waited = 0; speech = []; quiet = 0; report() }
     public func toggleDictation() { dictating.toggle(); if dictating { followUp() } else { sleep() } }
-    public func sleep() { state = .asleep; speech = []; ring = []; dictating = false; ears.reset(); report() }
+    public func sleep() { state = .asleep; speech = []; ring = []; seen = nil; dictating = false; ears.reset(); report() }
+    private func glance() { seen = Task.detached(priority: .userInitiated) { [look] in await look() } }
+    /// Hands over what came with the last command and forgets it.
+    public func takeSeen() -> Task<Pointed?, Never>? { defer { seen = nil }; return seen }
 
     public func push(_ chunk: PCM) async throws -> Heard? {
         ring.append(chunk)
@@ -61,13 +68,19 @@ public actor Listener {
         switch state {
         case .asleep:
             guard try ears.wake(chunk) >= threshold else { return try await secondChance(chunk, voice) }
+            glance()
             onWake()
             state = .hearing; named = true; quiet = 0
             speech = ring // the name itself, for the second check
             report()
             return nil
         case .waiting:
-            if voice { state = .hearing; quiet = 0; speech = Array(ring.suffix(5)) } else { waited += 1; if waited >= followUpChunks { sleep() } }
+            if voice {
+                state = .hearing; quiet = 0; speech = Array(ring.suffix(5))
+                if !dictating { glance() }
+            } else {
+                waited += 1; if waited >= followUpChunks { sleep() }
+            }
             return nil
         case .hearing:
             speech.append(chunk)
@@ -91,6 +104,7 @@ public actor Listener {
         let text = try await transcribe(speech.flatMap { $0 }).trimmed
         speech = []; quiet = 0
         guard afterName(text) != nil else { return nil }
+        glance() // late, but the selection is usually still there
         onWake()
         named = true
         return try await finish(text)
@@ -114,7 +128,9 @@ public actor Listener {
             let first = String(said[r.upperBound...]).trimmed
             return first.isEmpty ? nil : .dictation(first)
         }
+        let now = seen
         sleep()
+        seen = now
         return .command(said)
     }
 }
@@ -187,7 +203,9 @@ public final class Whisper: @unchecked Sendable {
 
 extension Engine {
     /// Connects a source of audio, normally the microphone, to the engine. Runs until the audio ends.
-    public func listen<S: AsyncSequence>(to source: S, chime: Bool = true, transcribe: (@Sendable (PCM) async throws -> String)? = nil) async throws where S.Element == PCM {
+    public func listen<S: AsyncSequence>(to source: S, chime: Bool = true, look: @escaping @Sendable () async -> Pointed? = Pointed.look, transcribe: (@Sendable (PCM) async throws -> String)? = nil)
+        async throws where S.Element == PCM
+    {
         let whisper = transcribe == nil ? try await Whisper.start() : nil
         defer { whisper?.stop(); hearing = nil }
         let listener = Listener(
@@ -196,7 +214,7 @@ extension Engine {
             onText: { t, named in
                 Task { @MainActor [weak self] in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
             },
-            transcribe: transcribe ?? { try await whisper!.transcribe($0) })
+            look: look, transcribe: transcribe ?? { try await whisper!.transcribe($0) })
         onPanic = { Task { await listener.sleep() } }
         onDictate = { Task { await listener.toggleDictation() } }
         for try await chunk in source {
@@ -207,6 +225,7 @@ extension Engine {
             case nil: continue
             case .dictation(let text): do { try await dictate(text) } catch { fail(error) }
             case .command(let text):
+                let seen = await listener.takeSeen()
                 if busy {
                     // Speech during a task can only stop it.
                     if text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel() }
@@ -214,7 +233,7 @@ extension Engine {
                 }
                 // Not awaited, so that "Axon, stop" is still heard while the task runs.
                 Task {
-                    _ = try? await run(text); if !muted { await listener.followUp() }
+                    _ = try? await run(text, seen: seen); if !muted { await listener.followUp() }
                 }
             }
         }
