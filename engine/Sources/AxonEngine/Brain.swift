@@ -47,13 +47,15 @@ public struct Ollama: Brain {
     }
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message {
         let m = try await post([
-            "model": model, "messages": messages.map(Self.encode), "think": think, "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] as JSON,
+            "model": ModelRecord.load().model(model, for: .thinking), "messages": messages.map(Self.encode), "think": think,
+            "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] as JSON,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ])
         let calls = (m["tool_calls"] as? [JSON] ?? []).compactMap { $0["function"] as? JSON }.map { ToolCall($0["name"] as? String ?? "", $0["arguments"] as? JSON ?? [:]) }
         return Message(role: "assistant", content: m["content"] as? String ?? "", calls: calls)
     }
     public func look(_ image: String, _ question: String) async throws -> String {
-        try await post(["model": vision, "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
+        try await post(["model": ModelRecord.load().model(vision, for: .seeing), "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])[
+            "content"] as? String ?? ""
     }
 }

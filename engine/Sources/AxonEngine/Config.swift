@@ -64,7 +64,13 @@ public enum Config {
     static let models = state.appendingPathComponent("models")
     public static func modelFile(_ name: String) -> URL {
         if let f = ModelSpec.list.first(where: { $0.name == name })?.place(in: models), FileManager.default.fileExists(atPath: f.path) { return f }
+        // After an update, the version that is already here works until the new one has arrived.
+        if let f = older(name, in: models) { return f }
         return find("models/\(name)", "models/\(name)")
+    }
+    static func older(_ name: String, in folder: URL) -> URL? {
+        let kept = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return kept.map { $0.appendingPathComponent(name) }.first { FileManager.default.fileExists(atPath: $0.path) }
     }
     public static var controlSocket: String { state.appendingPathComponent("control.sock").path }
 }

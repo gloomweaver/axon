@@ -8,7 +8,9 @@ struct ModelsMenu: View {
     private var speech: Bool { store.specs.contains { $0.name == store.current && $0.uses.contains(.hearing) } }
     var body: some View {
         if let p = store.problem { Text(p) }
-        if store.busy {
+        if store.busy, store.current == nil {
+            Text("Trying the new models")
+        } else if store.busy {
             Text("Downloading \(speech ? "the speech models" : store.current ?? "models"), \(ModelStore.amount(store.done)) of \(ModelStore.amount(store.total))")
             Button("Pause the download") { model.pauseDownload() }
         } else if store.total > 0 {
@@ -24,7 +26,7 @@ public struct MenuLabel: View {
     public init(store: ModelStore, symbol: String) { self.store = store; self.symbol = symbol }
     public var body: some View {
         Image(systemName: symbol)
-        if store.busy { Text("\(store.done * 100 / max(1, store.total))%") }
+        if store.busy, store.current != nil { Text("\(store.done * 100 / max(1, store.total))%") }
     }
 }
 
@@ -43,8 +45,9 @@ struct ModelsCard: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Axon needs its models").font(.headline)
-            Text("They run on this Mac and are downloaded once.").font(.callout).foregroundStyle(.secondary)
+            Text(store.updating ? "Axon has newer models" : "Axon needs its models").font(.headline)
+            Text(store.updating ? "Axon works meanwhile, and then deletes the ones they replace." : "They run on this Mac and are downloaded once.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !lines.isEmpty {
                 Grid(alignment: .leading, verticalSpacing: 4) {
                     ForEach(lines, id: \.title) { l in

@@ -42,6 +42,7 @@ public final class Model: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
+        models.working = { [engine] in engine.busy }
         Task { await prepareModels() }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
@@ -63,6 +64,7 @@ public final class Model: ObservableObject {
             try? await Task.sleep(for: .seconds(5))
             if !models.busy { await models.check() } // Ollama may have been opened, or a model pulled by hand
         }
+        await models.replace()
     }
     /// Kept, so that a download goes on by itself after a restart, but not after a pause.
     private var agreed: Bool {
