@@ -9,7 +9,7 @@ let package = Package(
     dependencies: [.package(path: "../daemon")],
     targets: [
         .target(name: "COrt", exclude: ["LICENSE.onnxruntime"]),
-        .target(name: "AxonEngine", dependencies: ["COrt", .product(name: "AxonDaemonCore", package: "daemon")], swiftSettings: v5),
+        .target(name: "AxonEngine", dependencies: ["COrt", .product(name: "AxonDaemonCore", package: "daemon")], resources: [.embedInCode("Resources/distill.js")], swiftSettings: v5),
         .executableTarget(name: "axon", dependencies: ["AxonEngine"], swiftSettings: v5),
         // Makes training data for the wake word. Only wakeword/train.py uses its output.
         .executableTarget(name: "axon-features", dependencies: ["AxonEngine"], swiftSettings: v5),
