@@ -238,6 +238,33 @@ public final class Accessibility {
         }
     }
 
+    /// Set when a web page was opened, because the browser shows an empty tab until the page answers.
+    var pageOpened: (in: pid_t, at: Date)?
+
+    /// Reading a page while it loads shows half of it, and the model then has to look again. Gives up after a few seconds: some pages never finish.
+    private func waitForPage(_ pid: pid_t, _ app: AXUIElement) {
+        let end = Date(timeIntervalSinceNow: 4)
+        while Date() < end {
+            let page = (LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute)).flatMap(webArea)
+            let expected = pageOpened.map { $0.in == pid && -$0.at.timeIntervalSinceNow < 6 } ?? false
+            let loading = page.map { LiveElement.copy($0, "AXLoaded") as? Bool == false || expected && LiveElement.copy($0, kAXURLAttribute) == nil } ?? expected
+            if !loading { break }
+            usleep(100_000)
+        }
+        if pageOpened?.in == pid { pageOpened = nil }
+    }
+
+    private func webArea(in window: AXUIElement) -> AXUIElement? {
+        var next = [window], seen = 0
+        while seen < next.count, seen < 200 {
+            let e = next[seen]
+            seen += 1
+            if LiveElement.role(e) == "AXWebArea" { return e }
+            next += LiveElement.elements(LiveElement.copy(e, kAXChildrenAttribute))
+        }
+        return nil
+    }
+
     public func tree(appName: String?) throws -> (text: String, structured: [String: Any]) {
         try requireTrust()
         let app: AppInfo
@@ -248,8 +275,9 @@ public final class Accessibility {
             guard let front = Apps.frontmost(), front.bundleID != Apps.ownUI else { throw ToolError("No app is active.") }
             app = front
         }
-        let start = DispatchTime.now().uptimeNanoseconds
         let root = AXUIElementCreateApplication(app.pid)
+        waitForPage(app.pid, root)
+        let start = DispatchTime.now().uptimeNanoseconds
         // Chromium and Electron build their tree only when asked.
         AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
 

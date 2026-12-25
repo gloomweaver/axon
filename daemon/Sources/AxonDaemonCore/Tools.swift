@@ -177,6 +177,7 @@ public final class AxonTools: ToolProvider {
         while Date() < end {
             if let a = Apps.find(name) {
                 if Apps.bringToFront(a.pid, timeout: 0.5) {
+                    if url != nil { ax.pageOpened = (a.pid, Date()) }
                     // A cold start shows its window slightly after activation.
                     let w = Date().addingTimeInterval(2)
                     while Date() < w, LiveElement.elements(LiveElement.copy(AXUIElementCreateApplication(a.pid), kAXWindowsAttribute)).isEmpty { usleep(50_000) }
