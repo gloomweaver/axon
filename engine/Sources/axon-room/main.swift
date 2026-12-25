@@ -1,10 +1,10 @@
 import AxonEngine
 import Foundation
 
-// axon-room VIDEO.wav PERSON.wav OUT.raw
+// axon-room VIDEO.wav PERSON.wav OUT.raw [SOUND]
 // Plays both files at once and writes what Axon's microphone delivers, 16 kHz Int16, until PERSON.wav ends.
 let a = CommandLine.arguments
-guard a.count == 4 else { print("usage: axon-room VIDEO.wav PERSON.wav OUT.raw"); exit(2) }
+guard a.count >= 4 else { print("usage: axon-room VIDEO.wav PERSON.wav OUT.raw [SOUND]"); exit(2) }
 func play(_ f: String) throws -> Process {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/afplay"); p.arguments = [f]
@@ -18,7 +18,10 @@ do {
     for _ in 0..<100 where ids.count < 2 { ids = [video, person].compactMap { RoomAudio.process($0.processIdentifier) }; try await Task.sleep(for: .milliseconds(20)) }
     guard ids.count == 2 else { throw AxonError("The players made no sound.") }
     var out = Data()
-    for try await c in Microphone(access: { $0(true) }, source: { .processes(ids, person: ids[1]) }).chunks() {
+    // With a fourth argument it also says how often that sound was heard, and how often it was the Mac's own.
+    let watch = a.count > 4 ? SoundWatch() : nil
+    if let watch { watch.onHeard = { print("heard \($0)") }; watch.onOwn = { print("ignored \($0)") }; watch.listen(for: [a[4]]) }
+    for try await c in Microphone(access: { $0(true) }, source: { .processes(ids, person: ids[1]) }, sounds: watch).chunks() {
         c.withUnsafeBytes { out.append(contentsOf: $0) }
         if !person.isRunning { break }
     }

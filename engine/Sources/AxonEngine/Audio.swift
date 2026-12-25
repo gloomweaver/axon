@@ -136,10 +136,14 @@ public final class Microphone: @unchecked Sendable {
     private var problem: AxonError?
     private let access: (@escaping @Sendable (Bool) -> Void) -> Void
     private let source: () -> RoomAudio.Source?
+    /// Gets the same sound as the wake word, so there is only one microphone stream.
+    private let sounds: SoundWatch?
+    /// Whether the Mac's own sound was ever seen. Without the permission for it, macOS gives silence instead.
+    private var sounded = false
     public init(
         access: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { AVCaptureDevice.requestAccess(for: .audio, completionHandler: $0) },
-        source: @escaping () -> RoomAudio.Source? = { RoomAudio.defaultInput.map { .device($0) } }
-    ) { self.access = access; self.source = source }
+        source: @escaping () -> RoomAudio.Source? = { RoomAudio.defaultInput.map { .device($0) } }, sounds: SoundWatch? = nil
+    ) { self.access = access; self.source = source; self.sounds = sounds }
 
     public func chunks() -> AsyncThrowingStream<PCM, Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(250)) { k in
@@ -165,7 +169,7 @@ public final class Microphone: @unchecked Sendable {
             do {
                 try room.start(source) { [weak self] mic, speaker in
                     let clean = feed.push(mic, speaker)
-                    self?.queue.async { if self?.room === room { self?.take(clean) } }
+                    self?.queue.async { if self?.room === room { self?.take(clean, speaker) } }
                 }
             } catch {
                 room.stop()
@@ -220,7 +224,11 @@ public final class Microphone: @unchecked Sendable {
             }
         }
     }
-    private func take(_ s: PCM) {
+    private func take(_ s: PCM, _ speaker: [Float]? = nil) {
+        if let sounds {
+            if !sounded { sounded = speaker?.contains { abs($0) > 30 } ?? false }
+            sounds.push(s, speaker: speaker, playing: !(speaker != nil && sounded) && RoomAudio.outputRuns)
+        }
         pending += s
         while pending.count >= Embedder.chunk { out?.yield(Array(pending.prefix(Embedder.chunk))); pending.removeFirst(Embedder.chunk) }
     }

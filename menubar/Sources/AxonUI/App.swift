@@ -41,7 +41,7 @@ public final class Model: ObservableObject {
         }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
-            do { try await engine.listen(to: Microphone().chunks()) } catch { engine.fail(error) }
+            do { try await engine.listen(to: Microphone(sounds: engine.sounds).chunks()) } catch { engine.fail(error) }
         }
     }
     public func quit() {
@@ -66,6 +66,7 @@ public struct MenuView: View {
         }.disabled(model.engine.busy)
         if model.state.peek != nil { Button("Peek at the sandbox", action: peek) }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
+        TriggersMenu(model: model)
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the logo", isOn: $model.logoVisible)
         Divider()
