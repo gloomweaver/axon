@@ -181,6 +181,8 @@ public final class Sandbox: @unchecked Sendable {
             }
         }
         try await tart.waitForGuest(vm.session)
+        // The image keeps the daemon it was built with. After an update of Axon the guest needs the new one.
+        if fresh, try await !VMInit.hasThisDaemon(tart, vm.session) { try await VMInit.deploy(tart, vm.session, port: vm.port) }
         var token = fresh ? "" : read(tokenFile) ?? ""
         if token.isEmpty {
             // A new secret for every session. It travels over stdin, never on a command line.

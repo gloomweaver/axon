@@ -213,6 +213,26 @@ struct SandboxTests {
         #expect(try await g.sh("pgrep -f '^sleep 48.5' || true").trimmed.isEmpty)
     }
 
+    /// Peek shows only the front window, and a click on it lands on the same spot in the guest.
+    @Test func peekFollowsTheFrontWindow() async throws {
+        try await g.launch()
+        try await bringToFront()
+        let front = try await g.call("frontmost_app"), part = try #require(front.structured?["window"] as? [Double])
+        #expect(part.count == 4 && part[2] < 0.9 && part[3] < 0.9)
+        let buttons = (try await g.tree()).structured?["elements"] as? [JSON] ?? []
+        let f = try #require(buttons.first { $0["label"] as? String == "Increment" }?["frame"] as? [Int]).map(Double.init)
+        // The same sums as PeekView, for a view of 560 by 350 and a screen of 1440 by 900 points, 2 pixels each.
+        let w = part[2] * 1440, h = part[3] * 900, k = min(560 / w, 350 / h)
+        let x = (560 - w * k) / 2 + (f[0] + f[2] / 2 - part[0] * 1440) * k, y = (350 - h * k) / 2 + (f[1] + f[3] / 2 - part[1] * 900) * k
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("axon-peek-window.png").path
+        try await g.screen(["peekpart"] + part.map { "\($0)" } + ["wait", "500", "peekshot", file, "peekclick", "\(x / 560 * 2880)", "\(y / 350 * 1800)", "wait", "300"])
+        try await until("the click") { try await g.events() == ["ready", "count 1"] }
+        // Another window takes over.
+        _ = try ok(try await g.call("open_app", ["name": "Calculator"]))
+        try await until("Calculator's window") {
+            let n = try await g.call("frontmost_app"); return n.text == "Calculator" && n.structured?["window"] as? [Double] != part
+        }
+    }
     @Test func y_suspendsAndResumesWithItsState() async throws {
         try await g.launch()
         _ = try await g.call("type", ["id": try id(try await g.tree(), "Name", "TextField"), "text": "before suspend"])

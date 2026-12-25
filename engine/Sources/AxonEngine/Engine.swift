@@ -95,6 +95,13 @@ public final class Engine: AgentHost {
         client = opening
         do { return try await opening.value } catch { if client == opening { client = nil }; throw error } // a failed start must not be remembered
     }
+    /// Where the active window of the macOS sandbox is, in parts of its screen from the top left.
+    public func sandboxWindow() async -> CGRect? {
+        guard mode == .vmMacOS, let c = try? await client?.value, let r = try? await c.call("frontmost_app", [:]), !r.isError,
+            let w = r.structured?["window"] as? [Double], w.count == 4
+        else { return nil }
+        return CGRect(x: w[0], y: w[1], width: w[2], height: w[3])
+    }
     private func disconnect() async {
         let c = client
         client = nil

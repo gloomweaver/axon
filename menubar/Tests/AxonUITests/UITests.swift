@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import AxonUI
@@ -29,6 +29,17 @@ import Testing
     #expect(VNCClient(url: "vnc://:pw@example.com:5900") == nil)
 }
 
+@MainActor @Test func clicksLandInTheShownPartOfTheSandbox() {
+    let c = VNCClient(url: "vnc://:pw@127.0.0.1:5900")!, v = PeekView(client: c)
+    c.size = CGSize(width: 2880, height: 1800)
+    v.setFrameSize(NSSize(width: 720, height: 450))
+    #expect(v.place(NSPoint(x: 0, y: 450)) == .zero && v.place(NSPoint(x: 720, y: 0)) == CGPoint(x: 2880, y: 1800))
+    v.part = CGRect(x: 0.25, y: 0.5, width: 0.25, height: 0.25)
+    #expect(v.place(NSPoint(x: 0, y: 450)) == CGPoint(x: 720, y: 900) && v.place(NSPoint(x: 360, y: 225)) == CGPoint(x: 1080, y: 1125))
+    // A view with another shape has bars at the sides, which count as outside.
+    v.setFrameSize(NSSize(width: 920, height: 450))
+    #expect(v.place(NSPoint(x: 100, y: 450)) == CGPoint(x: 720, y: 900))
+}
 @MainActor @Test func linuxKeysHaveX11Names() {
     #expect(LinuxSurface.name(0, "a") == "a" && LinuxSurface.name(0, "A") == "A" && LinuxSurface.name(18, "!") == "exclam")
     #expect(LinuxSurface.name(36, "\r") == "Return" && LinuxSurface.name(0, "ф") == "U0444" && LinuxSurface.name(0, "é") == "U00E9")

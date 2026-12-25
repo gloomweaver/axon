@@ -53,8 +53,8 @@ public final class Model: ObservableObject {
 
 public struct MenuView: View {
     @ObservedObject var model: Model
-    let peek: () -> Void
-    public init(model: Model, peek: @escaping () -> Void) { self.model = model; self.peek = peek }
+    let peek: (_ oneWindow: Bool) -> Void
+    public init(model: Model, peek: @escaping (Bool) -> Void) { self.model = model; self.peek = peek }
     static let targets = [(Mode.hostCurrent, "This screen"), (.hostVirtual, "Hidden display"), (.vmMacOS, "macOS sandbox"), (.vmLinux, "Linux sandbox")]
 
     public var body: some View {
@@ -64,7 +64,10 @@ public struct MenuView: View {
         Picker("Run on", selection: Binding(get: { model.state.mode }, set: { m in Task { await model.engine.setTarget(m) } })) {
             ForEach(Self.targets, id: \.0) { Text($0.1).tag($0.0) }
         }.disabled(model.engine.busy)
-        if model.state.peek != nil { Button("Peek at the sandbox", action: peek) }
+        if model.state.peek != nil {
+            Button("Peek at the sandbox") { peek(false) }
+            Button("Show only its front window") { peek(true) }
+        }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the logo", isOn: $model.logoVisible)
@@ -105,6 +108,7 @@ public final class Panels {
     private var asked: String?
     private var peek: NSPanel?
     private var client: VNCClient?
+    private var follow: Task<Void, Never>?
     private var watch: [Any] = []
 
     static func panel(_ level: NSWindow.Level, clickThrough: Bool) -> NSPanel {
@@ -155,30 +159,50 @@ public final class Panels {
         ask.orderFrontRegardless()
     }
 
-    /// A small window above all others that shows the headless sandbox.
-    public func openPeek() {
+    /// A small window above all others that shows the headless sandbox, or only the window in front there.
+    public func openPeek(oneWindow: Bool = false) {
         guard let url = model.state.peek, let c = VNCClient(url: url) else { return }
-        client?.stop()
+        client?.stop(); follow?.cancel()
         let w = peek ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 350), styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
         w.title = "Sandbox"
         w.level = .floating
         w.hidesOnDeactivate = false
         w.isReleasedWhenClosed = false
         w.contentAspectRatio = NSSize(width: 1440, height: 900)
-        w.contentView = PeekView(client: c)
+        let view = PeekView(client: c)
+        w.contentView = view
+        if oneWindow { follow = Task { [weak self, weak w, weak view] in await self?.keepUp(w, view, c) } }
         c.onEnd = { [weak w] in w?.title = "Sandbox: \($0)" }
         if peek == nil {
             w.center()
             watch.append(
                 NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        self?.client?.stop(); self?.client = nil
+                        self?.client?.stop(); self?.client = nil; self?.follow?.cancel()
                     }
                 })
         }
         peek = w; client = c
         c.start()
         w.makeKeyAndOrderFront(nil)
+    }
+    /// Follows the window in front in the sandbox and gives this window its size.
+    private func keepUp(_ w: NSPanel?, _ view: PeekView?, _ c: VNCClient) async {
+        while !Task.isCancelled, let w, let view {
+            let part = await model.engine.sandboxWindow() ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+            if !Task.isCancelled, part != view.part, c.size.width > 0 {
+                if abs(part.width - view.part.width) + abs(part.height - view.part.height) > 0.001 {
+                    let s = w.screen ?? NSScreen.main, pixel = s?.backingScaleFactor ?? 2, room = s?.visibleFrame.size ?? c.size
+                    let full = CGSize(width: c.size.width * part.width / pixel, height: c.size.height * part.height / pixel)
+                    let k = min(1, room.width * 0.8 / full.width, room.height * 0.8 / full.height), top = NSPoint(x: w.frame.minX, y: w.frame.maxY)
+                    w.contentAspectRatio = full
+                    w.setContentSize(NSSize(width: full.width * k, height: full.height * k))
+                    w.setFrameTopLeftPoint(top)
+                }
+                view.part = part
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
     }
 }
 

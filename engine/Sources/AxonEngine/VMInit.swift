@@ -53,12 +53,15 @@ public enum VMInit {
     }
 
     /// Copies the current daemon into a running VM and starts it there.
+    static func hasThisDaemon(_ tart: Tart, _ vm: String) async throws -> Bool {
+        let sum = SHA256.hash(data: try Data(contentsOf: Config.daemon)).map { String(format: "%02x", $0) }.joined()
+        return try await tart.guest(vm, "shasum -a 256 /usr/local/bin/axon-daemon || true").hasPrefix(sum)
+    }
     public static func deploy(_ tart: Tart, _ vm: String, port: Int = VMConfig().port) async throws {
         let bin = try Data(contentsOf: Config.daemon)
         try await tart.guest(
             vm, "cat > /tmp/axon-daemon && sudo mkdir -p /usr/local/bin && sudo install -m 755 -o root -g wheel /tmp/axon-daemon /usr/local/bin/axon-daemon && rm /tmp/axon-daemon", input: bin)
-        let sum = SHA256.hash(data: bin).map { String(format: "%02x", $0) }.joined()
-        guard try await tart.guest(vm, "shasum -a 256 /usr/local/bin/axon-daemon").hasPrefix(sum) else { throw AxonError("The daemon was damaged on its way into the guest.") }
+        guard try await hasThisDaemon(tart, vm) else { throw AxonError("The daemon was damaged on its way into the guest.") }
         let file = "/Library/LaunchAgents/dev.axon.daemon.plist"
         try await tart.guest(vm, "sudo tee \(file) >/dev/null && sudo chown root:wheel \(file) && sudo chmod 644 \(file)", input: Data(plist(port).utf8))
         try await tart.guest(vm, "bash", input: Data(grant("/usr/local/bin/axon-daemon", byPath: true).utf8))

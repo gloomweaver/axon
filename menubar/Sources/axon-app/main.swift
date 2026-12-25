@@ -32,7 +32,7 @@ struct AxonApp: App {
         .error: "exclamationmark.triangle",
     ]
     var body: some Scene {
-        MenuBarExtra("Axon", systemImage: Self.symbols[model.mood] ?? "circle") { MenuView(model: model) { Delegate.panels?.openPeek() } }
+        MenuBarExtra("Axon", systemImage: Self.symbols[model.mood] ?? "circle") { MenuView(model: model) { Delegate.panels?.openPeek(oneWindow: $0) } }
     }
 }
 AxonApp.main()

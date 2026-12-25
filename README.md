@@ -14,7 +14,7 @@ microphone. Thinking is shown at 4× speed, and the task took 16 seconds in all.
 | --- | --- | --- |
 | `host_current` | Uses the screen you are looking at | Yes, before shell commands, sending, and sensitive apps |
 | `host_virtual` | Uses apps on a hidden display. Your pointer and windows stay as they are | Yes, the same |
-| `vm_macos` | Uses a macOS virtual machine. Watch it in a small Peek window | No |
+| `vm_macos` | Uses a macOS virtual machine. Watch it in a small Peek window, whole or only the window in front | No |
 | `vm_linux` | Uses a Linux virtual machine. Each Linux window appears as its own window on your Mac | No |
 
 Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report and unzip it."
