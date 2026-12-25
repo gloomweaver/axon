@@ -118,6 +118,22 @@ private let speechModels = FileManager.default.fileExists(atPath: Config.modelFi
         #expect(allowed == 0)
     }
 
+    @Test func everyVoiceCanStop() async throws {
+        let w = try await Whisper.start()
+        defer { w.stop() }
+        for v in ["Samantha", "Daniel", "Karen", "Moira"] {
+            let l = Listener(
+                ears: try ModelEars(), onWake: { print("STOP \(v) woke") },
+                transcribe: {
+                    let t = try await w.transcribe($0); print("STOP \(v): \(t)"); return t
+                })
+            var got: [Heard] = []
+            for c in chunks(gap + (try await speak("Axon, stop.", v)) + gap) { if let h = try await l.push(c) { got.append(h) } }
+            guard case .command(let t)? = got.first else { Issue.record("\(v) could not stop"); continue }
+            #expect(Steer.parse(t) == .stop)
+        }
+    }
+
     /// Stopping and moving a task while a real model writes. It needs Ollama and most of the GPU: AXON_MODEL_TESTS=1
     @Test(.enabled(if: ProcessInfo.processInfo.environment["AXON_MODEL_TESTS"] == "1")) func steersWhileTheModelIsWriting() async throws {
         _ = lineByLine

@@ -45,6 +45,14 @@ private func sound(_ kind: Int16, _ n: Int) -> [PCM] { Array(repeating: PCM(repe
     @Test func aLongPhraseIsNotShort() async throws {
         #expect(try await hear("Yes.", sound(0, 5) + sound(1, 30) + sound(0, 10)) == [.answer("Yes.", named: false, short: false)])
     }
+    @Test func stopCountsWhenOnlyTheWakeModelHeardTheName() async throws {
+        for (text, heard) in [("Stop.", Heard.command("Stop.")), ("Open Notes.", nil)] {
+            let l = Listener(ears: FakeEars(), transcribe: { _ in text })
+            var out: Heard?
+            for c in sound(1, 3) + sound(2, 1) + sound(1, 3) + sound(0, 10) { out = try await l.push(c) ?? out }
+            #expect(out == heard)
+        }
+    }
     @Test func theNameCutsIntoATalkingVideo() async throws {
         let out = try await hear("Axon, yes.", sound(1, 40) + sound(2, 1) + sound(1, 5) + sound(0, 10))
         #expect(out.last == .answer("yes.", named: true, short: false))

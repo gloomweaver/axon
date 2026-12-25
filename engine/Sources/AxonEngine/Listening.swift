@@ -141,7 +141,11 @@ public actor Listener {
         let wasNamed = named, text = if let known { known } else { try await transcribe(speech.flatMap { $0 }).trimmed }
         let rest = afterName(text)
         onText(text, !wasNamed || rest != nil)
-        if wasNamed, rest == nil { sleep(); return nil }
+        if wasNamed, rest == nil {
+            sleep()
+            // Speech recognition can drop the name that the wake model heard. Stopping by mistake costs little, so "stop" still counts.
+            return Steer.parse(text) == .stop ? .command(text) : nil
+        }
         let said = rest ?? text
         if dictating {
             if said.has(#"(?i)^(?:stop|end|finish) (?:dictation|dictating)\W*$"#) { sleep(); return nil }
@@ -267,7 +271,7 @@ extension Engine {
                 if let open { heardAnswer(open, text, named: named, short: short, at: sound.at) }
             case .command(let text):
                 // Speech during a task can only stop it or move it.
-                if busy { steer(text, listener) } else { work(listener) { try await self.run(text) } }
+                if busy { steer(text, listener) } else if Steer.parse(text) != .stop { work(listener) { try await self.run(text) } }
             }
         }
     }
