@@ -163,7 +163,7 @@ struct Glass {
                             c = V(repeating: 0); a = 0
                             // Clear glass bends dark parts of the surroundings into a band inside its edge.
                             if solid {
-                                over(frost * 0.85 + hue * 0.15, 0.96)
+                                over(frost * 0.85 + hue * 0.15, 0.96 * min(1, max(0, 1 + (p.pane + 2) / 5))) // the text lies under it
                             } else {
                                 over(frost, tint * 0.7 * min(1, max(0, 1 + (p.pane + 2) / 5)))
                                 over(hue * 0.7 + night * 0.3, (0.07 + 0.28 * light) * min(1, max(0, 1 + (p.pane + 2) / 5))) // the middle of a pane stays free
