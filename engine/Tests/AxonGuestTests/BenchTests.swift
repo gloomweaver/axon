@@ -1,6 +1,6 @@
 // Compares models and settings on a fixed set of spoken tasks, in a VM of its own.
 // "+think" after a model name lets it think before every step.
-//   AXON_BENCH=tasks.json AXON_BENCH_MODELS="qwen3:8b+think,qwen3.5:4b" ./test.sh engine --filter BenchTests
+//   AXON_BENCH=tasks.json AXON_BENCH_MODELS="qwen3:8b+think,qwen3.5:9b" ./test.sh engine --filter BenchTests
 // AXON_BENCH_RUNS sets the repeats, AXON_BENCH_ONLY picks task ids, and AXON_BENCH_OUT collects one JSON line per run.
 import Foundation
 import Testing
@@ -77,6 +77,7 @@ struct BenchTests {
         for (app, bundle) in [("Calculator", "com.apple.calculator"), ("TextEdit", "com.apple.TextEdit")] { try await g.fresh(app, bundle) }
         if let b = t.before { try await g.sh("setopt null_glob; \(b)") }
         if t.testapp == true { try await g.launch() }
+        try await g.sh("open ~/Desktop") // new folders in some other places need a password
         _ = try await g.call("open_app", ["name": "Finder"])
         try await pause(1)
     }
