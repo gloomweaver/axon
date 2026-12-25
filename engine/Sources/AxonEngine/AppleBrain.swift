@@ -76,7 +76,7 @@ struct AppleBrain: Brain {
         "run_shell": "Run a command in the shell. Only when the request asks for a command or the shell.",
     ]
 
-    nonisolated(unsafe) private static let element = #/(?m)^\s*\[(\d+)\] (\w+).*$/#
+    nonisolated(unsafe) private static let element = #/(?m)^\s*[\[#](\d+)\]? (\w+).*$/#
     /// Offers only what the newest screen allows: elements that exist, and text fields for text. Without this the model makes ids up.
     static func usable(_ tools: [Tool], on screen: String?, after last: String? = nil) -> [Tool] {
         let all = (screen ?? "").matches(of: element).filter { !$0.output.0.contains("(disabled)") }
@@ -99,7 +99,7 @@ struct AppleBrain: Brain {
     /// Back from the chosen line to its number.
     private static func withID(_ args: JSON) -> JSON {
         guard let line = args["id"] as? String, let n = line.split(separator: " ").first.flatMap({ Int($0) }) else { return args }
-        return args.merging(["id": n, "element": line.replacing(#"^\d+ \[\d+\] "#, with: "")]) { $1 }
+        return args.merging(["id": n, "element": line.replacing(#"^\d+ [\[#]\d+\]? "#, with: "")]) { $1 }
     }
 
     /// The whole state in one prompt. The model follows this better than a long exchange of calls and results.
