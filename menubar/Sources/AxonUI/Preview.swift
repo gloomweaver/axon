@@ -51,7 +51,7 @@ public enum Preview {
         let pods = Pod.plan(s, mood: mood, top: typing != nil ? Field.rect.maxY + 13 : Scene.top)
         var rects = pods.map(\.rect), fills = pods.map { Moment.Fill.pod($0) }
         if let typing { rects.insert(Field.rect, at: 0); fills.insert(.field(typing), at: 0) }
-        if let q = s.question { rects.append(CGRect(x: -170, y: Scene.top, width: 340, height: 108)); fills.append(.question(q.text)) }
+        if let q = s.question { rects.append(CGRect(x: -170, y: Scene.top, width: 340, height: 116)); fills.append(.question(q.text)) }
         return (!rects.isEmpty ? .holding(rects) : mood == .listening || mood == .dictating ? .spread : .resting, fills)
     }
     static func draw(_ m: Moment, paper: CGImage?, dark: Bool, notch: Bool = true, size: CGSize = CGSize(width: 760, height: 200), scale: CGFloat) -> CGImage? {
@@ -116,10 +116,10 @@ public enum Preview {
                     }
                 case .question(let text):
                     let left = r.minX + 18
-                    write("Axon wants to:", .systemFont(ofSize: 13.5), a * 0.88, CGRect(x: r.minX, y: r.minY + 14, width: r.width, height: 14), left: left)
-                    write(text, .systemFont(ofSize: 13.5, weight: .medium), a, CGRect(x: r.minX, y: r.minY + 36, width: r.width, height: 16), left: left)
+                    write("Axon wants to:", .systemFont(ofSize: 13.5), a * 0.88, CGRect(x: r.minX, y: r.minY + 18, width: r.width, height: 14), left: left)
+                    write(text, .systemFont(ofSize: 13.5, weight: .medium), a, CGRect(x: r.minX, y: r.minY + 40, width: r.width, height: 16), left: left)
                     for (label, x, wide) in [("Don't allow", r.maxX - 196, 88.0), ("Allow once", r.maxX - 100, 84)] {
-                        let b = CGRect(x: x, y: r.minY + 70, width: wide, height: 24)
+                        let b = CGRect(x: x, y: r.minY + 74, width: wide, height: 24)
                         c.addPath(CGPath(roundedRect: b, cornerWidth: 12, cornerHeight: 12, transform: nil)); c.setFillColor(CGColor(gray: ink, alpha: a * 0.14)); c.fillPath()
                         write(label, .systemFont(ofSize: 12.5), a, b)
                     }
