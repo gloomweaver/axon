@@ -147,10 +147,10 @@ struct SandboxTests {
     }
     @Test func agentFillsInAFormAndPressesAButtonTwice() async throws {
         try await g.launch()
-        _ = try await agent("In the app axon-testapp, type Kirill into the Name field and then press the Increment button two times.")
+        _ = try await agent("In the app axon-testapp, type Alex into the Name field and then press the Increment button two times.")
         let log = try await g.events()
         #expect(log.contains("count 2") && !log.contains("count 3"))
-        #expect(try await g.tree().text.contains("value=\"Kirill\""))
+        #expect(try await g.tree().text.contains("value=\"Alex\""))
     }
     @Test func agentWritesInTextEdit() async throws {
         try await g.fresh("TextEdit", "com.apple.TextEdit")
