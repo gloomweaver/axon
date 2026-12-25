@@ -1,4 +1,5 @@
 // Compares models and settings on a fixed set of spoken tasks, in a VM of its own.
+// "+think" after a model name lets it think before every step.
 //   AXON_BENCH=tasks.json AXON_BENCH_MODELS="qwen3:8b+think,qwen3.5:4b" ./test.sh engine --filter BenchTests
 // AXON_BENCH_RUNS sets the repeats, AXON_BENCH_ONLY picks task ids, and AXON_BENCH_OUT collects one JSON line per run.
 import Foundation
@@ -26,9 +27,10 @@ struct BenchTests {
         let only = names("AXON_BENCH_ONLY")
         let tasks = try JSONDecoder().decode(TaskSet.self, from: Data(contentsOf: URL(fileURLWithPath: setting("AXON_BENCH")!))).tasks.filter { only.isEmpty || only.contains($0.id) }
         for spec in names("AXON_BENCH_MODELS") {
-            var brain = makeBrain(spec.replacingOccurrences(of: "+think", with: ""))
+            var brain = makeBrain(String(spec.prefix { $0 != "+" }))
             if var o = brain as? Ollama {
-                o.think = spec.hasSuffix("+think"); brain = o
+                o.think = spec.hasSuffix("+think")
+                brain = o
             }
             _ = try await brain.chat([Message(role: "user", content: "Say ok.")], tools: []) // loading is not part of the measurement
             for run in 1...(Int(setting("AXON_BENCH_RUNS") ?? "") ?? 3) {

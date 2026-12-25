@@ -35,7 +35,7 @@ final class Agent {
         You are Axon, an agent that operates a \(mode == .vmLinux ? "Linux desktop" : "Mac") through tools. Current target: \(mode.rawValue).\(mode == .vmLinux ? " Shortcuts here use ctrl, not cmd." : "")
         Work in small steps: open_app, then click or type using ids from the screen you were just shown. Each action returns the new screen; use get_ui_tree to read it again or to read another app.
         One reply can hold several tool calls. When you already know the next steps, such as several buttons in a row, send them together.
-        Enter sums and other key presses with type and only text, such as {"text": "12*7="} in Calculator. Do not click number buttons.
+        Enter sums and other key presses with type and only text, such as {"text": "12*7="} in Calculator. Do not click number buttons. When a sum has a next part, such as "then divide", finish the first part with = before it: "7+5=/3=".
         Before you say that something is done, check that the newest screen shows it. If it shows something else, correct it first.
         Ids come only from the newest screen. Never guess an id.
         Do the work in the app itself. Report only values you can read on the screen or in a tool result, never ones you worked out yourself.
@@ -52,7 +52,7 @@ final class Agent {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let name = Shortcut.appToOpen(task), let answer = try await open(name, task) { return answer }
         history.append(Message(role: "user", content: task))
-        var repeats = 0, silent = 0, last = ""
+        var repeats = 0, silent = 0, last = "", doubted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
@@ -67,7 +67,13 @@ final class Agent {
                 continue
             }
             history.append(reply)
-            if reply.calls.isEmpty { return reply.content.trimmed }
+            if reply.calls.isEmpty {
+                guard !doubted, let n = unseenNumber(in: reply.content) else { return reply.content.trimmed }
+                doubted = true
+                let doubt = "Your answer says \(n), but no screen or tool result shows it. Look at the newest screen, correct the work in the app if needed, then answer with what it shows."
+                history.append(Message(role: "user", content: doubt))
+                continue
+            }
             for c in reply.calls {
                 try Task.checkCancellation()
                 host.log("\(c.name) \(json(c.args))")
@@ -100,6 +106,17 @@ final class Agent {
             Message(role: "tool", content: out.text, toolName: "open_app"), Message(role: "assistant", content: out.text),
         ]
         return out.text
+    }
+
+    /// A number in the answer that is in no request, screen or tool result. Small models work sums out themselves, and get them wrong.
+    private func unseenNumber(in answer: String) -> String? {
+        func numbers(_ s: String) -> [String] {
+            let s = s.replacing(#"\[\d+\]|(?<=\d),(?=\d{3})"#, with: "") // ids, and the comma in 1,234
+            return (try? NSRegularExpression(pattern: #"\d+(?:[.,]\d+)?"#).matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }) ?? []
+        }
+        guard history.contains(where: { $0.role == "tool" }) else { return nil }
+        let seen = Set(history.filter { $0.role != "assistant" }.flatMap { numbers($0.content) + numbers($0.tree ?? "") })
+        return numbers(answer).first { !seen.contains($0) }
     }
 
     /// Old trees are stale and large, so only the newest one stays in the prompt.

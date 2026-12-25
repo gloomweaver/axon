@@ -33,9 +33,9 @@ func env(_ name: String, _ fallback: String) -> String {
 public enum Config {
     public static let state = URL(fileURLWithPath: env("AXON_STATE", NSHomeDirectory() + "/.axon"))
     public static let ollama = URL(string: env("AXON_OLLAMA", "http://127.0.0.1:11434"))!
-    public static let model = env("AXON_MODEL", "qwen3:8b")
-    /// Lets the model reason before each step. About 3 times slower, but without it qwen3:8b gets Calculator sums wrong.
-    public static let think = env("AXON_THINK", "1") == "1"
+    public static let model = env("AXON_MODEL", "qwen3.5:9b")
+    /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
+    public static let think = env("AXON_THINK", "0") == "1"
     public static let visionModel = env("AXON_VISION_MODEL", "qwen2.5vl:7b")
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// The VM is suspended after this long without a call. 0 turns that off.

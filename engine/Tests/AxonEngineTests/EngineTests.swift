@@ -101,6 +101,17 @@ struct EngineTests {
         #expect(r.target.calls.isEmpty)
         #expect(r.brain.seen[1].last!.content.contains("run_shell needs: cmd"))
     }
+    @Test func aNumberThatIsNowhereOnTheScreenIsCheckedOnce() async throws {
+        let r = rig([.call("run_shell", ["cmd": "wc"]), .say("There are 20 lines."), .say("There are 21 lines.")], .vmMacOS)
+        #expect(try await r.engine.run("count them") == "There are 21 lines.")
+        #expect(r.brain.seen.count == 3 && r.brain.seen[2].last!.content.contains("says 20"))
+        // Numbers from the request and the screen need no check, and ids do not count as seen.
+        let fine = rig([.call("click", ["id": 2]), .say("Clicked 5 times.")], .vmMacOS)
+        #expect(try await fine.engine.run("click it 5 times") == "Clicked 5 times.")
+        #expect(fine.brain.seen.count == 2)
+        let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)
+        #expect(try await id.engine.run("what does it show") == "It shows nothing.")
+    }
     @Test func aSilentModelIsAskedAgainButNotForever() async throws {
         let r = rig([.say(""), .call("run_shell", ["cmd": "ls"]), .say("finished")], .vmMacOS)
         #expect(try await r.engine.run("go") == "finished")
