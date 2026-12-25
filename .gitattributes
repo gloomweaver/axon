@@ -1,0 +1,2 @@
+# ONNX Runtime's own headers, copied from its release. cort.c and COrt.h next to them are Axon's code.
+engine/Sources/COrt/onnxruntime_*.h linguist-vendored
