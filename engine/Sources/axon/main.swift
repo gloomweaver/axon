@@ -107,7 +107,10 @@ func line(_ prompt: String) async -> String? {
     }
     stop.resume()
     if !args.isEmpty {
-        do { print(try await engine.run(args.joined(separator: " "))) } catch { await engine.close(); throw error }
+        do {
+            print(try await engine.run(args.joined(separator: " ")))
+            try await engine.voice.quiet() // it may still be reading something aloud
+        } catch { await engine.close(); throw error }
         return await engine.close()
     }
     while let l = await line("axon> "), l != "exit" {

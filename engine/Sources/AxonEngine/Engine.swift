@@ -11,6 +11,8 @@ public struct Snapshot: Codable, Equatable, Sendable {
         public var hint = "", expires: Date?
     }
     public var status: Status, mode: Mode, question: Question?, last: String, heard: String, peek: String?, muted: Bool
+    /// Axon is saying something.
+    public var speaking = false
     public init(status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool) {
         self.status = status; self.mode = mode; self.question = question; self.last = last; self.heard = heard; self.peek = peek; self.muted = muted
     }
@@ -43,6 +45,12 @@ public final class Engine: AgentHost {
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, hearing: Status?
     var phase = Status.thinking
 
+    public let settings: Settings, voice: Voice
+    /// The request that runs now was spoken, so its answer is spoken too.
+    private(set) var aloud = false
+    /// The request has read something aloud already.
+    private var hasRead = false
+
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
     private var sandbox: SandboxControl { mode == .vmLinux ? linux : mac }
@@ -70,9 +78,15 @@ public final class Engine: AgentHost {
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
-    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
+    public init(
+        mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), settings: Settings? = nil, speaker: Speaker? = nil,
+        open: @escaping Connect = Engine.connect
+    ) {
+        let settings = settings ?? Settings()
+        self.settings = settings; voice = Voice(speaker ?? SystemSpeaker(), settings)
         self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
         agent = Agent(host: self, brain: brain)
+        addSettings()
     }
 
     /// Opens the client for each target.
@@ -96,7 +110,9 @@ public final class Engine: AgentHost {
         let ask = question.map { q in
             Snapshot.Question(id: q.id, text: q.text, hint: q.expires == nil ? "" : needsName(Date()) ? "Say “Axon, yes” or “no”" : "Say “yes” or “no”", expires: q.expires)
         }
-        return Snapshot(status: status, mode: mode, question: ask, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted)
+        var s = Snapshot(status: status, mode: mode, question: ask, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted)
+        s.speaking = voice.active
+        return s
     }
     private var status: Status {
         if question != nil { return .confirming }
@@ -134,7 +150,7 @@ public final class Engine: AgentHost {
     }
 
     /// Suspends the VMs once nothing has used them for a while, also after a switch to another target.
-    private func touch() {
+    func touch() {
         idle?.cancel()
         guard idleSuspend > 0 else { return }
         idle = Task { [weak self, idleSuspend] in
@@ -152,23 +168,47 @@ public final class Engine: AgentHost {
         }
     }
 
-    /// Runs one request in the person's own words and returns the answer.
+    /// Runs one request in the person's own words and returns the answer. `aloud` also speaks the answer, unless the person
+    /// switched that off. A request that ends in "read it aloud" is read in any case.
     @discardableResult
-    public func run(_ text: String) async throws -> String { try await run(Intent.parse(text)) }
+    public func run(_ text: String, aloud: Bool = false) async throws -> String {
+        if let change = settings.hear(text) {
+            let said = change()
+            log(said)
+            if aloud, !voice.active, settings["answers"] == "on", question == nil { voice.say(said) }
+            return said
+        }
+        return try await run(Intent.parse(text), aloud: aloud)
+    }
     /// The note goes in front of the answer.
-    func run(_ intent: Intent, note: String = "") async throws -> String {
+    func run(_ intent: Intent, aloud: Bool = false, note: String = "") async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
+        voice.stop()
         phase = .thinking
+        self.aloud = aloud; hasRead = false
         request = intent.task; self.note = note
         let work = Task { try await perform(intent, note) }
         running = work
         defer { running = nil; touch() }
-        do { return try await work.value } catch {
+        do {
+            let result = try await work.value
+            if work.isCancelled { return Self.stopped }
+            if aloud, !hasRead { answer(result) }
+            return result
+        } catch {
             if work.isCancelled { return Self.stopped }
             fail(error)
+            if aloud { answer(error.localizedDescription) }
             throw error
         }
     }
+    /// Speaks a short version of an answer, when the person wants that.
+    private func answer(_ text: String) {
+        guard settings["answers"] == "on", question == nil else { return }
+        voice.say(agent.private ? "The answer is on the screen." : Speakable.short(text))
+    }
+    /// Ends what Axon is saying and nothing else.
+    public func hush() { voice.stop() }
     static let stopped = "Stopped."
     private func perform(_ intent: Intent, _ note: String) async throws -> String {
         if let m = intent.mode { await setTarget(m) }
@@ -195,6 +235,8 @@ public final class Engine: AgentHost {
     public func toggleDictation() { muted = false; onDictate() }
 
     func confirm(_ text: String) async throws -> Bool {
+        // What Axon says must not be heard as the answer, so it finishes first, and nothing is said while a question is open.
+        try await voice.quiet()
         if let ask { return try await ask(text) }
         let id = UUID().uuidString
         return try await withTaskCancellationHandler {
@@ -219,15 +261,17 @@ public final class Engine: AgentHost {
         return true
     }
 
-    /// Ends the current task and nothing else.
-    public func cancel() {
-        guard let running else { return }
+    /// Ends the current task and what Axon is saying, or with `whole` false only the latter.
+    public func cancel(whole: Bool = true) {
+        voice.stop()
+        guard whole, let running else { return }
         running.cancel(); log("Stopped")
     }
 
     /// Stops the agent first, then everything it started.
     public func panic() async {
         muted = true
+        voice.stop()
         onPanic()
         let work = running
         work?.cancel()
@@ -249,10 +293,20 @@ public final class Engine: AgentHost {
         let target = tool(
             "set_target", "Switch where actions run: host_current (this screen), host_virtual (hidden display on this Mac), vm_macos or vm_linux (sandbox). Use it only when the user asks.",
             ["mode": ["type": "string", "enum": Mode.allCases.map(\.rawValue)] as JSON], ["mode"])
-        guard mode.isVM else { return [target] }
+        let common = [
+            tool(
+                "speak", "Read text aloud to the user. Use it only when the user asks to hear something, such as \"read it aloud\". Put everything they should hear in text, in its own language.",
+                ["text": ["type": "string"]], ["text"]),
+            tool(
+                "change_setting", "Change one of Axon's own settings. Use it only when the user asks for that. Values: \(settings.forModel)",
+                ["name": ["type": "string", "enum": settings.list.filter(\.byModel).map(\.id)] as JSON, "value": ["type": "string"]], ["name", "value"]),
+        ]
+        guard mode.isVM else { return [target] + common }
         // Linux windows are on the Mac's screen already, so there is nothing to peek at.
         return [
-            target, tool("sandbox_reset", "Delete the sandbox VM and start a clean one. Use it only when the user asks."),
+            target
+        ] + common + [
+            tool("sandbox_reset", "Delete the sandbox VM and start a clean one. Use it only when the user asks."),
             tool("sandbox_list_shared_files", "List the files shared between this Mac and the sandbox."),
         ]
             + (mode == .vmMacOS ? [tool("sandbox_peek", "Show or hide the sandbox screen for the user.", ["visible": ["type": "boolean"]], ["visible"])] : [])
@@ -263,6 +317,16 @@ public final class Engine: AgentHost {
             guard let m = (args["mode"] as? String).flatMap(Mode.init) else { return ToolOutput("Unknown mode. Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).", isError: true) }
             await setTarget(m)
             return ToolOutput("Target is now \(m.rawValue).")
+        case "speak":
+            if agent.private { return ToolOutput("A password manager was open during this conversation, so nothing is read aloud. Tell the user to read it on the screen.", isError: true) }
+            let text = Speakable.clean("\(args["text"] ?? "")")
+            guard !text.isEmpty else { return ToolOutput("There is no text to read.", isError: true) }
+            try Task.checkCancellation()
+            hasRead = true
+            voice.say(text)
+            return ToolOutput("It is being read aloud now. Do not repeat it in your answer.")
+        case "change_setting":
+            do { return ToolOutput(try settings.set("\(args["name"] ?? "")", "\(args["value"] ?? "")", by: .model)) } catch { return ToolOutput(error.localizedDescription, isError: true) }
         case "sandbox_reset": try await reset(); return ToolOutput("The sandbox is clean.")
         case "sandbox_peek": let v = args["visible"] as? Bool == true; onPeek(v); return ToolOutput(v ? "Peek is open." : "Peek is closed.")
         case "sandbox_list_shared_files": return ToolOutput(try await sandbox.sharedFiles())
@@ -273,6 +337,7 @@ public final class Engine: AgentHost {
     public func close() async {
         idle?.cancel()
         running?.cancel()
+        voice.stop()
         await disconnect()
         Shell.killAll()
     }
@@ -305,6 +370,7 @@ public final class ControlServer {
         case "GET /status": return (200, (try? JSONEncoder().encode(e.snapshot)) ?? Data())
         case "POST /panic": await e.panic(); return ok()
         case "POST /mute": e.muted = j["muted"] as? Bool == true; return ok()
+        case "POST /hush": e.hush(); return ok()
         case "POST /dictate": e.toggleDictation(); return ok()
         case "POST /answer": return ok(e.answer(j["id"] as? String ?? "", j["yes"] as? Bool == true))
         case "POST /target":

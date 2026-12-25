@@ -101,6 +101,7 @@ final class Agent {
                 let isTree = c.name == "get_ui_tree" && !out.isError
                 let tree = isTree ? out.text : try await after(c.name, out)
                 history.append(Message(role: "tool", content: isTree ? "" : out.text, toolName: c.name, tree: tree))
+                history[history.count - 1].secret = app.map { $0.bundleID.has(Gates.passwordApps) } ?? false
                 let key = c.name + json(c.args) + out.text
                 repeats = key == last ? repeats + 1 : 0
                 last = key
@@ -109,6 +110,9 @@ final class Agent {
         }
         return "I stopped after \(maxSteps) steps without finishing."
     }
+
+    /// Something from a password manager is still in the conversation.
+    var `private`: Bool { history.suffix(40).contains(where: \.secret) }
 
     /// Old trees are stale and large, so only the newest one stays in the prompt.
     private func window() -> [Message] {

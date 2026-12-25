@@ -22,9 +22,11 @@ public enum Heard: Equatable, Sendable {
     case answer(String, named: Bool, short: Bool)
 }
 
+/// How whisper spells the name.
+let names = "axons?|axel|axen|axan|axxon|achsen|akson|aksen|exx?on|аксон|аксен|аксель"
 /// The text after "Axon", or nil when the name was not said. Accepts common ways whisper spells it.
 public func afterName(_ text: String) -> String? {
-    guard let r = text.range(of: #"(?i)^\W*(?:(?:hey|ok|okay|hi)\W+)?(?:axons?|axel|axen|axan|axxon|achsen|akson|aksen|exx?on|аксон|аксен|аксель)\b\W*"#, options: .regularExpression) else {
+    guard let r = text.range(of: #"(?i)^\W*(?:(?:hey|ok|okay|hi)\W+)?(?:\#(names))\b\W*"#, options: .regularExpression) else {
         return nil
     }
     return String(text[r.upperBound...]).trimmed
@@ -40,15 +42,24 @@ public actor Listener {
     private var dictating = false
     /// The open question, and how long it has been quiet since it opened. An answer has to start after a pause.
     private var question: String?, pause = 0
-    private let onState: @Sendable (Status?) -> Void, onWake: @Sendable () -> Void
+    /// Whether Axon itself could be heard during the phrase being collected, and during the last one that ended.
+    private var mixed = false, sinceOwn = 1000
+    /// How loud Axon's own voice lately was in the microphone, and how often somebody talked over it without meaning Axon.
+    private var levels: [Float] = [], interruptions = 0, margin: Float = 1.3
+    /// After such a pause: how many pieces ago it was, and whether anybody was heard since. Axon's own voice ends with the pause, a person goes on.
+    private var probe: Int?, goesOn = false
+    public private(set) var overheard = false
+    public var awake: Bool { state != .asleep }
+    private let onState: @Sendable (Status?) -> Void, onWake: @Sendable () -> Void, onTalk: @Sendable () -> Void
     private let onText: @Sendable (String, Bool) -> Void
     private var reported: Status?
 
     public init(
-        ears: Ears, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
+        ears: Ears, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onTalk: @escaping @Sendable () -> Void = {},
+        onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
         transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.onState = onState; self.onWake = onWake; self.onText = onText; self.transcribe = transcribe
+        self.ears = ears; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -56,23 +67,34 @@ public actor Listener {
     }
 
     /// Keeps the microphone open for a while without the wake word.
-    public func followUp() { state = .waiting; named = false; waited = 0; speech = []; quiet = 0; report() }
+    public func followUp() { state = .waiting; named = false; waited = 0; speech = []; ring = []; quiet = 0; mixed = false; report() }
     public func toggleDictation() { dictating.toggle(); if dictating { followUp() } else { sleep() } }
-    public func sleep() { state = .asleep; speech = []; ring = []; dictating = false; ears.reset(); report() }
+    public func sleep() { state = .asleep; probe = nil; speech = []; ring = []; dictating = false; ears.reset(); report() }
 
-    /// With a question, every phrase is heard as an answer to it.
-    public func push(_ chunk: PCM, question open: String? = nil) async throws -> Heard? {
+    /// With a question, every phrase is heard as an answer to it. `own` says that Axon is talking, or just was.
+    public func push(_ chunk: PCM, question open: String? = nil, own: Bool = false) async throws -> Heard? {
         if open != question { turn(to: open) }
+        if own, question != nil || state != .asleep && !named {
+            // Without the name, this could be Axon's own voice. It must never answer a question, be typed, or give an order.
+            ring = []; speech = []; quiet = 0; pause = 0; named = false
+            if state != .asleep { state = .waiting }
+            return nil
+        }
+        sinceOwn = own ? 0 : sinceOwn + 1
+        if own { mixed = true }
+        overheard = mixed
         ring.append(chunk)
         if ring.count > preRoll { ring.removeFirst() }
         let voice = try ears.voice(chunk) > 0.5
         if question != nil { return try await answer(chunk, voice) }
         switch state {
         case .asleep:
-            guard try ears.wake(chunk) >= threshold else { return try await secondChance(chunk, voice) }
-            onWake()
-            state = .hearing; named = true; quiet = 0
-            speech = ring // the name itself, for the second check
+            let woke = try ears.wake(chunk) >= threshold, over = talksOver(chunk, voice, own)
+            guard woke || over else { return try await secondChance(chunk, voice) }
+            if woke { onWake() } else { onTalk() }
+            probe = woke ? nil : 0; goesOn = false
+            state = .hearing; named = true; quiet = 0; mixed = sinceOwn < preRoll
+            speech = woke ? ring : ring.suffix(8) // the name itself, for the second check
             report()
             return nil
         case .waiting:
@@ -80,10 +102,28 @@ public actor Listener {
             return nil
         case .hearing:
             speech.append(chunk)
+            if let n = probe {
+                goesOn = goesOn || n >= 3 && voice
+                probe = n < 6 ? n + 1 : nil
+                if n == 6, !goesOn { margin *= 1.15; interruptions -= 1; sleep(); return nil }
+            }
             quiet = voice ? 0 : quiet + 1
             if quiet < silence, speech.count < longest { return nil }
             return try await finish()
         }
+    }
+
+    /// Over Axon's voice the wake model rarely recognizes the name. So anybody who is clearly louder than what is left of that voice
+    /// makes it pause, and the words then decide. After a few times without the name it reads on, since people are just talking.
+    private func talksOver(_ chunk: PCM, _ voice: Bool, _ own: Bool) -> Bool {
+        guard own else {
+            if sinceOwn > 40 { levels = []; interruptions = 0; margin = 1.3 }
+            return false
+        }
+        let level = (chunk.reduce(Float(0)) { $0 + Float($1) * Float($1) } / Float(chunk.count)).squareRoot()
+        if voice, levels.count >= 8, interruptions < 3, level > margin * max(60, levels.max()!) { interruptions += 1; return true }
+        levels = levels.suffix(39) + [level]
+        return false
     }
 
     private func turn(to open: String?) {
@@ -123,7 +163,7 @@ public actor Listener {
     private func secondChance(_ chunk: PCM, _ voice: Bool) async throws -> Heard? {
         if speech.isEmpty {
             guard voice else { return nil }
-            speech = Array(ring.suffix(5)); quiet = 0
+            speech = Array(ring.suffix(5)); quiet = 0; mixed = sinceOwn < 5
             return nil
         }
         speech.append(chunk)
@@ -131,20 +171,27 @@ public actor Listener {
         if quiet < silence, speech.count < longest { return nil }
         let text = try await transcribe(speech.flatMap { $0 }).trimmed
         speech = []; quiet = 0
-        guard afterName(text) != nil else { return nil }
+        guard called(text) != nil else { return nil }
         onWake()
         named = true
         return try await finish(text)
     }
 
+    /// Like afterName. But someone who talks over Axon says the name in the middle of what the microphone hears.
+    private func called(_ text: String) -> String? {
+        afterName(text) ?? (overheard ? text.match(#"(?i)^.*\b(?:\#(names))\b\W*(.*)$"#)?[1]?.trimmed : nil)
+    }
+
+    static let dictate = #"(?i)^(?:start )?dictat(?:e|ion)\b[\s,.:!]*"#
     private func finish(_ known: String? = nil) async throws -> Heard? {
         let wasNamed = named, text = if let known { known } else { try await transcribe(speech.flatMap { $0 }).trimmed }
-        let rest = afterName(text)
+        let rest = wasNamed ? called(text) : afterName(text)
         onText(text, !wasNamed || rest != nil)
         if wasNamed, rest == nil {
             sleep()
             // Speech recognition can drop the name that the wake model heard. Stopping by mistake costs little, so "stop" still counts.
-            return Steer.parse(text) == .stop ? .command(text) : nil
+            let end = overheard ? Speakable.sentences(text).last?.trimmed ?? "" : text
+            return Steer.parse(end) == .stop || overheard && Settings.plain(end).has("^(?:\(Engine.quiet))$") ? .command(end) : nil
         }
         let said = rest ?? text
         if dictating {
@@ -153,7 +200,8 @@ public actor Listener {
             return text.isEmpty ? nil : .dictation(text)
         }
         if said.isEmpty { followUp(); return nil }
-        if let r = said.range(of: #"(?i)^(?:start )?dictat(?:e|ion)\b[\s,.:!]*"#, options: .regularExpression) {
+        // Over Axon's own voice, the engine first checks who said it.
+        if !overheard, let r = said.range(of: Self.dictate, options: .regularExpression) {
             dictating = true
             followUp()
             let first = String(said[r.upperBound...]).trimmed
@@ -238,8 +286,19 @@ extension Engine {
         let whisper = transcribe == nil ? try await Whisper.start() : nil
         defer { whisper?.stop(); hearing = nil; hears = false }
         let listener = Listener(
-            ears: try ModelEars(), onState: { s in Task { @MainActor [weak self] in self?.hearing = s } },
-            onWake: { if chime { Task { @MainActor in NSSound(named: "Tink")?.play() } } },
+            ears: try ModelEars(),
+            onState: { s in
+                Task { @MainActor [weak self] in
+                    self?.hearing = s; if s == .dictating { self?.hush() }
+                }
+            },
+            onWake: {
+                Task { @MainActor [weak self] in
+                    self?.voice.pause() // so that the rest of the command is clear
+                    if chime { NSSound(named: "Tink")?.play() }
+                }
+            },
+            onTalk: { Task { @MainActor [weak self] in self?.voice.pause() } },
             onText: { t, named in
                 Task { @MainActor [weak self] in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
             },
@@ -248,9 +307,9 @@ extension Engine {
         onDictate = { Task { await listener.toggleDictation() } }
         // Each piece gets its time here, because the loop below falls behind while speech is recognized.
         let (sounds, out) = AsyncThrowingStream<Sound, Error>.makeStream(bufferingPolicy: .bufferingNewest(1000))
-        let pump = Task.detached {
+        let pump = Task.detached { [voice] in
             do {
-                for try await c in source { out.yield(Sound(pcm: c, at: Date(), playing: playing())) }
+                for try await c in source { out.yield(Sound(pcm: c, at: Date(), playing: playing(), own: voice.sounding)) }
                 out.finish()
             } catch { out.finish(throwing: error) }
         }
@@ -259,20 +318,38 @@ extension Engine {
         for try await sound in sounds {
             if sound.playing { played = sound.at }
             defer { reached = sound.at }
-            if muted { if hearing != nil { await listener.sleep() }; continue }
+            if muted { if hearing != nil { await listener.sleep() }; voice.resume(); continue }
             let heard: Heard?
             let open = asking(sound.at)
-            do { heard = try await listener.push(sound.pcm, question: open) } catch { fail(error); await listener.sleep(); continue }
+            do { heard = try await listener.push(sound.pcm, question: open, own: sound.own) } catch { fail(error); await listener.sleep(); continue }
             switch heard {
-            case nil: continue
+            case nil: if voice.paused, await !listener.awake { voice.resume() } // nothing was meant for Axon, so it reads on
             case .dictation(let text): do { try await dictate(text) } catch { fail(error) }
             case .answer(let text, let named, let short):
                 if named, steer(text, listener) { continue }
                 if let open { heardAnswer(open, text, named: named, short: short, at: sound.at) }
             case .command(let text):
-                // Speech during a task can only stop it or move it.
-                if busy { steer(text, listener) } else if Steer.parse(text) != .stop { work(listener) { try await self.run(text) } }
+                await command(text, listener, overheard: listener.overheard)
             }
+        }
+    }
+
+    private func command(_ text: String, _ listener: Listener, overheard: Bool) async {
+        if Steer.parse(text) == .stop || (voice.active || overheard) && Settings.plain(text).has("^(?:\(Self.quiet))$") { return cancel(whole: Steer.parse(text) == .stop) }
+        if overheard, voice.echoes(text) { return voice.resume() }
+        if text.has(Listener.dictate) { return toggleDictation() }
+        if settings.hear(text) != nil {
+            _ = try? await run(text, aloud: true)
+            return voice.resume()
+        }
+        let reading = voice.active
+        voice.stop()
+        // Speech during a task can only stop it or move it, unless all that is left of the task is to read something aloud.
+        if busy, steer(text, listener) || !reading { return }
+        cancel()
+        work(listener) {
+            while self.busy { try await Task.sleep(for: .milliseconds(10)) }
+            return try await self.run(text, aloud: true)
         }
     }
 
@@ -281,7 +358,8 @@ extension Engine {
         Task {
             let answer = try? await task()
             // Someone who stopped a task wants quiet, and one that moved is still running.
-            if answer != Self.stopped, !muted, !busy { await listener.followUp() }
+            guard answer != Self.stopped, (try? await voice.quiet()) == true, !muted, !busy else { return }
+            await listener.followUp()
         }
     }
     /// Acts on what was said to a running task, without the model. Returns false when it was something else.

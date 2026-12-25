@@ -22,6 +22,8 @@ public enum Gates {
     static let sensitiveBundles =
         #"(?i)^com\.apple\.(terminal|keychainaccess|passwords|systempreferences|securityagent|scripteditor2)$|^com\.googlecode\.iterm2$|^com\.mitchellh\.ghostty$|^dev\.warp\.|^net\.kovidgoyal\.kitty$|^(io|org)\.alacritty|^com\.github\.wez\.wezterm$|1password|bitwarden|dashlane|lastpass|keepass|enpass|protonpass|nordpass"#
     static let sensitiveNames = #"(?i)\b(terminal|iterm|ghostty|warp|kitty|1password|bitwarden|passwords|keychain|wallet|bank(ing)?|revolut|paypal|wise|coinbase|binance|metamask|ledger)\b"#
+    /// What these show is never read aloud.
+    static let passwordApps = #"(?i)^com\.apple\.(keychainaccess|passwords)$|1password|bitwarden|dashlane|lastpass|keepass|keeper|enpass|protonpass|proton\.pass|nordpass|roboform"#
     static let messaging = #"(?i)^com\.apple\.(mail|mobilesms)$|slack|telegram|whatsapp|discord|signal|outlook|teams|spark|messenger|viber|zoom"#
     /// Labels that send, publish, pay for, or destroy something.
     static let riskyLabel =
@@ -36,7 +38,7 @@ public enum Gates {
         }
         if a.mode.isVM { return nil }
         switch a.tool {
-        case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
+        case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files", "speak", "change_setting": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
         case "click", "type", "hotkey": break
         default: return "Use \(a.tool)"
