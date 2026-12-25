@@ -5,8 +5,8 @@ types and runs commands, on your desktop or in a sandbox. Nothing leaves the com
 
 ![Axon opens Calculator and types 12 times 7](docs/demo.gif)
 
-Recorded in a virtual machine with `qwen3:8b` on an M5 Pro. The request was sent as text, because the machine has no
-microphone. Thinking is shown at 4× speed, and the task took 16 seconds in all.
+Recorded in a virtual machine with `qwen3:8b`. The request was sent as text, because the machine has no microphone.
+Thinking is shown at 4× speed.
 
 ## Where it works
 
