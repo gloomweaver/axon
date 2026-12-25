@@ -95,6 +95,18 @@ struct EngineTests {
         ("open my notes", nil), ("start in the background", nil),
     ])
     func onlyAPlainRequestSkipsTheModel(_ said: String, _ app: String?) { #expect(Shortcut.appToOpen(said) == app) }
+    @Test(arguments: [
+        ("Open youtube.com in Safari", ["name": "Safari", "url": "youtube.com"]), ("go to https://example.com/a?b=1.", ["url": "https://example.com/a?b=1"]),
+        ("Открой пример.рф в Google Chrome", ["name": "Google Chrome", "url": "пример.рф"]), ("please open news.bbc.co.uk", ["url": "news.bbc.co.uk"]),
+        ("open report.pdf", nil), ("open notes.md in TextEdit", nil), ("open Safari.app", nil), ("open youtube.com and search for cats", nil),
+        ("open youtube.com in Safari and search for cats", nil), ("open youtube.com in a new tab", nil), ("open Safari", nil),
+    ])
+    func onlyAPlainWebAddressSkipsTheModel(_ said: String, _ args: [String: String]?) { #expect(Shortcut.pageToOpen(said) == args) }
+    @Test func opensAWebPageWithoutTheModel() async throws {
+        let r = rig([.say("model")])
+        #expect(try await r.engine.run("Open youtube.com in Safari") == "Safari is open and in front.")
+        #expect(r.brain.seen.isEmpty && r.target.calls == [#"open_app {"name":"Safari","url":"youtube.com"}"#])
+    }
     @Test func anIncompleteCallGoesBackToTheModelInsteadOfAsking() async throws {
         let r = rig([.call("run_shell", ["command": "ls"])])
         r.engine.ask = neverAsk

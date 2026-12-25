@@ -50,7 +50,7 @@ final class Agent {
 
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
-        if let name = Shortcut.appToOpen(task), let answer = try await open(name, task) { return answer }
+        if let args = Shortcut.pageToOpen(task) ?? Shortcut.appToOpen(task).map({ ["name": $0] }), let answer = try await open(args, task) { return answer }
         history.append(Message(role: "user", content: task))
         var results: [String: Int] = [:], silent = 0, doubted = false
         for _ in 0..<maxSteps {
@@ -101,10 +101,9 @@ final class Agent {
         return "I stopped after \(maxSteps) steps without finishing."
     }
 
-    /// Opens an app without asking the model. Returns nil when there is no such app, so that the model can work out what was meant.
-    private func open(_ name: String, _ task: String) async throws -> String? {
+    /// Opens an app or a web page without asking the model. Returns nil when there is no such app, so that the model can work out what was meant.
+    private func open(_ args: [String: String], _ task: String) async throws -> String? {
         host.phase = .acting
-        let args = ["name": name]
         host.log("open_app \(json(args))")
         guard let out = try? await host.target().call("open_app", args), !out.isError else { try Task.checkCancellation(); return nil }
         history += [
