@@ -72,7 +72,8 @@ final class Guest: @unchecked Sendable {
         )
     }
     /// Real input and pictures through the VM's screen.
-    func screen(_ steps: String...) async throws {
+    func screen(_ steps: String...) async throws { try await screen(steps) }
+    func screen(_ steps: [String]) async throws {
         guard let u = box.peekURL() else { throw AxonError("No VNC address") }
         let r = try await Programs.run(root.appendingPathComponent("menubar/.build/release/axon-vnc").path, [u] + steps)
         if r.code != 0 { throw AxonError(r.stderr) }
