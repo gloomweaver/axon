@@ -36,6 +36,7 @@ public struct Ollama: Brain {
         c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
+    private static var options: JSON { ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] }
     public init(model: String = Config.model) { self.model = model }
 
     /// With onThought the answer comes in pieces, and the reasoning is passed on at once.
@@ -79,7 +80,7 @@ public struct Ollama: Brain {
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await chat(messages, tools: tools) { _ in } }
     public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
         let request: JSON = [
-            "model": model, "messages": messages.map(Self.encode), "think": think, "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] as JSON,
+            "model": model, "messages": messages.map(Self.encode), "think": think, "options": Self.options,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ]
         let m = try await post(request, onThought: onThought)
@@ -87,6 +88,7 @@ public struct Ollama: Brain {
         return Message(role: "assistant", content: m["content"] as? String ?? "", calls: calls)
     }
     public func look(_ image: String, _ question: String) async throws -> String {
-        try await post(["model": vision, "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
+        // With another context size than in chat, Ollama would load the same model again.
+        try await post(["model": vision, "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
     }
 }
