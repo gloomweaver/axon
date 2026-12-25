@@ -29,6 +29,8 @@ final class Agent {
     private unowned let host: AgentHost
     private let brain: Brain
     private let maxSteps = 30
+    /// Which of several actions planned together this is, such as "2/5 · ".
+    private var part = ""
     /// Tools for the engine, not for the model.
     static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window"]
 
@@ -72,7 +74,8 @@ final class Agent {
             }
             history.append(reply)
             if reply.calls.isEmpty { return reply.content.trimmed }
-            for c in reply.calls {
+            for (i, c) in reply.calls.enumerated() {
+                part = reply.calls.count > 1 ? "\(i + 1)/\(reply.calls.count) · " : ""
                 try Task.checkCancellation()
                 host.log("\(c.name) \(json(c.args))")
                 host.phase = .acting
@@ -129,7 +132,7 @@ final class Agent {
         var lands = app
         if name == "hotkey" || name == "type" && args["id"] == nil { lands = Self.app(try await target.call("frontmost_app", [:]).structured) }
 
-        host.show(Activity.describe(name, args, element: elements[elementID(args["id"])], app: lands))
+        host.show(part + Activity.describe(name, args, element: elements[elementID(args["id"])], app: lands))
         if let q = Gates.question(Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])), try await !host.confirm(q) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }

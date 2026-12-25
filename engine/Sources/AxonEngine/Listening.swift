@@ -207,15 +207,7 @@ extension Engine {
             case nil: continue
             case .dictation(let text): do { try await dictate(text) } catch { fail(error) }
             case .command(let text):
-                if busy {
-                    // Speech during a task can only stop it.
-                    if text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel() }
-                    continue
-                }
-                // Not awaited, so that "Axon, stop" is still heard while the task runs.
-                Task {
-                    _ = try? await run(text); if !muted { await listener.followUp() }
-                }
+                take(text) { if !self.muted { await listener.followUp() } }
             }
         }
     }

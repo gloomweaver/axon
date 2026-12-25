@@ -67,6 +67,11 @@ public struct Intent: Equatable {
         (#"(?i)\b(?:in the background|on (?:the |a )?(?:virtual|hidden) (?:display|screen))\b"#, .hostVirtual),
         (#"(?i)\bon (?:my|this|the current) (?:mac|screen|display|desktop)\b"#, .hostCurrent),
     ]
+    /// "Axon, let me type" opens the text field. It has to be the whole sentence.
+    static func wantsToType(_ text: String) -> Bool {
+        text.has(#"(?i)^\W*(?:please )?(?:let me type|i(?:'ll| will|'d like to| want to)? (?:rather )?type(?: it| this)?|(?:open|show)(?: me)? (?:the |your )?(?:text|input) (?:field|box))\W*$"#)
+            || text.has(#"(?i)^\W*(?:(?:дай|можно) (?:мне )?(?:написать|напечатать)|я (?:напишу|напечатаю|хочу (?:написать|напечатать))|(?:открой|покажи) (?:текстовое )?поле(?: ввода)?)\W*$"#)
+    }
     /// Finds "in the sandbox" and similar in the person's own words, which need no confirmation.
     public static func parse(_ text: String) -> Intent {
         var task = text.trimmed

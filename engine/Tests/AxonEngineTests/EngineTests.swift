@@ -183,6 +183,34 @@ struct EngineTests {
         #expect(try await run.value == "84")
         #expect(e.trail[1].thought == "Okay, 12 times 7 needs Calculator. Then")
     }
+    @Test func typedRequestsTakeTheSamePathAsSpokenOnes() async throws {
+        let r = rig([.call("run_shell", ["cmd": "ls"]), .say("done")])
+        #expect(r.engine.take("list my files"))
+        try await until { r.engine.snapshot.question != nil } // the same confirmation as for speech
+        #expect(!r.engine.take("open Notes")) // a running task can only be stopped
+        #expect(r.engine.take("Stop."))
+        try await until { !r.engine.busy }
+        #expect(r.target.calls.isEmpty && r.engine.snapshot.step == "Stopped" && r.engine.snapshot.done)
+    }
+    @Test func theTextFieldOpensByVoice() {
+        let r = rig([])
+        var opened = 0
+        r.engine.onType = { opened += 1 }
+        for t in ["Let me type.", "please let me type", "I'll type", "open the text field", "Дай мне напечатать", "открой поле ввода"] { #expect(r.engine.take(t)) }
+        #expect(opened == 6 && !r.engine.busy)
+        for t in ["type hello in Notes", "open the text file", "let me type hello"] { #expect(!Intent.wantsToType(t)) }
+    }
+    @Test func theResultSaysWhetherItWorkedAndCanBeClosed() async throws {
+        let r = rig([.say("All done.")])
+        try await r.engine.run("make it bold")
+        let s = r.engine.snapshot
+        #expect(s.done && !s.failed && s.request == "“make it bold”")
+        r.engine.dismissResult()
+        #expect(r.engine.snapshot.step.isEmpty)
+    }
+    @Test func actionsPlannedTogetherAreCounted() async throws {
+        #expect(Activity.describe("open_app", ["name": "Calculator"], element: nil, app: nil) == "Opening Calculator")
+    }
     @Test func aPasswordIsNeverShown() {
         let s = Activity.describe("type", ["id": 1, "text": "hunter2"], element: Element(role: "SecureTextField", label: "Password"), app: AppRef(name: "Safari", bundleID: ""))
         #expect(s == "Typing a password in Safari")

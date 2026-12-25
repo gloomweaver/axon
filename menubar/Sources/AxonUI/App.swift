@@ -12,6 +12,16 @@ public final class Model: ObservableObject {
     var previous: Mood
     @Published public var logoVisible = true
     @Published var trail: [Activity] = []
+    /// The text field is open.
+    @Published public var typing = false
+    /// The shortcut that opens it, such as "opt+cmd+a".
+    @Published public var shortcut = Shortcut.chosen { didSet { Shortcut.chosen = shortcut; listen() } }
+    /// Something to tell outside of a task. It goes away by itself.
+    @Published var notice = ""
+    /// Another app already has the shortcut.
+    @Published var shortcutTaken = false
+    /// The mouse is over a long answer, which then stays.
+    var reading = false
     public let engine: Engine
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
@@ -33,11 +43,14 @@ public final class Model: ObservableObject {
             return NSApp.terminate(nil) // another copy is running
         }
         engine.onPeek = { [weak self] in self?.onPeek($0) }
+        listen()
+        engine.onType = { [weak self] in self?.typing = true }
         Task {
             var working = false
             while !Task.isCancelled {
-                let next = engine.snapshot
+                let next = demo ?? engine.snapshot
                 if next != state { state = next }
+                if reading { engine.keepResult() }
                 if engine.trail != trail { trail = engine.trail }
                 if !engine.busy, working { Pointer.hide() }
                 working = engine.busy
@@ -53,6 +66,33 @@ public final class Model: ObservableObject {
     public func quit() {
         Task {
             await engine.close(); control?.stop(); NSApp.terminate(nil)
+        }
+    }
+    /// The moment of the demo that is on screen.
+    private var demo: Snapshot?, playing: Task<Void, Never>?
+    /// Plays every state of the overlay. A real task ends it.
+    public func playDemo() {
+        playing?.cancel()
+        playing = Task { [weak self] in
+            for c in Demo.tour {
+                guard let self, !engine.busy, !typing, !Task.isCancelled else { break }
+                demo = c.s
+                try? await Task.sleep(for: .seconds(c.lasts))
+            }
+            if !Task.isCancelled { self?.demo = nil }
+        }
+    }
+    private func listen() {
+        shortcutTaken = !HotKeys.open(shortcut) { [weak self] in self?.typing.toggle() }
+        guard shortcutTaken, let s = Shortcut(shortcut)?.text else {
+            notice = ""
+            return
+        }
+        let text = "\(s) is used by another app. Choose another shortcut in Axon's menu."
+        notice = text
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if self?.notice == text { self?.notice = "" }
         }
     }
 }
@@ -72,25 +112,18 @@ public struct MenuView: View {
         }.disabled(model.engine.busy)
         if model.state.peek != nil { Button("Peek at the sandbox", action: peek) }
         Button("Show steps and reasoning", action: reasoning)
+        Button("Type a request\(Shortcut(model.shortcut).map { "  \($0.text)" } ?? "")") { model.typing = true }
+        Picker("Shortcut for typing", selection: $model.shortcut) {
+            ForEach(Shortcut.choices + (Shortcut.choices.contains(model.shortcut) ? [] : [model.shortcut]), id: \.self) { Text(Shortcut($0)?.text ?? "None").tag($0) }
+        }
+        if model.shortcutTaken { Text("Another app already uses this shortcut. Choose another one.") }
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
-        Toggle("Show the logo", isOn: $model.logoVisible)
+        Toggle("Show the cell", isOn: $model.logoVisible)
+        Button("Play a demo of the overlay") { model.playDemo() }.disabled(model.engine.busy)
         Divider()
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
         Button("Quit Axon") { model.quit() }
-    }
-}
-
-struct Overlay: View {
-    @ObservedObject var model: Model
-    var body: some View {
-        VStack(spacing: 0) {
-            Badge(NeuronView(mood: model.mood, from: model.previous, since: model.since, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
-            // The window keeps its size, so nothing jumps when the line comes and goes.
-            ZStack(alignment: .top) { if !model.state.step.isEmpty { StepLine(step: model.state.step, gist: model.state.gist).transition(.opacity) } }
-                .animation(.easeOut(duration: 0.2), value: model.state.step.isEmpty)
-                .frame(width: 460, height: 30, alignment: .top)
-        }
     }
 }
 
@@ -105,68 +138,178 @@ struct Ask: View {
                 Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
             }
         }
-        .padding(14).frame(width: 340).glass(in: .rect(cornerRadius: 20))
+        .padding(16).frame(width: 340)
     }
 }
 
-/// The logo at the top center. It never takes focus and lets every click through.
+/// Everything that hangs from the top of the screen. The web lies on top and lets every click through. The panes are
+/// windows of their own, so nothing around them blocks a click either.
 @MainActor
 public final class Panels {
     private let model: Model
-    private let logo: NSPanel
-    private let ask: NSPanel
-    private var asked: String?
+    private let web = panel(clickThrough: true), pods = panel(clickThrough: true), ask = panel(clickThrough: false), cell = panel(clickThrough: false)
+    private let stage = Stage(), view = WebView(), button = CellButton()
+    private lazy var field = Field(stage: stage)
+    private var asked: String?, askRect = CGRect.zero, askRoom = CGRect.zero
+    private var edge: Edge?, hides = false
     private var peek: NSPanel?
     private var client: VNCClient?
     private var trail: NSPanel?
     private var watch: [Any] = []
+    /// The display it hangs from. Opening the text field brings it to the one with the mouse pointer.
+    private var display: CGDirectDisplayID?
 
-    static func panel(_ level: NSWindow.Level, clickThrough: Bool) -> NSPanel {
-        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.level = level
+    static func float(_ p: NSPanel) {
+        p.level = .statusBar
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = !clickThrough
+        p.hasShadow = false
         p.hidesOnDeactivate = false
-        p.ignoresMouseEvents = clickThrough
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    }
+    static func panel(clickThrough: Bool) -> NSPanel {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        float(p)
+        p.ignoresMouseEvents = clickThrough
         return p
     }
     public init(model: Model) {
         self.model = model
-        logo = Self.panel(.statusBar, clickThrough: true)
-        ask = Self.panel(.statusBar, clickThrough: false)
-        logo.contentView = NSHostingView(rootView: Overlay(model: model))
-        logo.setContentSize(logo.contentView!.fittingSize)
-        place()
+        web.level = .statusBar + 1; cell.level = .statusBar + 2
+        web.setContentSize(Scene.size); web.contentView = view
+        pods.contentView = NSHostingView(rootView: PodsView(stage: stage))
+        stage.close = { [weak model] in model?.engine.dismissResult() }
+        stage.hover = { [weak self] in self?.model.reading = $0 && self?.pods.ignoresMouseEvents == false }
+        view.moved = { [weak self] in self?.follow($0, settled: $1) }
+        cell.contentView = button
+        button.action = { [weak model] in model?.typing = true }
+        field.submit = { [weak model] text in
+            guard let model else { return false }
+            if model.engine.busy { return model.engine.take(text) }
+            // The field gives the keyboard back first, so the request finds the person's own app and selection.
+            DispatchQueue.main.async { model.engine.take(text) }
+            return true
+        }
+        field.closed = { [weak model] in model?.typing = false }
         model.onPeek = { [weak self] in $0 ? self?.openPeek() : self?.peek?.close() }
-        watch.append(model.$logoVisible.sink { [weak self] in $0 ? self?.logo.orderFrontRegardless() : self?.logo.orderOut(nil) })
-        watch.append(model.$state.sink { [weak self] in self?.show($0.question) })
-        watch.append(
-            NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.place() }
-            })
+        watch.append(model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in MainActor.assumeIsolated { self?.refresh() } })
+        for (center, name) in [
+            (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification), (NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
+        ] {
+            watch.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } })
+        }
+        // The slider for Liquid Glass and the switch between light and dark, while Axon runs.
+        looks = LookWatch { [weak self] in self?.refresh() }
+        refresh()
     }
-    private func place() {
-        // Screen 0 has the menu bar. The logo sits just below it, clear of a notch.
-        guard let s = NSScreen.screens.first else { return }
-        let top = s.visibleFrame.maxY + 4 // the logo's own margin is transparent
-        logo.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - logo.frame.width / 2, y: top))
-        ask.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - ask.frame.width / 2, y: top - Badge.size.height))
+    private var looks: LookWatch?
+
+    /// Where things hang from: under a notch, under the menu bar, or at the very top when an app fills the screen.
+    struct Edge: Equatable {
+        var point: CGPoint, full: Bool
+        init(_ s: NSScreen, full: Bool) {
+            self.full = full
+            var x = s.frame.midX, y = full ? s.frame.maxY : s.visibleFrame.maxY
+            if s.safeAreaInsets.top > 0 {
+                if let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea { x = (l.maxX + r.minX) / 2 }
+                y = min(y, s.frame.maxY - s.safeAreaInsets.top)
+            }
+            point = CGPoint(x: x, y: y)
+        }
+        func place(_ r: CGRect) -> CGRect { CGRect(x: point.x + r.minX, y: point.y - r.maxY, width: r.width, height: r.height) }
     }
-    private func show(_ q: Snapshot.Question?) {
-        guard q?.id != asked else { return }
-        asked = q?.id
-        guard let q else { return ask.orderOut(nil) }
-        let v = NSHostingView(
-            rootView: Ask(question: q) { [weak self] yes in
-                self?.ask.orderOut(nil)
-                self?.model.engine.answer(q.id, yes)
-            })
-        ask.contentView = v
-        ask.setContentSize(v.fittingSize)
-        place()
-        ask.orderFrontRegardless()
+    private func screen() -> NSScreen? { NSScreen.screens.first { $0.id == display } ?? NSScreen.screens.first }
+    /// An app in full screen has a window that covers the display down to the notch. Reading that needs no permission.
+    private static func filled(_ s: NSScreen) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [], d = CGDisplayBounds(s.id)
+        return list.contains { w in
+            guard w[kCGWindowLayer as String] as? Int == 0, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
+            return r.width >= d.width && r.minX <= d.minX && r.maxY >= d.maxY && r.minY <= d.minY + s.safeAreaInsets.top
+        }
+    }
+
+    private func refresh() {
+        var state = model.state, mood = model.mood
+        if !model.notice.isEmpty, state.step.isEmpty, !model.typing { state.step = model.notice; state.done = true; state.failed = true; mood = .error }
+        if model.typing, !field.isVisible { display = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.id }
+        guard let screen = screen() else { return }
+        let edge = Edge(screen, full: Self.filled(screen))
+
+        // The panes, from top to bottom.
+        var rects: [CGRect] = []
+        if model.typing { rects.append(Field.rect) }
+        let top = model.typing ? Field.rect.maxY + 13 : Scene.top
+        question(state.question, top, place: rects.count)
+        let shown = model.logoVisible || model.typing || state.question != nil
+        let plan = shown ? Pod.plan(state, mood: mood, top: top) : []
+        rects += plan.map(\.rect)
+        if asked != nil { rects.append(askRect) }
+
+        let next: Scene = !rects.isEmpty ? .holding(rects) : mood == .listening || mood == .dictating ? .spread : .resting
+        if next == .resting, !model.engine.busy { display = nil }
+
+        // What fills the panes. A text that has gone stays until its pane has melted away.
+        let first = model.typing ? 1 : 0
+        for i in 0..<max(stage.panes.count, rects.count) where i < rects.count {
+            let pod = plan.indices.contains(i - first) ? plan[i - first] : nil
+            if stage.pods[i] != pod { stage.pods[i] = pod }
+        }
+        var taken: Set<Int> = model.typing ? [0] : []
+        if asked != nil { taken.insert(rects.count - 1) }
+        if stage.taken != taken { stage.taken = taken }
+
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // At rest it gets out of the way of an app in full screen, such as a film.
+        hides = !shown || next == .resting && edge.full
+        if self.edge != edge {
+            self.edge = edge
+            web.setFrame(edge.place(Self.all), display: true); pods.setFrame(edge.place(Self.all), display: true)
+            stage.origin = Self.all.origin
+        }
+        if !hides { web.orderFrontRegardless() }
+        view.show(next, mood, scale: screen.backingScaleFactor, look: .system, still: still)
+        if view.settled { follow(next.form, settled: true) }
+
+        if asked != nil { ask.setFrame(edge.place(askRoom), display: true); ask.orderFrontRegardless() } else { ask.orderOut(nil) }
+        if model.typing { field.setFrame(edge.place(Field.room), display: true); if !field.isVisible { field.open(busy: model.engine.busy) } } else { field.close() }
+        guard shown, !hides else { return cell.orderOut(nil) }
+
+        let body = next != .resting ? CGRect(x: -34, y: 0, width: 68, height: 32) : CGRect(x: -26, y: 0, width: 52, height: 20)
+        cell.setFrame(edge.place(body), display: false)
+        // While Axon works it may have to click there itself.
+        if model.typing || model.engine.busy { cell.orderOut(nil) } else { cell.orderFrontRegardless() }
+        button.setAccessibilityLabel("Axon: \(mood.rawValue). Type a request")
+        button.toolTip = "Type to Axon\(Shortcut(model.shortcut).map { " (\($0.text))" } ?? "")"
+    }
+    private static let all = CGRect(x: -Scene.size.width / 2, y: 0, width: Scene.size.width, height: Scene.size.height)
+    /// Moves the real glass along with the drawn glass, in the same frame.
+    private func follow(_ f: Form, settled: Bool) {
+        if stage.panes != f.panes { stage.panes = f.panes }
+        guard let edge else { return }
+        if f.panes.count <= stage.taken.count { pods.orderOut(nil) } else { pods.orderFrontRegardless() }
+        if settled {
+            for i in stage.pods.keys where i >= f.panes.count { stage.pods[i] = nil }
+            if hides { web.orderOut(nil) }
+        }
+        // Only a long answer needs the mouse. Its window then shrinks to the panes, so nothing next to them blocks a click.
+        let long = settled && stage.pods.contains { $0.value.long }
+        let room = long ? f.panes.map(\.rect).reduce(CGRect.null) { $0.union($1) }.integral : Self.all
+        pods.ignoresMouseEvents = !long
+        if !long { model.reading = false }
+        if stage.origin != room.origin { stage.origin = room.origin; pods.setFrame(edge.place(room), display: true) }
+    }
+    private func question(_ q: Snapshot.Question?, _ top: Double, place: Int) {
+        if q?.id != asked {
+            asked = q?.id
+            guard let q else { return }
+            let view = Ask(question: q) { [weak self] yes in self?.model.engine.answer(q.id, yes) }
+            askRect = CGRect(origin: .zero, size: NSHostingView(rootView: view).fittingSize)
+            askRect.origin = CGPoint(x: -askRect.width / 2, y: top)
+            askRoom = CGRect(x: askRect.minX - 10, y: 0, width: askRect.width + 20, height: askRect.maxY + 10)
+            ask.contentView = NSHostingView(rootView: StagePane(stage: stage, place: place, origin: askRoom.origin) { view })
+        }
     }
 
     public func openTrail() {
@@ -214,10 +357,28 @@ public final class Panels {
 
 /// System-wide shortcuts. They work without the Accessibility permission.
 public final class HotKeys {
-    private static var actions: [UInt32: () -> Void] = [:]
+    private static var actions: [UInt32: () -> Void] = [:], opener: EventHotKeyRef?
+    /// Registers the shortcut for the text field in place of the one before.
+    /// Returns false when another app already uses it. Axon then leaves it to that app.
+    static func open(_ s: String, _ action: @escaping () -> Void) -> Bool {
+        if let opener { UnregisterEventHotKey(opener) }
+        opener = nil
+        guard let s = Shortcut(s) else { return true }
+        // Only an exclusive request tells whether another app has the keys. It is given back at once, so Axon takes no
+        // shortcut away from anybody.
+        var probe: EventHotKeyRef?
+        guard RegisterEventHotKey(UInt32(s.key), UInt32(s.modifiers), EventHotKeyID(signature: 0x4158_4F4E, id: 0), GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &probe) == noErr
+        else { return false }
+        if let probe { UnregisterEventHotKey(probe) }
+        return add(key: s.key, modifiers: s.modifiers, action, &opener)
+    }
     /// Returns false when another app already owns the shortcut.
     @discardableResult
     public static func add(key: Int, modifiers: Int, _ action: @escaping () -> Void) -> Bool {
+        var ref: EventHotKeyRef?
+        return add(key: key, modifiers: modifiers, action, &ref)
+    }
+    private static func add(key: Int, modifiers: Int, _ action: @escaping () -> Void, _ ref: inout EventHotKeyRef?) -> Bool {
         if actions.isEmpty {
             var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             InstallEventHandler(
@@ -231,7 +392,22 @@ public final class HotKeys {
         }
         let id = UInt32(actions.count + 1)
         actions[id] = action
-        var ref: EventHotKeyRef?
         return RegisterEventHotKey(UInt32(key), UInt32(modifiers), EventHotKeyID(signature: 0x4158_4F4E, id: id), GetApplicationEventTarget(), 0, &ref) == noErr
     }
 }
+
+/// Tells when the look of glass changes in System Settings.
+private final class LookWatch: NSObject {
+    let changed: @MainActor () -> Void
+    private var appearance: NSKeyValueObservation?
+    @MainActor init(_ changed: @escaping @MainActor () -> Void) {
+        self.changed = changed
+        super.init()
+        UserDefaults.standard.addObserver(self, forKeyPath: GlassLook.tintKey, context: nil)
+        appearance = NSApplication.shared.observe(\.effectiveAppearance) { _, _ in DispatchQueue.main.async { changed() } }
+    }
+    deinit { UserDefaults.standard.removeObserver(self, forKeyPath: GlassLook.tintKey) }
+    override func observeValue(forKeyPath _: String?, of _: Any?, change _: [NSKeyValueChangeKey: Any]?, context _: UnsafeMutableRawPointer?) { DispatchQueue.main.async { [changed] in changed() } }
+}
+extension NSWindow.Level { static func + (l: Self, n: Int) -> Self { Self(rawValue: l.rawValue + n) } }
+extension NSScreen { var id: CGDirectDisplayID { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0 } }

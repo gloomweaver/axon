@@ -9,13 +9,33 @@ if let i = CommandLine.arguments.firstIndex(of: "--render"), i + 1 < CommandLine
     exit(0)
 }
 
+// A whole request as numbered frames: --film folder [typed] [dark] [wallpaper file]
+if let i = CommandLine.arguments.firstIndex(of: "--film"), i + 1 < CommandLine.arguments.count {
+    let more = Array(CommandLine.arguments.dropFirst(i + 2))
+    MainActor.assumeIsolated {
+        Preview.film(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]), paper: more.first { $0.contains("/") }, dark: more.contains("dark"), typed: more.contains("typed"))
+    }
+    exit(0)
+}
+// build-app.sh draws the app icon this way.
+if let i = CommandLine.arguments.firstIndex(of: "--icon"), i + 1 < CommandLine.arguments.count {
+    exit(Preview.icon(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])) ? 0 : 1)
+}
+
 @MainActor
 final class Delegate: NSObject, NSApplicationDelegate {
     static let model = Model()
     static var panels: Panels?
     func applicationDidFinishLaunching(_: Notification) {
         Self.panels = Panels(model: Self.model)
-        Task { await Self.model.begin() }
+        Task {
+            await Self.model.begin()
+        }
+        if CommandLine.arguments.contains("--demo") {
+            Task {
+                try? await Task.sleep(for: .seconds(2)); Self.model.playDemo()
+            }
+        }
         let engine = Self.model.engine
         if !HotKeys.add(key: kVK_Escape, modifiers: cmdKey | shiftKey, { Task { await engine.panic() } }) { NSLog("Cmd+Shift+Escape is taken by another app.") }
         // Asks once, and only when the permission is missing.
@@ -27,13 +47,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
 struct AxonApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     @ObservedObject var model = Delegate.model
-    static let symbols: [Mood: String] = [
-        .idle: "circle", .listening: "waveform", .dictating: "text.cursor", .thinking: "ellipsis.circle", .acting: "bolt.fill", .confirming: "questionmark.circle.fill", .stopped: "stop.circle",
-        .error: "exclamationmark.triangle",
-    ]
-    var body: some Scene {
-        MenuBarExtra("Axon", systemImage: Self.symbols[model.mood] ?? "circle") {
+    var body: some SwiftUI.Scene {
+        MenuBarExtra {
             MenuView(model: model, peek: { Delegate.panels?.openPeek() }, reasoning: { Delegate.panels?.openTrail() })
+        } label: {
+            Image(nsImage: Preview.menuBar(model.mood))
         }
     }
 }
