@@ -110,6 +110,9 @@ struct EngineTests {
         let fine = rig([.call("click", ["id": 2]), .say("Clicked 5 times.")], .vmMacOS)
         #expect(try await fine.engine.run("click it 5 times") == "Clicked 5 times.")
         #expect(fine.brain.seen.count == 2)
+        let step = rig([.call("click", ["id": 2]), .say("First 200, then 2.")], .vmMacOS)
+        step.target.counts = true
+        #expect(try await step.engine.run("work it out") == "First 200, then 2.")
         let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)
         #expect(try await id.engine.run("what does it show") == "It shows nothing.")
     }
