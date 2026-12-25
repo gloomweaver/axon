@@ -26,7 +26,7 @@ final class Agent {
     private let brain: Brain
     private let maxSteps = 30
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "guard"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 

@@ -119,6 +119,16 @@ public final class CuaDesktop: ToolClient {
         }
     }
 
+    /// cua-driver does not know Axon's rules, so the daemon on the same machine is asked first. Linux has no such apps.
+    private func allow(_ args: JSON) async throws {
+        guard display != nil else { return }
+        let r = try await own.call("guard", args)
+        if r.isError { throw AxonError(r.text) }
+    }
+    private static func refusePassword(_ e: Item) throws {
+        if e.role == "SecureTextField" { throw AxonError("This is a password field. Axon never types or clicks there. Ask the user to fill it in.") }
+    }
+
     private func perform(_ name: String, _ args: JSON) async throws -> ToolOutput {
         let named = args["app_name"] as? String
         switch name {
@@ -128,6 +138,7 @@ public final class CuaDesktop: ToolClient {
         case "get_ui_tree": return try await tree(named)
         case "screenshot":
             let w = try await window(try app(named))
+            try await allow(["pid": w.pid])
             var r = try await drive("get_window_state", ["pid": w.pid, "window_id": w.id, "include_accessibility_tree": false])
             guard !r.images.isEmpty else {
                 throw AxonError(display == nil ? "The window could not be captured." : "macOS has not allowed CuaDriver to capture the screen. Run: cua-driver permissions grant")
@@ -136,12 +147,16 @@ public final class CuaDesktop: ToolClient {
             return r
         case "click":
             let e = try item(args["id"])
+            try Self.refusePassword(e)
+            try await allow(["pid": e.pid, "input": true])
             try await drive("click", ["pid": e.pid, "window_id": e.window, "element_token": e.token])
             if display == nil { try await Task.sleep(for: .milliseconds(350)) } // GTK shows the press before it acts on it
             return ToolOutput("Clicked \(e.role) \"\(e.label)\".")
         case "type":
             let e = try item(args["id"]), text = "\(args["text"] ?? "")"
             guard Self.texts.contains(e.role) else { throw AxonError("Element \(elementID(args["id"])) is a \(e.role), not a text field. Click it instead.") }
+            try Self.refusePassword(e)
+            try await allow(["pid": e.pid, "input": true])
             if args["replace"] as? Bool == true {
                 try await drive("set_value", ["element_token": e.token, "value": text])
             } else {
@@ -155,6 +170,7 @@ public final class CuaDesktop: ToolClient {
             }
             guard let key = parts.popLast() else { throw AxonError("\"keys\" is empty.") }
             let w = try await window(try app(nil))
+            try await allow(["pid": w.pid, "input": true, "keys": "\(args["keys"] ?? "")"])
             // The Linux desktop has one keyboard focus, and it belongs to the agent.
             try await drive("press_key", ["pid": w.pid, "window_id": w.id, "key": key, "modifiers": parts].merging(display == nil ? ["delivery_mode": "foreground"] : [:]) { $1 })
             return ToolOutput("Pressed \(args["keys"] ?? "").")
@@ -202,6 +218,7 @@ public final class CuaDesktop: ToolClient {
             if (try? await window(k)) != nil { current = k; return ToolOutput("\(k.name) is open \(place).") }
             apps.removeAll { $0.pid == k.pid }
         }
+        try await allow(["name": name])
         let before = Set((try await drive("list_apps", [:]).structured?["apps"] as? [JSON] ?? []).compactMap { $0["pid"] as? Int })
         // Always a separate copy, so a window the person has open is never taken away. It starts without their
         // unsaved documents, which macOS would otherwise reopen in it.
@@ -211,6 +228,7 @@ public final class CuaDesktop: ToolClient {
             ?? [:]
         let app = App(pid: s["pid"] as? Int ?? 0, name: s["name"] as? String ?? name, bundleID: s["bundle_id"] as? String ?? "")
         if before.contains(app.pid) { throw AxonError("\(app.name) is already open on the person's screen and does not allow a second copy, so it cannot run \(place).") }
+        try await allow(["pid": app.pid])
         _ = try await window(app)
         apps.append(app)
         current = app
@@ -243,6 +261,7 @@ public final class CuaDesktop: ToolClient {
 
     private func tree(_ name: String?) async throws -> ToolOutput {
         let app = try app(name), w = try await window(app)
+        try await allow(["pid": app.pid])
         current = app
         var s: JSON = [:]
         // A Linux app shows its window a moment before it describes it.

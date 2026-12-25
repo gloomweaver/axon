@@ -26,6 +26,15 @@ public final class LiveElement: UIElementSource {
     public func attributes() -> UIAttributes {
         if let cached { return cached }
         var a = UIAttributes()
+        // A window can hold parts that belong to another process, such as a sign-in sheet.
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        if Guard.hides(pid) {
+            a.role = kAXStaticTextRole; a.value = "(hidden: protected by Axon)"
+            cached = a
+            cachedChildren = []
+            return a
+        }
         var raw: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, Self.names, AXCopyMultipleAttributeOptions(), &raw) == .success,
             let v = raw as? [AnyObject], v.count == 15
@@ -50,6 +59,7 @@ public final class LiveElement: UIElementSource {
         } else {
             cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map(LiveElement.init)
         }
+        if a.subrole == kAXSecureTextFieldSubrole { cachedChildren = [] } // some apps repeat the contents there
         if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
         cached = a
         return a
@@ -125,6 +135,7 @@ public enum Apps {
     static func onMain<T>(_ body: () -> T) -> T {
         Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
     }
+    static let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
     /// Axon's own window holds the "Allow" button, so the agent must never be able to reach it.
     static let ownUI = "dev.axon.app"
     static func info(_ a: NSRunningApplication) -> AppInfo {
@@ -150,8 +161,7 @@ public enum Apps {
     @discardableResult
     /// Installed apps whose names sound like this one. Speech recognition often writes "Gosty" for Ghostty.
     public static func similar(to name: String) -> [String] {
-        let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-        let all = dirs.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+        let all = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
         return closest(name, in: all)
     }
     static func closest(_ name: String, in all: [String]) -> [String] {
@@ -248,6 +258,7 @@ public final class Accessibility {
             guard let front = Apps.frontmost(), front.bundleID != Apps.ownUI else { throw ToolError("No app is active.") }
             app = front
         }
+        try Guard.read(pid: app.pid)
         let start = DispatchTime.now().uptimeNanoseconds
         let root = AXUIElementCreateApplication(app.pid)
         // Chromium and Electron build their tree only when asked.
@@ -297,6 +308,7 @@ public final class Accessibility {
         guard !LiveElement.role(r.element).isEmpty else {
             throw ToolError("Element \(id) (\(r.role) \"\(r.label)\") is gone. Call get_ui_tree again.")
         }
+        try Guard.input(r.element)
         return r
     }
 
@@ -356,9 +368,9 @@ public final class Accessibility {
         try Input.click(at: p)
     }
 
-    /// Dictation: inserts at the cursor of whatever has keyboard focus.
     public func moveWindow(pid: pid_t, from: CGRect, to: CGPoint) throws -> String {
         try requireTrust()
+        try Guard.read(pid: pid)
         let windows = LiveElement.elements(LiveElement.copy(AXUIElementCreateApplication(pid), kAXWindowsAttribute))
         func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 2 }
         guard
@@ -374,21 +386,21 @@ public final class Accessibility {
     public func pressKeys(_ text: String) throws -> String {
         try requireTrust()
         guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
-        let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute)
-        if let e, LiveElement.string(e, kAXSubroleAttribute) == kAXSecureTextFieldSubrole { throw ToolError("A password field has the cursor. Use its id.") }
         try Input.type(text, together: false)
         return "Typed into \(app.name) with the keyboard."
     }
 
+    /// Dictation: inserts at the cursor of whatever has keyboard focus. It never uses the clipboard, so there is nothing to restore.
     public func typeFocused(_ text: String) throws -> String {
         try requireTrust()
+        try Guard.keyboard()
         guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
         guard let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute),
             TreePruner.textInputs.contains(LiveElement.role(e)) || LiveElement.isSettable(e, kAXSelectedTextAttribute)
         else {
             throw ToolError("No text field has the cursor.")
         }
-        if LiveElement.string(e, kAXSubroleAttribute) != kAXSecureTextFieldSubrole, LiveElement.isSettable(e, kAXSelectedTextAttribute) {
+        if LiveElement.isSettable(e, kAXSelectedTextAttribute) {
             let before = LiveElement.string(e, kAXValueAttribute)
             if AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success,
                 LiveElement.string(e, kAXValueAttribute) != before
@@ -404,32 +416,29 @@ public final class Accessibility {
         let r = try resolve(id)
         let name = "\(r.role) \"\(r.label)\""
         let frame = reveal(r)
-        let secure = r.role == "SecureTextField"
         let e = r.element
         guard TreePruner.textInputs.contains(LiveElement.role(e)) || LiveElement.isSettable(e, kAXSelectedTextAttribute) else {
             throw ToolError("\(name) does not take text. Use click on it, or hotkey to press keys in the app.")
         }
 
-        func value() -> String? { secure ? nil : LiveElement.string(e, kAXValueAttribute) }
+        func value() -> String? { LiveElement.string(e, kAXValueAttribute) }
         func focused() -> Bool { LiveElement.copy(e, kAXFocusedAttribute) as? Bool ?? false }
         if !focused() { AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
 
         let before = value()
-        if !secure {
-            if replace, LiveElement.isSettable(e, kAXValueAttribute),
-                AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) == .success,
-                value() == text
-            {
-                return "Set the text of \(name)."
-            }
-            // Some apps report success and ignore the edit, so check that the value moved.
-            if !replace, !text.isEmpty, LiveElement.isSettable(e, kAXSelectedTextAttribute),
-                AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success
-            {
-                let after = value()
-                if after != before, after?.contains(text) ?? false { return "Typed into \(name)." }
-                if after != before { throw ToolError("\(name) changed the text while it was typed. Read the tree before typing again.") }
-            }
+        if replace, LiveElement.isSettable(e, kAXValueAttribute),
+            AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString) == .success,
+            value() == text
+        {
+            return "Set the text of \(name)."
+        }
+        // Some apps report success and ignore the edit, so check that the value moved.
+        if !replace, !text.isEmpty, LiveElement.isSettable(e, kAXSelectedTextAttribute),
+            AXUIElementSetAttributeValue(e, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+        {
+            let after = value()
+            if after != before, after?.contains(text) ?? false { return "Typed into \(name)." }
+            if after != before { throw ToolError("\(name) changed the text while it was typed. Read the tree before typing again.") }
         }
 
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so nothing was typed.") }

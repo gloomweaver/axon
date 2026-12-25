@@ -70,6 +70,12 @@ public final class AxonTools: ToolProvider {
                 "pid": ["type": "integer"], "from": ["type": "array", "items": ["type": "number"], "description": "x, y, width, height"],
                 "to": ["type": "array", "items": ["type": "number"], "description": "x, y"],
             ], required: ["pid", "from", "to"]),
+        tool(
+            "guard", "Fails when Axon must not read an app or send it input. For the hidden display, where another program does both.",
+            [
+                "pid": ["type": "integer"], "name": ["type": "string", "description": "An app that is about to be opened."],
+                "input": ["type": "boolean", "description": "Check for clicks and keys too."], "keys": ["type": "string"],
+            ], readOnly: true),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
     ]
 
@@ -134,6 +140,14 @@ public final class AxonTools: ToolProvider {
             let pid = try Self.int(args, "pid")
             guard let f = args["from"] as? [Double], f.count == 4, let t = args["to"] as? [Double], t.count == 2 else { throw ToolError("\"from\" needs 4 numbers and \"to\" needs 2.") }
             return .text(try locked { try ax.moveWindow(pid: pid_t(pid), from: CGRect(x: f[0], y: f[1], width: f[2], height: f[3]), to: CGPoint(x: t[0], y: t[1])) })
+        case "guard":
+            if let n = args["name"] as? String { try Guard.open(n) }
+            if args["pid"] != nil {
+                let pid = pid_t(try Self.int(args, "pid"))
+                try Guard.read(pid: pid)
+                if args["input"] as? Bool == true { try Guard.keyboard(try (args["keys"] as? String).map(Input.parse), to: pid) }
+            }
+            return .text("Allowed.")
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             return .text(a.name, structured: a.json)
@@ -142,6 +156,7 @@ public final class AxonTools: ToolProvider {
     }
 
     private func openApp(_ name: String) throws -> ToolResult {
+        try Guard.open(name)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         p.arguments = name.contains(".") && !name.hasSuffix(".app") && !name.contains("/") && !name.contains(" ") ? ["-b", name] : ["-a", name]
@@ -157,6 +172,7 @@ public final class AxonTools: ToolProvider {
         let end = Date().addingTimeInterval(8)
         while Date() < end {
             if let a = Apps.find(name) {
+                try Guard.read(pid: a.pid)
                 if Apps.bringToFront(a.pid, timeout: 0.5) {
                     // A cold start shows its window slightly after activation.
                     let w = Date().addingTimeInterval(2)
