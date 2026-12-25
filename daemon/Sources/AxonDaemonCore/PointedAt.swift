@@ -5,8 +5,11 @@ import ApplicationServices
 /// Reads only what Accessibility gives. It never copies, because that would replace what is on the clipboard.
 enum PointedAt {
     static let maxText = 4000, maxFiles = 100, maxElement = 600
-    /// Password managers show secrets as ordinary text.
-    private static let vaults = ["1password", "bitwarden", "dashlane", "lastpass", "keepass", "enpass", "protonpass", "nordpass", "com.apple.passwords", "com.apple.keychainaccess"]
+    /// Password managers show secrets as ordinary text, and sign-in dialogs are nobody else's business.
+    private static let vaults = [
+        "1password", "bitwarden", "dashlane", "lastpass", "keepass", "enpass", "protonpass", "nordpass", "com.apple.passwords", "com.apple.keychainaccess", "com.apple.securityagent",
+        "com.apple.localauthentication",
+    ]
     private static func isPrivate(_ bundleID: String) -> Bool { vaults.contains { bundleID.lowercased().contains($0) } }
 
     static func read() -> [String: Any] {
