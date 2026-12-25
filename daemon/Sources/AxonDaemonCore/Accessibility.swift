@@ -245,20 +245,34 @@ public final class Accessibility {
 
     /// Reading a page while it loads shows half of it, and the model then has to look again. A page that stopped growing is ready, even if pictures are still loading.
     private func waitForPage(_ pid: pid_t, _ app: AXUIElement) {
-        let end = Date(timeIntervalSinceNow: 4)
+        var end = Date(timeIntervalSinceNow: 4), reloaded = false
         var size = 0, since = Date()
         while Date() < end {
             let page = (LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute)).flatMap { Self.scan($0) { LiveElement.role($0) == "AXWebArea" }.found }
-            let expected = pageOpened.map { $0.in == pid && -$0.at.timeIntervalSinceNow < 6 } ?? false
+            let opened = pageOpened.flatMap { $0.in == pid ? -$0.at.timeIntervalSinceNow : nil } ?? .infinity, expected = opened < 6
             let loading = page.map { LiveElement.copy($0, "AXLoaded") as? Bool == false || expected && LiveElement.copy($0, kAXURLAttribute) == nil } ?? expected
-            if !loading { break }
+            let empty = expected && page.map { Self.scan($0) { Self.content.contains(LiveElement.role($0)) }.found == nil } ?? expected
+            if !loading, !empty { break }
             let now = page.map { Self.scan($0).count } ?? 0
-            if now != size { size = now; since = Date() }
-            if size > 5, -since.timeIntervalSinceNow > 1 { break }
+            if now != size {
+                if size == 0 { end = max(end, Date(timeIntervalSinceNow: 2)) } // the page came late, so give it a moment
+                (size, since) = (now, Date())
+            }
+            let still = -since.timeIntervalSinceNow
+            if size > 5, !empty, still > 1 { break }
+            // Safari sometimes shows a new page on screen but never in its accessibility tree. Only loading it again helps.
+            if empty, !reloaded, still > (loading ? 3 : 0.7), Apps.frontmost()?.pid == pid, (try? Input.hotkey("cmd+r")) != nil {
+                reloaded = true
+                pageOpened = (pid, Date())
+                end = Date(timeIntervalSinceNow: 4)
+                usleep(300_000)
+            }
             usleep(100_000)
         }
         if pageOpened?.in == pid { pageOpened = nil }
     }
+
+    private static let content: Set<String> = [kAXStaticTextRole, "AXLink", kAXButtonRole, kAXImageRole, kAXTextFieldRole, kAXTextAreaRole]
 
     /// Goes through up to 200 elements from the outside in, and stops at the one that is looked for.
     private static func scan(_ root: AXUIElement, for wanted: (AXUIElement) -> Bool = { _ in false }) -> (found: AXUIElement?, count: Int) {
@@ -350,7 +364,8 @@ public final class Accessibility {
 
         if actions.contains(kAXPressAction) {
             switch AXUIElementPerformAction(r.element, kAXPressAction as CFString) {
-            case .success: return "Clicked \(name)."
+            case .success:
+                return "Clicked \(name)."
             case .cannotComplete:
                 // The press was delivered; the app is busy, usually in a menu or modal dialog.
                 // Clicking again here could trigger the action twice.
