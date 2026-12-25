@@ -41,13 +41,15 @@ struct FitTests {
 }
 
 struct UsableTests {
-    @Test(arguments: ["[1] TextField \"Name\"\n[2] Button \"Save\"\n[3] Button \"Old\" (disabled)", "#1 TextField \"Name\"\n#2 Button \"Save\"\n#3 Button \"Old\" (disabled)"])
-    func onlyWorkingElementsAreOffered(_ screen: String) throws {
+    @Test(arguments: [("[", "]"), ("#", "")])
+    func offersWhatIsOnTheScreenExceptPasswords(_ open: String, _ close: String) throws {
+        let lines = ["TextField \"Name\"", "Button \"Save\"", "Button \"Old\" (disabled)", "SecureTextField \"Password\""]
+        let screen = lines.enumerated().map { "\(open)\($0 + 1)\(close) \($1)" }.joined(separator: "\n")
         guard #available(macOS 27, *) else { return }
         let click = Tool(name: "click", description: "", schema: ["properties": ["id": ["type": "integer"]] as JSON, "required": ["id"]])
         let t = AppleBrain.usable([click], on: screen)
         let ids = ((t.first?.schema["properties"] as? JSON)?["id"] as? JSON)?["enum"] as? [String]
-        #expect(ids?.count == 2 && ids?.last?.hasPrefix("2 ") == true && ids?.last?.hasSuffix("Button Save") == true)
+        #expect(ids?.count == 3 && ids?[1].hasPrefix("2 ") == true && ids?[1].hasSuffix("Button Save") == true)
         #expect(AppleBrain.usable([click], on: nil).isEmpty)
     }
 }
