@@ -1,9 +1,12 @@
 #!/bin/bash
 # Builds menubar/dist/Axon.app with everything in it except Ollama, whisper-server and Tart.
+# With --no-voice it leaves out the speech models, so ./setup.sh is not needed. That is enough for axon mcp.
 set -euo pipefail
 cd "$(dirname "$0")"
 root="$(cd .. && pwd)"
-[ -f "$root/models/ggml-large-v3-turbo-q5_0.bin" ] && [ -d "$root/vendor" ] || { echo "Run ./setup.sh first."; exit 1; }
+voice=1
+if [ "${1:-}" = "--no-voice" ]; then voice=; fi
+if [ -n "$voice" ] && ! { [ -f "$root/models/ggml-large-v3-turbo-q5_0.bin" ] && [ -d "$root/vendor" ]; }; then echo "Run ./setup.sh first, or build with --no-voice."; exit 1; fi
 # Separate packages, separate build folders: they build side by side.
 swift build -c release --package-path ../daemon & daemon=$!
 swift build -c release --package-path ../engine --product axon & engine=$!
@@ -16,10 +19,13 @@ cp .build/release/axon-app "$app/Contents/MacOS/Axon"
 cp ../engine/.build/release/axon "$app/Contents/Helpers/axon"
 res="$app/Contents/Resources"
 cp ../daemon/.build/release/axon-daemon "$res/"
-# -L follows the version symlink, -c shares disk blocks with the originals.
-cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
-mkdir "$res/models"
-cp -c ../models/*.onnx ../models/*.bin "$res/models/"
+if [ -n "$voice" ]; then
+  # -L follows the version symlink, -c shares disk blocks with the originals.
+  cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
+  mkdir "$res/models"
+  cp -c ../models/*.onnx ../models/*.bin "$res/models/"
+  codesign --force --sign - "$res/libonnxruntime.dylib"
+fi
 cp ../LICENSE ../THIRD_PARTY_NOTICES.md "$res/"
 cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -41,6 +47,6 @@ cat > "$app/Contents/Info.plist" <<P
 </dict>
 </dict></plist>
 P
-codesign --force --sign - "$res/axon-daemon" "$res/libonnxruntime.dylib" "$app/Contents/Helpers/axon"
+codesign --force --sign - "$res/axon-daemon" "$app/Contents/Helpers/axon"
 codesign --force --sign - "$app"
 echo "$app"

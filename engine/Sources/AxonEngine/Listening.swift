@@ -207,11 +207,9 @@ extension Engine {
             case nil: continue
             case .dictation(let text): do { try await dictate(text) } catch { fail(error) }
             case .command(let text):
-                if busy {
-                    // Speech during a task can only stop it.
-                    if text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel() }
-                    continue
-                }
+                // Speech during a task can only stop it. A coding agent makes way for any request.
+                if busy || visitors.present, text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel(); continue }
+                if busy, !visitors.working { continue }
                 // Not awaited, so that "Axon, stop" is still heard while the task runs.
                 Task {
                     _ = try? await run(text); if !muted { await listener.followUp() }

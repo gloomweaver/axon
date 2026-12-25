@@ -231,6 +231,8 @@ public final class Accessibility {
     public init() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0) }
 
     public static var trusted: Bool { AXIsProcessTrusted() }
+    /// Shows the system's own dialog when the permission is missing.
+    public static func askForPermission() { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
 
     func requireTrust() throws {
         guard Self.trusted else {

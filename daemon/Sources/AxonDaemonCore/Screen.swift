@@ -20,7 +20,8 @@ public enum Screen {
 
     public static func capture(windowOnly: Bool, appName: String? = nil, maxSide: Int = 1568) throws -> Shot {
         guard CGPreflightScreenCaptureAccess() else {
-            throw ToolError("Screen Recording permission is not granted to axon-daemon. Grant it in System Settings > Privacy & Security.")
+            throw ToolError(
+                "\(Bundle.main.bundleIdentifier == Apps.ownUI ? "Axon" : "axon-daemon") needs the Screen Recording permission. Switch it on in System Settings, Privacy & Security, Screen Recording.")
         }
         let front: AppInfo?
         if let appName, !appName.isEmpty {

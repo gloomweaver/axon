@@ -52,11 +52,14 @@ public final class Engine: AgentHost {
     private var awake: Set<Mode> = []
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
+    /// Coding agents that use Axon through `axon mcp`.
+    private(set) var visitors: Visitors!
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
     public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
         self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
         agent = Agent(host: self, brain: brain)
+        visitors = Visitors(self)
     }
 
     /// Opens the client for each target.
@@ -100,7 +103,12 @@ public final class Engine: AgentHost {
         client = nil
         await (try? c?.value)?.close()
     }
+    /// The person's choice. It takes Axon back from a coding agent.
     public func setTarget(_ m: Mode) async {
+        await visitors.yield()
+        await use(m)
+    }
+    func use(_ m: Mode) async {
         guard m != mode else { return }
         await disconnect()
         mode = m
@@ -129,6 +137,7 @@ public final class Engine: AgentHost {
     /// Runs one request in the person's own words and returns the answer.
     @discardableResult
     public func run(_ text: String) async throws -> String {
+        await visitors.yield()
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
         let work = Task { try await perform(text) }
@@ -140,9 +149,30 @@ public final class Engine: AgentHost {
             throw error
         }
     }
+    /// Runs one call of a coding agent. The person's own request and the stop shortcut both cancel it.
+    func lend(_ body: @escaping @MainActor () async throws -> Void) async throws {
+        phase = .acting
+        let work = Task {
+            defer { running = nil; touch() }
+            try await body()
+            return ""
+        }
+        running = work
+        _ = try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+    /// Cancels what runs now and waits for its end.
+    func interrupt() async {
+        let work = running
+        work?.cancel()
+        _ = try? await work?.value
+    }
     private func perform(_ text: String) async throws -> String {
         let intent = Intent.parse(text)
-        if let m = intent.mode { await setTarget(m) }
+        if let m = intent.mode { await use(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
         if intent.task.isEmpty { return "Now using \(mode.rawValue)." }
         let answer = try await agent.run(intent.task)
@@ -165,12 +195,19 @@ public final class Engine: AgentHost {
     public func toggleDictation() { muted = false; onDictate() }
 
     func confirm(_ text: String) async throws -> Bool {
+        let visitor = visitors.asking, text = text + (visitor.map { " (asked by \($0))" } ?? "")
         if let ask { return try await ask(text) }
         let id = UUID().uuidString
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { k in
                 if Task.isCancelled { return k.resume(throwing: CancellationError()) }
                 question = (id, text, k)
+                guard visitor != nil else { return }
+                // A coding agent may work while nobody is at the Mac.
+                Task { [patience = visitors.patience] in
+                    try? await Task.sleep(for: .seconds(patience))
+                    take(id)?.resume(throwing: AxonError("The user did not answer Axon's question on the screen, so nothing was done. Ask them to be at the Mac."))
+                }
             }
         } onCancel: {
             Task { @MainActor in self.take(id)?.resume(throwing: CancellationError()) }
@@ -189,12 +226,13 @@ public final class Engine: AgentHost {
         return true
     }
 
-    /// Ends the current task and nothing else.
-    public func cancel() { running?.cancel() }
+    /// Ends the current task and nothing else. A coding agent has to ask before it goes on.
+    public func cancel() { visitors.stop(); running?.cancel() }
 
     /// Stops the agent first, then everything it started.
     public func panic() async {
         muted = true
+        visitors.stop()
         onPanic()
         let work = running
         work?.cancel()
@@ -228,7 +266,7 @@ public final class Engine: AgentHost {
         switch name {
         case "set_target":
             guard let m = (args["mode"] as? String).flatMap(Mode.init) else { return ToolOutput("Unknown mode. Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).", isError: true) }
-            await setTarget(m)
+            await use(m)
             return ToolOutput("Target is now \(m.rawValue).")
         case "sandbox_reset": try await reset(); return ToolOutput("The sandbox is clean.")
         case "sandbox_peek": let v = args["visible"] as? Bool == true; onPeek(v); return ToolOutput(v ? "Peek is open." : "Peek is closed.")
@@ -251,14 +289,15 @@ public final class ControlServer {
     public init(_ engine: Engine, path: String = Config.controlSocket) async throws {
         try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if (try? await Self.request("GET", "/status", path: path)) != nil { throw AxonError("Axon is already running.") }
-        server = HTTPServer(address: .unix(path: path)) { method, route, body in
+        server = HTTPServer(address: .unix(path: path)) { method, route, body, cancel in
             let j = (try? JSONSerialization.jsonObject(with: body)) as? JSON ?? [:]
             let done = DispatchSemaphore(value: 0)
             var reply: (Int, Data) = (500, Data())
-            Task { @MainActor in
+            let work = Task { @MainActor in
                 reply = await Self.answer(engine, "\(method) \(route)", j); done.signal()
             }
-            done.wait() // each connection has its own thread
+            // Each connection has its own thread.
+            while done.wait(timeout: .now() + 0.1) == .timedOut { if cancel.isCancelled { work.cancel() } }
             return reply
         }
         try server.start()
@@ -273,12 +312,19 @@ public final class ControlServer {
         case "POST /panic": await e.panic(); return ok()
         case "POST /mute": e.muted = j["muted"] as? Bool == true; return ok()
         case "POST /dictate": e.toggleDictation(); return ok()
-        case "POST /answer": return ok(e.answer(j["id"] as? String ?? "", j["yes"] as? Bool == true))
+        // There is no route that answers a question: a coding agent with a shell could use it to say yes to itself.
+        case "POST /visit":
+            let r = await e.visitors.call(
+                session: j["session"] as? String ?? "", client: j["client"] as? String ?? "", start: (j["target"] as? String).flatMap(Mode.init) ?? .vmMacOS, tool: j["tool"] as? String ?? "",
+                args: j["args"] as? JSON ?? [:])
+            let content: [JSON] = r.images.map { ["type": "image", "data": $0, "mimeType": "image/png"] } + [["type": "text", "text": r.text]]
+            return (200, Data(json(["content": content, "isError": r.isError]).utf8))
+        case "POST /visit/end": await e.visitors.end(j["session"] as? String ?? ""); return ok()
         case "POST /target":
-            guard let m = (j["mode"] as? String).flatMap(Mode.init), !e.busy else { return ok(false) }
+            guard let m = (j["mode"] as? String).flatMap(Mode.init), !e.busy || e.visitors.working else { return ok(false) }
             await e.setTarget(m); return ok()
         case "POST /task":
-            guard !e.busy else { return ok(false) }
+            guard !e.busy || e.visitors.working else { return ok(false) }
             Task { _ = try? await e.run(j["text"] as? String ?? "") } // run() records its own errors
             return ok()
         default: return (404, Data("{\"ok\":false}".utf8))
