@@ -105,7 +105,7 @@ public struct Ollama: Brain {
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await chat(messages, tools: tools) { _ in } }
     public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
         let request: JSON = [
-            "model": model, "messages": messages.map(Self.encode), "think": think, "options": Self.options,
+            "model": ModelRecord.load().model(model, for: .thinking), "messages": messages.map(Self.encode), "think": think, "options": Self.options,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ]
         let m = try await post(request, onThought: onThought)
@@ -114,6 +114,6 @@ public struct Ollama: Brain {
     }
     public func look(_ image: String, _ question: String) async throws -> String {
         // With another context size than in chat, Ollama would load the same model again.
-        try await post(["model": vision, "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
+        try await post(["model": ModelRecord.load().model(vision, for: .seeing), "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
     }
 }
