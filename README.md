@@ -286,7 +286,16 @@ Skills are JSON files in `~/.axon/skills`.
 
 ## Settings
 
-Say it, type it, or use *Settings* in the menu bar. These need no language model:
+*Settings…* in the menu bar opens a window with four pages:
+
+| Page | |
+| --- | --- |
+| General | Whether Axon listens, and whether it shows its logo |
+| Models | Which models Axon uses, what is downloaded, and pausing a download |
+| Components | Installs Ollama, whisper.cpp, Tart and the sandboxes, after showing what it will do |
+| Sandbox | When an idle sandbox is suspended, and the shared folder |
+
+You can also change settings by voice, by typing, or in the *Settings* submenu. These need no language model:
 
 | Setting | At first | For example |
 | --- | --- | --- |
@@ -300,7 +309,7 @@ Say it, type it, or use *Settings* in the menu bar. These need no language model
 "What are your settings?" lists them. Russian works too: "говори медленнее", "выключи голос". Other ways to say it go to the
 model. They are kept in `~/.axon/settings.json`.
 
-Environment variables, all optional:
+The `axon` command uses the same choices. These environment variables count more than the window:
 
 | Name | Default | |
 | --- | --- | --- |
@@ -317,7 +326,6 @@ is set to, does not know as many languages, and hears strongly accented English 
 uses whisper. `axon listen` shows what either one hears, for example with `AXON_SPEECH=apple axon listen`.
 
 `defaults write dev.axon.app Listen -bool false` keeps the microphone off.
-
 ## Develop
 
 | Folder | |

@@ -35,24 +35,18 @@ public enum Config {
     public static let ollama = URL(string: env("AXON_OLLAMA", "http://127.0.0.1:11434"))!
     /// "apple" is the model built into macOS, any other name is an Ollama model. The menu's choice counts when AXON_MODEL is not set.
     public static var model: String {
-        get { env("AXON_MODEL", UserDefaults.standard.persistentDomain(forName: domain)?["Model"] as? String ?? defaultModel) }
-        set {
-            var d = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
-            d["Model"] = newValue
-            UserDefaults.standard.setPersistentDomain(d, forName: domain)
-        }
+        get { Preference.model.value ?? defaultModel }
+        set { Preference.model.value = newValue }
     }
     public static let defaultModel = "qwen3.5:9b"
-    /// The app's settings, which the command line tool reads too.
-    private static let domain = "dev.axon.app"
     /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
-    public static let think = env("AXON_THINK", "0") == "1"
-    public static var visionModel: String { env("AXON_VISION_MODEL", model) }
+    public static var think: Bool { (Preference.think.value ?? "0") == "1" }
+    public static var visionModel: String { Preference.visionModel.value ?? model }
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// Who turns speech into text. The app started from Finder has no environment, so `defaults write dev.axon.app Speech apple` works too.
     public static let speech = SpeechChoice(rawValue: env("AXON_SPEECH", CFPreferencesCopyAppValue("Speech" as CFString, "dev.axon.app" as CFString) as? String ?? "")) ?? .whisper
     /// The VM is suspended after this long without a call. 0 turns that off.
-    public static let idleSuspend = (Double(env("AXON_IDLE_MINUTES", "10")) ?? 10) * 60
+    public static var idleSuspend: Double { (Preference.idleMinutes.value.flatMap(Double.init) ?? 10) * 60 }
 
     /// The checkout, when Axon runs from one. Axon.app carries everything in its own Resources instead.
     public static let checkout: URL? = {

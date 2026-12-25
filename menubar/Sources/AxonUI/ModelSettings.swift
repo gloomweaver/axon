@@ -1,0 +1,116 @@
+import AxonEngine
+import SwiftUI
+
+/// Which models Axon uses, and what is on this Mac.
+struct ModelSettings: View {
+    @ObservedObject var model: Model
+    @ObservedObject var store: ModelStore
+
+    var body: some View {
+        Section {
+            choice("Working out what to do", .model, .thinking, now: Config.model)
+            choice("Looking at pictures", .visionModel, .seeing, now: Config.visionModel)
+            Toggle(isOn: Binding(get: { Config.think }, set: { model.choose(.think, $0 ? "1" : "0") })) {
+                Text("Think before each step")
+                if let v = Preference.think.fixedBy {
+                    Text("\(v) decides this.")
+                } else {
+                    Text(store.thinks(Config.model) ? "Slower, but some models make fewer mistakes with it." : "\(Config.model) cannot do this.")
+                }
+            }.disabled(Preference.think.fixedBy != nil || !store.thinks(Config.model))
+        } header: {
+            Text("Models to use")
+        } footer: {
+            note("Every model runs on this Mac. The list shows the models in Ollama that can do the job.")
+        }
+        .disabled(model.engine.busy || store.busy)
+        .task { await store.check() }
+
+        Section("Axon’s own models") {
+            ForEach(ModelSpec.Use.allCases.filter { !models(for: $0).isEmpty }, id: \.self) { use in
+                let mine = models(for: use)
+                LabeledContent {
+                    Text(state(mine))
+                } label: {
+                    Text(use.title)
+                    Text("\(ModelStore.amount(mine.reduce(0) { $0 + $1.size })): \(mine.map(\.name).joined(separator: ", "))")
+                }
+            }
+            if let p = store.problem { Text(p).foregroundStyle(.secondary) }
+            download
+        }
+    }
+
+    @ViewBuilder private var download: some View {
+        if store.busy, store.current != nil {
+            HStack {
+                ProgressView(value: Double(store.done), total: Double(max(1, store.total))) { Text("\(ModelStore.amount(store.done)) of \(ModelStore.amount(store.total))").monospacedDigit() }
+                Button("Pause") { model.pauseDownload() }
+            }
+        } else if store.busy {
+            Text("Trying the new models").foregroundStyle(.secondary)
+        } else if store.total > 0 {
+            LabeledContent {
+                Button(store.done > 0 ? "Continue" : "Download") { model.download() }
+            } label: {
+                Text("\(ModelStore.amount(store.total - store.done)) to download")
+                Text("\(ModelStore.amount(store.freeSpace)) free on this Mac")
+            }
+        }
+    }
+    /// A model with two uses counts for the first.
+    private func models(for use: ModelSpec.Use) -> [ModelSpec] { store.specs.filter { s in ModelSpec.Use.allCases.first(where: s.uses.contains) == use } }
+    private func state(_ all: [ModelSpec]) -> String {
+        let states = all.map { store.states[$0.name] ?? .unknown }
+        if all.contains(where: { $0.name == store.current }) { return "Downloading" }
+        if states.contains(.missing) { return all.allSatisfy(\.optional) ? "Missing, optional" : "Missing" }
+        return states.contains(.unknown) ? "Unknown" : "Ready"
+    }
+    /// The first entry follows Axon's own list, so a new version of Axon can bring a newer model.
+    private func choice(_ title: String, _ p: Preference, _ use: ModelSpec.Use, now: String) -> some View {
+        let own = ModelSpec.ollama(use), others = Set(store.choices(for: use) + [now]).subtracting([own]).sorted()
+        return Picker(selection: Binding(get: { now == own ? "" : now }, set: { model.choose(p, $0.isEmpty ? nil : $0) })) {
+            Text("\(own) (recommended)").tag("")
+            ForEach(others, id: \.self) { Text($0).tag($0) }
+        } label: {
+            Text(title)
+            if let v = p.fixedBy { Text("\(v) decides this.") }
+        }.disabled(p.fixedBy != nil)
+    }
+}
+
+/// Programs and sandbox images, with a button for what is missing.
+struct ComponentSettings: View {
+    @ObservedObject var store: ComponentStore
+    var body: some View {
+        Section {
+            ForEach(store.list) { c in
+                LabeledContent {
+                    if store.here[c.id] == true {
+                        Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+                    } else if store.installing == c.id {
+                        ProgressView().controlSize(.small)
+                    } else if store.here[c.id] == false {
+                        if let page = c.page { Link("How to install", destination: page) } else { Button("Install…") { ask(c) }.disabled(store.installing != nil) }
+                    }
+                } label: {
+                    Text(c.id)
+                    Text(store.notes[c.id] ?? c.purpose)
+                }
+            }
+        } footer: {
+            note("Axon needs Ollama and whisper.cpp. The rest is for the sandboxes and the hidden display.")
+        }
+        .task { await store.check() }
+    }
+    private func ask(_ c: Component) {
+        let a = NSAlert()
+        a.messageText = "Install \(c.id)?"
+        a.informativeText = c.plan
+        a.addButton(withTitle: "Install"); a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn { Task { await store.install(c) } }
+    }
+}
+
+/// Small print under a group of settings.
+func note(_ text: String) -> some View { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }

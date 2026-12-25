@@ -52,14 +52,15 @@ private struct Missing: Brain {
 }
 
 public struct Ollama: Brain {
-    var url = Config.ollama, model: String, vision = Config.visionModel, think = Config.think
+    var url = Config.ollama
+    var fixedModel: String?
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
     private static var options: JSON { ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] }
-    public init(model: String = Config.model) { self.model = model }
+    public init(model: String? = nil) { self.fixedModel = model }
 
     /// With onThought the answer comes in pieces, and the reasoning is passed on at once.
     private func post(_ body: JSON, onThought: (@MainActor (String) -> Void)? = nil) async throws -> JSON {
@@ -105,7 +106,7 @@ public struct Ollama: Brain {
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await chat(messages, tools: tools) { _ in } }
     public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
         let request: JSON = [
-            "model": ModelRecord.load().model(model, for: .thinking), "messages": messages.map(Self.encode), "think": think, "options": Self.options,
+            "model": ModelRecord.load().model(fixedModel ?? Config.model, for: .thinking), "messages": messages.map(Self.encode), "think": Config.think, "options": Self.options,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ]
         let m = try await post(request, onThought: onThought)
@@ -114,6 +115,6 @@ public struct Ollama: Brain {
     }
     public func look(_ image: String, _ question: String) async throws -> String {
         // With another context size than in chat, Ollama would load the same model again.
-        try await post(["model": ModelRecord.load().model(vision, for: .seeing), "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
+        try await post(["model": ModelRecord.load().model(Config.visionModel, for: .seeing), "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])["content"] as? String ?? ""
     }
 }
