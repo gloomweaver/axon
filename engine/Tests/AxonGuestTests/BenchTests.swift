@@ -1,6 +1,7 @@
 // Compares models and settings on a fixed set of spoken tasks, in a VM of its own.
 // "+think" after a model name lets it think before every step.
-//   AXON_BENCH=tasks.json AXON_BENCH_MODELS="qwen3:8b+think,qwen3.5:9b" ./test.sh engine --filter BenchTests
+//   AXON_BENCH=1 AXON_BENCH_MODELS="qwen3:8b+think,qwen3.5:9b" ./test.sh engine --filter BenchTests
+// The tasks are in tasks.json. Do not tune anything on those marked "unseen": they show whether a gain is real.
 // AXON_BENCH_RUNS sets the repeats, AXON_BENCH_ONLY picks task ids, and AXON_BENCH_OUT collects one JSON line per run.
 import Foundation
 import Testing
@@ -25,7 +26,9 @@ struct BenchTests {
         try await g.boot()
         try await g.sh("defaults write -g ApplePersistenceIgnoreState -bool true; defaults write -g NSQuitAlwaysKeepsWindows -bool false")
         let only = names("AXON_BENCH_ONLY")
-        let tasks = try JSONDecoder().decode(TaskSet.self, from: Data(contentsOf: URL(fileURLWithPath: setting("AXON_BENCH")!))).tasks.filter { only.isEmpty || only.contains($0.id) }
+        let tasks = try JSONDecoder().decode(TaskSet.self, from: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("tasks.json"))).tasks.filter {
+            only.isEmpty || only.contains($0.id)
+        }
         for spec in names("AXON_BENCH_MODELS") {
             var brain = makeBrain(String(spec.prefix { $0 != "+" }))
             if var o = brain as? Ollama {
@@ -73,7 +76,7 @@ struct BenchTests {
 
     /// Every task starts from the same desktop: Finder in front and no app left over from the task before.
     private func prepare(_ t: Task, _ g: Guest) async throws {
-        try await g.sh("pkill -x Safari; pkill -x axon-testapp; true")
+        try await g.sh("pkill -x Safari; rm -rf ~/Library/Containers/com.apple.Safari/Data/Library/Safari/LastSession.plist; pkill -x axon-testapp; true")
         for (app, bundle) in [("Calculator", "com.apple.calculator"), ("TextEdit", "com.apple.TextEdit")] { try await g.fresh(app, bundle) }
         if let b = t.before { try await g.sh("setopt null_glob; \(b)") }
         if t.testapp == true { try await g.launch() }
@@ -86,7 +89,7 @@ struct BenchTests {
     private func problem(_ c: Task.Check, _ answer: String, _ g: Guest) async throws -> String? {
         if let a = c.answer { return answer.has(a) ? nil : "answer" }
         var seen = ""
-        for _ in 0..<10 {
+        for _ in 0..<25 { // web pages take a while
             if let f = c.front {
                 seen = try await g.front()
                 if seen == f { return nil }
