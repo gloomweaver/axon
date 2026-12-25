@@ -9,6 +9,7 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
     @MainActor public var onAttach: (XpraClient) -> Void = { _ in }
     @MainActor private var viewer: XpraClient?
     private var ssh: [String] = []
+    private let browsing = BrowserTools.State()
     /// Stopping the VM would close these windows and lose unsaved work.
     @MainActor public var inUse: Bool { windows != nil && viewer?.hasWindows == true }
     public init(tart: Tart = Tart(), base: String? = nil, session: String? = nil, workspace: URL = VMConfig().workspace) {
@@ -51,15 +52,16 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
         try await boot()
         try await attach()
         let cua = try await MCPClient.stdio("ssh", ssh + ["/usr/local/bin/axon-cua"])
-        return CuaDesktop.linux(cua: cua, shell: LinuxShell(tart: try Programs.path("tart"), vm: session))
+        let desktop = CuaDesktop.linux(cua: cua, shell: LinuxShell(tart: try Programs.path("tart"), vm: session))
+        return BrowserTools(desktop, host: GuestBrowser(tart: tart, vm: session, linux: true) { [ssh] in ssh }, state: browsing)
     }
     /// Carries the Xpra protocol over SSH, so Xpra itself does not listen on the network. Works once the VM is up.
     public var windowsCommand: (program: String, args: [String]) { ("ssh", ssh + ["socat - UNIX-CONNECT:/run/user/1000/xpra/100/socket"]) }
     public func running() async -> Bool { (try? await tart.info(session)?.running) == true }
 
     public func reset() async throws { try await destroy(); try await boot() }
-    public func destroy() async throws { await detach(); try await tart.remove(session) }
-    public func suspend() async throws { await detach(); try await tart.stop(session) }
+    public func destroy() async throws { browsing.active = false; await detach(); try await tart.remove(session) }
+    public func suspend() async throws { browsing.active = false; await detach(); try await tart.stop(session) }
     public func peekURL() -> String? { nil }
     public func sharedFiles() async throws -> String { try await tart.guest(session, "ls -lA /mnt/shared/workspace", shell: "/bin/bash") }
 }
@@ -89,7 +91,10 @@ public enum LinuxInit {
         echo "deb [signed-by=/usr/share/keyrings/xpra.asc arch=arm64] https://xpra.org $VERSION_CODENAME main" | sudo tee /etc/apt/sources.list.d/xpra.list
         sudo -E apt-get update -q
         sudo -E apt-get install -qy --no-install-recommends xpra-server xpra-x11 xpra-codecs xvfb xauth x11-utils xdotool xclip socat dbus-x11 at-spi2-core \
-          fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme librsvg2-common gnome-calculator gnome-text-editor nautilus epiphany-browser
+          fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme librsvg2-common gnome-calculator gnome-text-editor nautilus epiphany-browser libnss3-tools
+        # For the browser of a profile. The package brings Google's own signed source for updates.
+        curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb
+        sudo -E apt-get install -qy --no-install-recommends /tmp/chrome.deb && rm /tmp/chrome.deb
 
         v=0.86.0; f=/tmp/cua.tar.gz
         curl -fsSL -o $f https://github.com/trycua/cua/releases/download/cua-driver-rs-v$v/cua-driver-rs-$v-linux-arm64.tar.gz

@@ -19,6 +19,10 @@ microphone. Thinking is shown at 4× speed, and the task took 16 seconds in all.
 
 Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report and unzip it."
 
+**Websites are read as pages, not as pictures.** In a sandbox, Axon works in Chrome over its DevTools protocol. The model gets a
+short text with numbered links, buttons and fields, also from inside shadow roots and frames of the same site. Clicks and typing arrive
+as real input. Password and card fields are left to you, and Axon stops at a page that asks whether you are human.
+
 **Command-Shift-Escape stops everything** at once and mutes the microphone.
 
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
@@ -63,6 +67,8 @@ axon vm init            # macOS, about 40 GB on disk
 axon vm init --linux    # Linux, about 6 GB on disk
 ```
 
+Both come with Chrome. An image built by an older Axon has none, so build it again with `--force` to use websites.
+
 `~/axon-workspace` is shared with both. A sandbox is suspended after 10 idle minutes, and `axon vm reset` wipes it.
 
 ### Hidden display (optional)
@@ -99,7 +105,11 @@ Environment variables, all optional:
 ```bash
 ./test.sh engine        # unit tests, also for daemon and menubar
 AXON_GUEST_TESTS=1 AXON_CUA_ARCHIVE=cua-driver-rs-0.86.0-darwin-arm64.tar.gz ./test.sh engine --filter AxonGuestTests
+AXON_TEST_BROWSER=/path/to/chromium ./test.sh engine --filter PageTests    # web pages, without a sandbox or a window
 ```
+
+`AXON_SITES=1` adds real, heavy websites to the browser tests. Some of them block automated browsers, and the test then
+reports them as blocked.
 
 The guest tests click, type and run real tasks inside virtual machines, never on your own desktop.
 

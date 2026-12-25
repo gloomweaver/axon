@@ -132,6 +132,7 @@ public final class Sandbox: @unchecked Sendable {
     public enum State { case missing, stopped, suspended, running }
     public let tart: Tart, vm: VMConfig
     private var headless = true
+    private let browsing = BrowserTools.State()
     public init(tart: Tart = Tart(), vm: VMConfig = VMConfig()) { self.tart = tart; self.vm = vm }
 
     private var tokenFile: URL { tart.state.appendingPathComponent("\(vm.session).token") }
@@ -198,9 +199,13 @@ public final class Sandbox: @unchecked Sendable {
         throw AxonError("axon-daemon in the guest did not answer at \(base). If macOS asked whether Axon may find devices on your local network, allow it: the VM counts as one.")
     }
 
-    public func connect() async throws -> ToolClient { let e = try await start(); return try await MCPClient.http(e.url, token: e.token) }
+    public func connect() async throws -> ToolClient {
+        let e = try await start()
+        let browser = GuestBrowser(tart: tart, vm: vm.session, linux: false) { [tart, vm] in try await tart.ssh(vm.session) }
+        return BrowserTools(try await MCPClient.http(e.url, token: e.token), host: browser, state: browsing)
+    }
     public func reset() async throws { try await destroy(); _ = try await start(headless: headless) }
-    public func destroy() async throws { try await tart.remove(vm.session) }
+    public func destroy() async throws { browsing.active = false; try await tart.remove(vm.session) }
     /// Returns once the memory is saved. The command itself can return while the VM is still writing.
     public func suspend() async throws {
         guard try await state() == .running else { return }
