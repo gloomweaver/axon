@@ -129,8 +129,8 @@ struct EngineTests {
         try await r.engine.run("go")
         let t = texts(r, 3)
         #expect(t[0].hasPrefix("The screen now:\n#2 CheckBox \"Bold\" value=\"off\""))
-        #expect(t[1] == "ok\naction_sent: true, verified: true\n\nChanges on the screen:\n~ #2 CheckBox \"Bold\" value=\"on\"")
-        #expect(t[2].hasSuffix("Changes on the screen:\n+ #40 Button \"New\" (after #22)"))
+        #expect(t[1] == "ok\naction_sent: true, verified: true\n\nChanges on the screen, everything else is still there:\n~ #2 CheckBox \"Bold\" value=\"on\"")
+        #expect(t[2].hasSuffix("Changes on the screen, everything else is still there:\n+ #40 Button \"New\" (after #22)"))
         for i in 1...3 { #expect(r.brain.seen[i].map(\.content).starts(with: r.brain.seen[i - 1].map(\.content))) }
     }
     @Test func anotherWindowBringsAFullScreenAndDropsTheOldOne() async throws {
@@ -275,6 +275,7 @@ struct EngineTests {
                 """)
         #expect(!d.reordered)
     }
+    @Test func aNewTitleIsNoNewWindow() { #expect(diff(["Window:", "#1 Row"], ["Window \"About\":", "#1 Row"]).text == "~ Window \"About\":") }
     @Test func aNewOrderIsNoticed() { #expect(diff(["#1 Row \"a\"", "#2 Row \"b\""], ["#2 Row \"b\"", "#1 Row \"a\""]).reordered) }
     @Test func anIDTwiceIsNoProblem() { #expect(diff(["#1 Row", "#1 Row"], ["#1 Row", "#1 Row", "#2 Row"]).text == "+ #2 Row (after #1)") }
     @Test func sameTextTwiceIsNoProblem() { #expect(diff(["Text \"a\"", "Text \"a\""], ["Text \"a\""]).text == "- Text \"a\"") }

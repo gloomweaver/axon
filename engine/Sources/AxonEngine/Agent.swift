@@ -113,7 +113,8 @@ final class Agent {
         return recent.enumerated().map { i, m in
             guard let tree = m.tree else { return m }
             var m = m
-            let shown = i < full ? "(older screen removed)" : m.diff.map { $0 == "none" ? "Changes on the screen: none" : "Changes on the screen:\n\($0)" } ?? "The screen now:\n\(tree)"
+            let changes = m.diff.map { $0 == "none" ? "Changes on the screen: none" : "Changes on the screen, everything else is still there:\n\($0)" }
+            let shown = i < full ? "(older screen removed)" : changes ?? "The screen now:\n\(tree)"
             m.content = m.content.isEmpty ? shown : "\(m.content)\n\n\(shown)"
             return m
         }
