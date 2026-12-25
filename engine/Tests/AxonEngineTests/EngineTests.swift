@@ -20,10 +20,10 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false, counts = false, shows = ""
+    var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = ""
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
-        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
+        ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app", "sound"].map {
             Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : [:])
         }
     }
@@ -37,6 +37,7 @@ final class FakeTarget: ToolClient {
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
         case "open_app": return args["name"] as? String == "Safari" ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
+        case "sound": return silent ? ToolOutput("Nothing is playing.", isError: true) : ToolOutput("Paused.")
         case "run_shell" where args["cmd"] as? String == "hang": try await Task.sleep(for: .seconds(60)); return ToolOutput("late")
         default: return ToolOutput("ok")
         }
@@ -106,6 +107,16 @@ struct EngineTests {
         let r = rig([.say("model")])
         #expect(try await r.engine.run("Open youtube.com in Safari") == "Safari is open and in front.")
         #expect(r.brain.seen.isEmpty && r.target.calls == [#"open_app {"name":"Safari","url":"youtube.com"}"#])
+    }
+    @Test func pausesWithoutTheModelUnlessNothingIsPlaying() async throws {
+        let r = rig([.say("model"), .say("model")])
+        #expect(try await r.engine.run("Pause the music.") == "Paused.")
+        #expect(r.brain.seen.isEmpty && r.target.calls == [#"sound {"play":false}"#])
+        // The model learns what happened, but not of a tool that it does not have.
+        #expect(try await r.engine.run("what did you do?") == "model")
+        #expect(r.brain.seen[0].map(\.role) == ["system", "user", "assistant", "user"] && r.brain.seen[0].allSatisfy { $0.calls.isEmpty })
+        r.target.silent = true
+        #expect(try await r.engine.run("pause") == "model")
     }
     @Test func anIncompleteCallGoesBackToTheModelInsteadOfAsking() async throws {
         let r = rig([.call("run_shell", ["command": "ls"])])

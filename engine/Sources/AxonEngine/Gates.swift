@@ -83,7 +83,7 @@ enum Shortcut {
     /// The name in "open Safari" and nothing longer. It may turn out not to be an app.
     static func appToOpen(_ task: String) -> String? {
         let open = #"(?i)^(?:please )?(?:open|launch|start|открой|запусти)(?: up)?(?: the)? ([\p{L}\p{N}][\p{L}\p{N} +&'-]*?)(?: app| please)?[.!]?$"#
-        guard let name = task.trimmed.match(open)?[1], name.split(separator: " ").count <= 4, !name.has(#"(?i)(^| )(and|then|и|затем|in|on|with|a|an|my|new|в|на)( |$)"#) else { return nil }
+        guard let name = task.trimmed.match(open)?[1], isName(name) else { return nil }
         return name
     }
     /// The arguments of open_app for "open example.com in Safari" and nothing longer. Without a browser the default one is used.

@@ -1,0 +1,80 @@
+// The requests that skip the model, with real apps, web pages and sound settings. The VM's sound goes nowhere.
+import Foundation
+import Testing
+
+@testable import AxonEngine
+
+private let g = Guest("axon-shortcuts")
+
+/// Fails when a request needs the model after all.
+private struct NoModel: Brain {
+    func chat(_: [Message], tools _: [Tool]) async throws -> Message { throw AxonError("asked the model") }
+    func look(_: String, _: String) async throws -> String { throw AxonError("asked the model") }
+}
+
+@Suite(.serialized, .enabled(if: guestTests), .timeLimit(.minutes(8)))
+struct ShortcutGuestTests {
+    @MainActor private func say(_ text: String) async throws -> String {
+        let e = Engine(mode: .vmMacOS, sandbox: g.box, brain: NoModel()) { _, _ in try await g.open() }
+        _ = try await e.target()
+        let start = Date()
+        defer { print("SHORTCUT \(String(format: "%.2f s", -start.timeIntervalSinceNow)) \(text)") }
+        do { let r = try await e.run(text); print("   -> \(r)"); await e.close(); return r } catch { await e.close(); return "Error: \(error.localizedDescription)" }
+    }
+    private func volume() async throws -> String { try await g.sh("osascript -e 'get volume settings'").trimmed }
+
+    @Test func a_boots() async throws { try await g.boot() }
+
+    @Test func searchesInTheNamedBrowserAndSwitchesApps() async throws {
+        #expect(try await say("Search Wikipedia for Alan Turing in Safari.").hasPrefix("Safari is open"))
+        try await until("the article", seconds: 40) { try await g.tree("Safari").text.contains("Alan Turing") }
+        #expect(try await say("Search YouTube for lofi in Safari").hasPrefix("Safari is open"))
+        try await until("the results", seconds: 40) { try await g.tree("Safari").text.contains("lofi - YouTube") }
+        _ = try await say("switch to Finder")
+        #expect(try await g.front() == "Finder")
+        _ = try await say("switch to Safari")
+        #expect(try await g.front() == "Safari")
+    }
+    @Test func changesTheVolume() async throws {
+        #expect(try await say("set the volume to 40") == "The volume is at 40%.")
+        #expect(try await volume().contains("output volume:40"))
+        #expect(try await say("turn the volume up") == "The volume is at 50%.")
+        #expect(try await say("turn the volume down a little") == "The volume is at 45%.")
+        #expect(try await say("mute") == "The sound is off.")
+        #expect(try await volume().contains("output muted:true"))
+        #expect(try await say("louder") == "The volume is at 55%.")
+        #expect(try await volume().contains("output muted:false"))
+    }
+    @Test func pausesAndPlaysAVideo() async throws {
+        // With nothing to play, the play key would open Music.
+        for said in ["pause", "play", "turn it down"] { #expect(try await say(said) == "Error: asked the model") }
+        #expect(try await g.sh("pgrep -x Music; true").trimmed.isEmpty)
+        try await g.sh("cat > /tmp/tone.wav", Self.tone)
+        try await g.sh(
+            #"cat > /tmp/p.html"#,
+            "<title>tone</title><audio id=a loop src=tone.wav></audio><button onclick='a.play()'>Begin tone</button><p id=s>new</p><script>a.onplay=a.onpause=()=>s.textContent=a.paused?'is paused':'is playing'</script>"
+        )
+        try await g.sh("open -a Safari /tmp/p.html")
+        try await until("the page", seconds: 20) { try await g.tree("Safari").text.contains("Button \"Begin tone\"") }
+        _ = try ok(try await g.call("click", ["id": try id(try await g.tree("Safari"), "Begin tone")]))
+        try await until("sound") { try await g.tree("Safari").text.contains("is playing") }
+        #expect(try await say("turn it down").hasPrefix("The volume is at"))
+        for _ in 0..<2 {
+            #expect(try await say("Pause the music.") == "Paused.")
+            #expect(try await g.tree("Safari").text.contains("is paused"))
+            #expect(try await say("play") == "Playing.")
+            #expect(try await g.tree("Safari").text.contains("is playing"))
+        }
+    }
+    @Test func z_closes() async throws { try await g.close() }
+
+    /// Twenty seconds of a quiet tone.
+    private static let tone: Data = {
+        let rate = 8000, n = rate * 20
+        func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        var d = Data("RIFF".utf8) + le(UInt32(36 + n * 2)) + Data("WAVEfmt ".utf8) + le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1))
+        d += le(UInt32(rate)) + le(UInt32(rate * 2)) + le(UInt16(2)) + le(UInt16(16)) + Data("data".utf8) + le(UInt32(n * 2))
+        for i in 0..<n { d += le(Int16(1000 * sin(Double(i) * 440 * 2 * .pi / Double(rate)))) }
+        return d
+    }()
+}

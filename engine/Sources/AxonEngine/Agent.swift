@@ -26,7 +26,7 @@ final class Agent {
     private let brain: Brain
     private let maxSteps = 30
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "sound"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 
@@ -50,7 +50,7 @@ final class Agent {
 
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
-        if let args = Shortcut.pageToOpen(task) ?? Shortcut.appToOpen(task).map({ ["name": $0] }), let answer = try await open(args, task) { return answer }
+        if let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
         history.append(Message(role: "user", content: task))
         var results: [String: Int] = [:], silent = 0, doubted = false
         for _ in 0..<maxSteps {
@@ -101,15 +101,17 @@ final class Agent {
         return "I stopped after \(maxSteps) steps without finishing."
     }
 
-    /// Opens an app or a web page without asking the model. Returns nil when there is no such app, so that the model can work out what was meant.
-    private func open(_ args: [String: String], _ task: String) async throws -> String? {
+    /// Runs one tool without asking the model. Returns nil when that fails, for example because there is no such app, so that the model can work out what was meant.
+    private func direct(_ call: ToolCall, _ task: String) async throws -> String? {
         host.phase = .acting
-        host.log("open_app \(json(args))")
-        guard let out = try? await host.target().call("open_app", args), !out.isError else { try Task.checkCancellation(); return nil }
-        history += [
-            Message(role: "user", content: task), Message(role: "assistant", content: "", calls: [ToolCall("open_app", args)]),
-            Message(role: "tool", content: out.text, toolName: "open_app"), Message(role: "assistant", content: out.text),
-        ]
+        host.log("\(call.name) \(json(call.args))")
+        guard let out = try? await host.target().call(call.name, call.args), !out.isError else { try Task.checkCancellation(); return nil }
+        history.append(Message(role: "user", content: task))
+        // The model would try to call a tool it sees here, so one it does not have is left out.
+        if !Self.hidden.contains(call.name) {
+            history += [Message(role: "assistant", content: "", calls: [call]), Message(role: "tool", content: out.text, toolName: call.name)]
+        }
+        history.append(Message(role: "assistant", content: out.text))
         return out.text
     }
 

@@ -73,6 +73,13 @@ public final class AxonTools: ToolProvider {
                 "pid": ["type": "integer"], "from": ["type": "array", "items": ["type": "number"], "description": "x, y, width, height"],
                 "to": ["type": "array", "items": ["type": "number"], "description": "x, y"],
             ], required: ["pid", "from", "to"]),
+        tool(
+            "sound", "Change the volume, or play and pause what is playing. Give one of volume, change, mute and play.",
+            [
+                "volume": ["type": "integer", "description": "0 to 100"], "change": ["type": "integer", "description": "Percent to add to the volume, or to take away when negative."],
+                "mute": ["type": "boolean"], "play": ["type": "boolean", "description": "False pauses."],
+                "if_playing": ["type": "boolean", "description": "Do nothing and fail when nothing is playing."],
+            ]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
     ]
 
@@ -140,6 +147,12 @@ public final class AxonTools: ToolProvider {
             let pid = try Self.int(args, "pid")
             guard let f = args["from"] as? [Double], f.count == 4, let t = args["to"] as? [Double], t.count == 2 else { throw ToolError("\"from\" needs 4 numbers and \"to\" needs 2.") }
             return .text(try locked { try ax.moveWindow(pid: pid_t(pid), from: CGRect(x: f[0], y: f[1], width: f[2], height: f[3]), to: CGPoint(x: t[0], y: t[1])) })
+        case "sound":
+            if args["if_playing"] as? Bool == true, try Sound.isPlaying() != true { throw ToolError("Nothing is playing.") }
+            if let on = args["play"] as? Bool { return .text(try Sound.play(on)) }
+            if let on = args["mute"] as? Bool { return .text(try Sound.setMuted(on)) }
+            let relative = args["change"] != nil
+            return .text(try Sound.setVolume(try Self.int(args, relative ? "change" : "volume"), relative: relative))
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             return .text(a.name, structured: a.json)
@@ -168,8 +181,8 @@ public final class AxonTools: ToolProvider {
         p.standardError = FileHandle.nullDevice
         try p.run()
         p.waitUntilExit()
-        // A running program without an app bundle can still be brought forward.
-        guard p.terminationStatus == 0 || Apps.find(name) != nil else {
+        // A running program without an app bundle can still be brought forward, but it was not given the page.
+        guard p.terminationStatus == 0 || url == nil && Apps.find(name) != nil else {
             let near = Apps.similar(to: name)
             throw ToolError("There is no app named \"\(name)\"." + (near.isEmpty ? "" : " Names that sound alike: \(near.joined(separator: ", ")). If one of them is clearly meant, open it."))
         }
