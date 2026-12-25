@@ -8,7 +8,9 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
     @MainActor public var screen = CGSize(width: 2880, height: 1800)
     @MainActor public var onAttach: (XpraClient) -> Void = { _ in }
     @MainActor private var viewer: XpraClient?
-    private var ssh: [String] = []
+    /// Set before the VM starts.
+    var extras = VMExtras()
+    private(set) var ssh: [String] = []
     /// Stopping the VM would close these windows and lose unsaved work.
     @MainActor public var inUse: Bool { windows != nil && viewer?.hasWindows == true }
     public init(tart: Tart = Tart(), base: String? = nil, session: String? = nil, workspace: URL = VMConfig().workspace) {
@@ -21,13 +23,13 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
             try await tart.ok(["clone", base, session])
         }
         // Tart cannot suspend Linux guests, so this one stops and boots in a few seconds instead.
-        if try await tart.info(session)?.running != true { try await tart.boot(session, headless: true, share: workspace, suspendable: false, vnc: false) }
+        if try await tart.info(session)?.running != true { try await tart.boot(session, headless: true, share: workspace, suspendable: false, vnc: false, extras: extras) }
         try await tart.waitForGuest(session)
         try await tart.guest(
             session,
             "for i in $(seq 150); do [ -S /run/user/1000/xpra/100/socket ] && DISPLAY=:100 xwininfo -root >/dev/null 2>&1 && exit 0; sleep 0.2; done; journalctl _UID=1000 -t xpra --no-pager | tail -5; exit 1",
             shell: "/bin/bash")
-        ssh = try await tart.ssh(session, shell: "/bin/bash")
+        ssh = try await tart.ssh(session, shell: "/bin/bash", viaSocket: extras.viaSocket)
     }
     /// Connects the windows. A new connection replaces an older one.
     @MainActor @discardableResult
@@ -46,7 +48,7 @@ public final class LinuxSandbox: SandboxControl, @unchecked Sendable {
         viewer = v
         return v
     }
-    @MainActor private func detach() { if let v = viewer { v.stop(); windows?.ended("Closed.") }; viewer = nil }
+    @MainActor func detach() { if let v = viewer { v.stop(); windows?.ended("Closed.") }; viewer = nil }
     public func connect() async throws -> ToolClient {
         try await boot()
         try await attach()
@@ -89,7 +91,10 @@ public enum LinuxInit {
         echo "deb [signed-by=/usr/share/keyrings/xpra.asc arch=arm64] https://xpra.org $VERSION_CODENAME main" | sudo tee /etc/apt/sources.list.d/xpra.list
         sudo -E apt-get update -q
         sudo -E apt-get install -qy --no-install-recommends xpra-server xpra-x11 xpra-codecs xvfb xauth x11-utils xdotool xclip socat dbus-x11 at-spi2-core \
-          fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme librsvg2-common gnome-calculator gnome-text-editor nautilus epiphany-browser
+          fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme librsvg2-common gnome-calculator gnome-text-editor nautilus epiphany-browser libnss3-tools
+        # For the browser of a profile. The package brings Google's own signed source for updates.
+        curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb
+        sudo -E apt-get install -qy --no-install-recommends /tmp/chrome.deb && rm /tmp/chrome.deb
 
         v=0.86.0; f=/tmp/cua.tar.gz
         curl -fsSL -o $f https://github.com/trycua/cua/releases/download/cua-driver-rs-v$v/cua-driver-rs-$v-linux-arm64.tar.gz

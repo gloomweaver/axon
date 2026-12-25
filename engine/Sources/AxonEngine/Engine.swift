@@ -41,7 +41,11 @@ public final class Engine: AgentHost {
 
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
-    private var sandbox: SandboxControl { mode == .vmLinux ? linux : mac }
+    private var sandbox: SandboxControl { profile ?? (mode == .vmLinux ? linux : mac) }
+    /// The profile in use. It has a VM of its own.
+    private var profile: SandboxControl?
+    private let profiles: ProfileStore, attach: (Profile) -> SandboxControl
+    public private(set) var profileName: String?
     private let open: Connect
     private var agent: Agent!
     private var client: Task<ToolClient, Error>?
@@ -54,9 +58,22 @@ public final class Engine: AgentHost {
     var heard = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
-    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {
-        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open
+    public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), profiles: ProfileStore = ProfileStore(),
+        open: @escaping Connect = Engine.connect, attach: ((Profile) -> SandboxControl)? = nil
+    ) {
+        self.mode = mode; mac = sandbox; self.linux = linux; self.open = open; self.profiles = profiles
+        weak var me: Engine?
+        self.attach =
+            attach ?? { p in
+                let s = ProfileSession(p, store: profiles) { t in Task { @MainActor in me?.log(t) } }
+                s.configure = { box in
+                    guard let shown = linux as? LinuxSandbox else { return }
+                    box.windows = shown.windows; box.screen = shown.screen; box.onAttach = shown.onAttach
+                }
+                return s
+            }
         agent = Agent(host: self, brain: brain)
+        me = self
     }
 
     /// Opens the client for each target.
@@ -88,7 +105,7 @@ public final class Engine: AgentHost {
     }
 
     func target() async throws -> ToolClient {
-        if mode.isVM { awake.insert(mode) }
+        if mode.isVM, profile == nil { awake.insert(mode) }
         touch()
         if let client { return try await client.value }
         let opening = Task { try await open(mode, sandbox) }
@@ -101,10 +118,30 @@ public final class Engine: AgentHost {
         await (try? c?.value)?.close()
     }
     public func setTarget(_ m: Mode) async {
-        guard m != mode else { return }
+        guard m != mode || profile != nil else { return }
         await disconnect()
+        await leaveProfile()
         mode = m
         log("Target: \(m.rawValue)")
+    }
+
+    /// Uses the VM of this profile from now on, until another target or profile is named.
+    public func setProfile(_ name: String) async throws {
+        guard let known = profiles.find(name) else { throw profiles.unknown(name) }
+        if known == profileName { return }
+        let p = try profiles.load(known)
+        await disconnect()
+        await leaveProfile()
+        agent.forget()
+        profile = attach(p); profileName = known; mode = p.target
+        log("Profile: \(known), target: \(mode.rawValue)")
+    }
+    /// Deletes the profile's VM. What was read there does not go along to the next target.
+    private func leaveProfile() async {
+        guard let p = profile else { return }
+        profile = nil; profileName = nil
+        agent.forget()
+        try? await p.suspend()
     }
 
     /// Suspends the VMs once nothing has used them for a while, also after a switch to another target.
@@ -118,9 +155,15 @@ public final class Engine: AgentHost {
             for m in awake {
                 let box = m == .vmLinux ? linux : mac
                 if box.inUse { continue }
-                if m == mode { await disconnect() }
+                if m == mode, profile == nil { await disconnect() }
                 awake.remove(m)
                 if (try? await box.suspend()) != nil { log("Suspended the idle VM") }
+            }
+            if let p = profile, client != nil {
+                if p.inUse { return touch() }
+                await disconnect()
+                try? await p.suspend()
+                log("Deleted the profile's idle VM")
             }
             if !awake.isEmpty { touch() }
         }
@@ -141,10 +184,10 @@ public final class Engine: AgentHost {
         }
     }
     private func perform(_ text: String) async throws -> String {
-        let intent = Intent.parse(text)
-        if let m = intent.mode { await setTarget(m) }
+        let intent = Intent.parse(text, profile: profiles.find)
+        if let p = intent.profile { try await setProfile(p) } else if let m = intent.mode { await setTarget(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
-        if intent.task.isEmpty { return "Now using \(mode.rawValue)." }
+        if intent.task.isEmpty { return "Now using \(profileName.map { "the \($0) profile" } ?? mode.rawValue)." }
         let answer = try await agent.run(intent.task)
         log(answer)
         return answer
@@ -241,6 +284,7 @@ public final class Engine: AgentHost {
         idle?.cancel()
         running?.cancel()
         await disconnect()
+        await leaveProfile()
         Shell.killAll()
     }
 }

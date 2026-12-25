@@ -59,6 +59,8 @@ public enum Config {
         return (checkout ?? URL(fileURLWithPath: "/")).appendingPathComponent(local)
     }
     public static var daemon: URL { find("axon-daemon", "daemon/.build/release/axon-daemon") }
+    public static var relay: URL { find("axon-relay", "engine/.build/release/axon-relay") }
+    static var linuxView: URL { find("axon-linux-view", "menubar/.build/release/axon-linux-view") }
     public static var onnxRuntime: URL { find("libonnxruntime.dylib", "vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib") }
     public static func modelFile(_ name: String) -> URL { find("models/\(name)", "models/\(name)") }
     public static var controlSocket: String { state.appendingPathComponent("control.sock").path }
