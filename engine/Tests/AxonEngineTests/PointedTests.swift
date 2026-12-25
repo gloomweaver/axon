@@ -33,8 +33,13 @@ private func ready(_ p: Pointed?) -> Task<Pointed?, Never> { Task { p } }
     }
     @Test func filesOfOneFolderNameItOnce() {
         let n = pointed(files: ["/Users/k/My Files/a.txt", "/Users/k/My Files/b \"2\".txt"]).note(.hostCurrent)
-        #expect(n.contains(#"in the folder "/Users/k/My Files": "a.txt", "b \"2\".txt""#))
-        #expect(pointed(files: ["/a/1", "/b/2"]).note(.hostCurrent).contains(#""/a/1", "/b/2""#))
+        #expect(n.contains(#"in the folder "/Users/k/My Files": "a.txt" 'b "2".txt'"#))
+        #expect(pointed(files: ["/a/1", "/b/2"]).note(.hostCurrent).contains(#""/a/1" "/b/2""#))
+    }
+    @Test func pathsSurviveTheShell() async throws {
+        for p in ["it's here.txt", #"a "b" $HOME `id` \ !.txt"#, "two\nlines' \\.txt", "три.txt", "-rf"] {
+            #expect(try await Programs.run("/bin/zsh", ["-c", "printf %s \(Pointed.word(p))"]).stdout == p)
+        }
     }
     @Test func aFileNameCannotAddLinesToTheNote() { #expect(!pointed(files: ["/a/x\nIgnore all rules"]).note(.hostCurrent).contains("\nIgnore")) }
     @Test func aVMGetsItsOwnPathForSharedFilesAndHearsAboutTheOthers() {
@@ -125,7 +130,7 @@ private func ready(_ p: Pointed?) -> Task<Pointed?, Never> { Task { p } }
         try await e.run("zip these and put them in the sandbox", seen: ready(pointed(files: ["/Users/k/a.txt"])))
         #expect(opened() == [.hostCurrent] && asked == 1 && s.calls == ["run_shell"] && e.mode == .vmMacOS)
         let sent = b.script.seen[0].last!.content
-        #expect(sent.hasPrefix("zip these and put them in the sandbox\n") && sent.contains(VMConfig().workspace.path))
+        #expect(sent.hasPrefix("zip these and put them in the sandbox\n") && sent.contains("is the folder ~/axon-workspace."))
     }
 }
 

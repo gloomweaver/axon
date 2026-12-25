@@ -42,9 +42,10 @@ struct PointedAtTests {
         #expect(p.text.count == 4000 && p.length == 15_000 && !p.replaceable)
     }
     @Test func readsAWebPageButCannotChangeIt() async throws {
-        try await g.sh("cat > ~/page.html", "<title>Page</title><p>TypeError: x is undefined</p>")
+        try await g.sh("cat > ~/page.html", "<title>Page</title><p style='font-size:150px'>TypeError: x is undefined</p>")
         try await g.sh("open -a Safari ~/page.html")
         try await until("Safari", seconds: 40) { try await shows("Safari", "TypeError") }
+        try await g.screen("click", "1000", "700", "wait", "300") // the page has the focus, not the address
         try await keys("cmd+a")
         let p = try #require(try await look())
         #expect(p.text.contains("TypeError: x is undefined") && !p.replaceable)
@@ -97,9 +98,7 @@ struct PointedAtTests {
     }
     @Test func zipsTheseIntoTheSandbox() async throws {
         try await selectFiles("cmd+2")
-        try await g.sh(
-            "rm -rf ~/axon-workspace; mkdir ~/axon-workspace; sudo mkdir -p \(shellQuote(VMConfig().workspace.deletingLastPathComponent().path)); sudo ln -sfn ~/axon-workspace \(shellQuote(VMConfig().workspace.path))"
-        )
+        try await g.sh("rm -rf ~/axon-workspace; mkdir ~/axon-workspace")
         let r = try await say("zip these and put them in the sandbox")
         #expect(!r.asked.isEmpty && r.asked.allSatisfy { $0.hasPrefix("Run a shell command") })
         let inside = try await g.sh("cd ~/axon-workspace; for f in *.zip; do unzip -Z1 $f; done")
