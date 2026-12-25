@@ -51,8 +51,8 @@ func vm(_ command: String?, force: Bool, window: Bool, linux: Bool) async throws
 /// Shows how well the wake word hears the person. Nothing is stored.
 func listen() async throws {
     print("Starting...")
-    let ears = try ModelEars(), whisper = try await Whisper.start()
-    defer { whisper.stop() }
+    let ears = try ModelEars(), recognizer = try await startRecognizer(Config.speech) { print($0) }
+    defer { recognizer.stop() }
     print("Say \"Axon\" a few times, with a pause after each. Control-C ends this.\n\nlevel  voice  wake   heard as")
     var speech: PCM = [], before: [PCM] = [], quiet = 0, loud = 0, voice: Float = 0, wake: Float = 0, silent = 0
     for try await c in Microphone().chunks() {
@@ -67,7 +67,7 @@ func listen() async throws {
         speech += c
         loud = max(loud, peak); voice = max(voice, v); wake = max(wake, w); quiet = v > 0.5 ? 0 : quiet + 1
         guard quiet >= 9 || speech.count > 160_000 else { continue }
-        let text = try await whisper.transcribe(speech)
+        let text = try await recognizer.transcribe(speech)
         print(String(format: "%4d%%  %4.2f   %4.2f   ", loud * 100 / 32768, voice, wake) + text)
         speech = []; before = []; quiet = 0; loud = 0; voice = 0; wake = 0
     }

@@ -81,11 +81,17 @@ Environment variables, all optional:
 | Name | Default | |
 | --- | --- | --- |
 | `AXON_MODEL` | `qwen3:8b` | `qwen3:30b-a3b` was faster on the same tasks, but needs about 19 GB of memory |
+| `AXON_SPEECH` | `whisper` | `apple` uses the recognizer in macOS 26 and later, see below |
 | `AXON_VISION_MODEL` | `qwen2.5vl:7b` | Looks at windows that describe nothing to screen readers |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
 
 `defaults write dev.axon.app Listen -bool false` keeps the microphone off.
+
+**Apple's speech recognition.** `defaults write dev.axon.app Speech apple` replaces whisper with the recognizer in macOS
+26 and later, from the next start. It answers sooner and needs far less memory. But it reads only the language your Mac
+is set to, does not know as many languages, and hears strongly accented English less well. Where it does not work, Axon
+uses whisper. `axon listen` shows what either one hears, for example with `AXON_SPEECH=apple axon listen`.
 
 ## Develop
 

@@ -52,6 +52,8 @@ public final class Engine: AgentHost {
     private var awake: Set<Mode> = []
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
+    /// The newest words of the phrase being spoken to Axon right now, short enough for one line. Empty when nobody speaks, and always with whisper.
+    public internal(set) var live = ""
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
 
     public init(mode: Mode = .hostCurrent, sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = Ollama(), open: @escaping Connect = Engine.connect) {

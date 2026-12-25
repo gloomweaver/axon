@@ -16,6 +16,8 @@ func chunks(_ p: PCM) -> [PCM] { stride(from: 0, to: p.count - Embedder.chunk, b
 @Test func findsTheNameInATranscript() {
     #expect(afterName("Axon, open Notes.") == "open Notes.")
     #expect(afterName("Hey Axon") == "")
+    #expect(afterName("Exxon, stop.") == "stop." && afterName("Accent, open Notes.") == "open Notes.")
+    #expect(afterName("Accents are hard") == nil && afterName("Excellent, stop.") == nil)
     #expect(afterName("Аксон, открой заметки") == "открой заметки")
     #expect(afterName("The Saxon king") == nil)
 }
