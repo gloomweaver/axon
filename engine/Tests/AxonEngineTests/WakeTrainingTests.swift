@@ -48,7 +48,7 @@ struct WakeTrainingTests {
                     + "person's other speech \(share(try score(r.head, mineOther))), others' other speech \(share(try score(r.head, othersOther))), false triggers per hour \(r.falseTriggersPerHour)")
             if withOwn {
                 #expect(share(try score(r.head, mine)) > 0.9)
-                #expect(share(try score(r.head, mineOther)) < 0.1 && r.falseTriggersPerHour < 5)
+                #expect(share(try score(r.head, mineOther)) < 0.1 && r.falseTriggersPerHour < 8) // the window warns from 8
             }
         }
         print(report.joined(separator: "\n"))
