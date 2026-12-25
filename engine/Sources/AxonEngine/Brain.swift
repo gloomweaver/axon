@@ -9,20 +9,41 @@ public struct Message {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }
 }
+/// A model runtime. The agent keeps the history and runs the tools, so a brain only answers one step.
 public protocol Brain {
+    /// One step: the calls to make next, or text without calls when the task is over. The first message is the system prompt.
+    /// A brain with a small context shortens the messages itself.
     func chat(_ messages: [Message], tools: [Tool]) async throws -> Message
     /// Describes a base64 image.
     func look(_ image: String, _ question: String) async throws -> String
 }
 
+/// The runtime for a model name. AXON_MODEL picks it: "apple" for the model built into macOS, anything else for Ollama.
+public func makeBrain(_ model: String = Config.model) -> Brain {
+    guard model == "apple" else { return Ollama(model: model) }
+    if #available(macOS 27, *) { return AppleBrain() }
+    return Missing(reason: "Apple's model needs macOS 27 or later. Set AXON_MODEL to an Ollama model instead.")
+}
+/// Looks up the model for every step, so a choice in the menu counts at once.
+public struct ChosenBrain: Brain {
+    public init() {}
+    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await makeBrain().chat(messages, tools: tools) }
+    public func look(_ image: String, _ question: String) async throws -> String { try await makeBrain().look(image, question) }
+}
+private struct Missing: Brain {
+    let reason: String
+    func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { throw AxonError(reason) }
+    func look(_ image: String, _ question: String) async throws -> String { throw AxonError(reason) }
+}
+
 public struct Ollama: Brain {
-    var url = Config.ollama, model = Config.model, vision = Config.visionModel, think = Config.think
+    var url = Config.ollama, model: String, vision = Config.visionModel, think = Config.think
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
-    public init() {}
+    public init(model: String = Config.model) { self.model = model }
 
     private func post(_ body: JSON) async throws -> JSON {
         var r = URLRequest(url: url.appendingPathComponent("api/chat"))

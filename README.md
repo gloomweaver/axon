@@ -38,8 +38,8 @@ You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory.
 30 to 60 GB of disk.
 
 ```bash
-brew install ollama whisper-cpp
-ollama pull qwen3:8b && ollama pull qwen2.5vl:7b
+brew install whisper-cpp
+brew install ollama && ollama pull qwen3:8b && ollama pull qwen2.5vl:7b    # not needed with Apple's model, see below
 ./setup.sh              # speech models and ONNX Runtime, about 700 MB
 menubar/build-app.sh    # makes menubar/dist/Axon.app
 ```
@@ -54,6 +54,17 @@ For the command line:
 ln -s /Applications/Axon.app/Contents/Helpers/axon /usr/local/bin/axon
 axon --target vm "Use the Calculator to work out 61 times 3"
 ```
+
+### Apple's model instead of Ollama
+
+On macOS 27 with Apple Intelligence switched on, Axon can use the model built into macOS, for text and for screenshots.
+Choose it in the menu bar under Model, or set `AXON_MODEL=apple`. Nothing has to be downloaded for Axon.
+
+This is experimental, and Ollama stays the default. Apple's model is good at opening apps, writing text and short commands. It
+often gets sums and longer tasks wrong, and sometimes does more than you asked.
+
+It holds 8,192 tokens at once, so Axon cuts long screens and drops old steps. Apple's safety filter can refuse harmless
+requests. Russian is not on Apple's list of supported languages.
 
 ### Sandboxes (optional)
 
@@ -80,7 +91,7 @@ Environment variables, all optional:
 
 | Name | Default | |
 | --- | --- | --- |
-| `AXON_MODEL` | `qwen3:8b` | `qwen3:30b-a3b` was faster on the same tasks, but needs about 19 GB of memory |
+| `AXON_MODEL` | `qwen3:8b` | `apple` is the model built into macOS 27. `qwen3:30b-a3b` was faster on the same tasks, but needs about 19 GB of memory |
 | `AXON_VISION_MODEL` | `qwen2.5vl:7b` | Looks at windows that describe nothing to screen readers |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
