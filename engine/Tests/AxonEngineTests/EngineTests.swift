@@ -20,7 +20,7 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false, counts = false
+    var calls: [String] = [], closed = false, empty = false, counts = false, shows = ""
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
@@ -32,7 +32,7 @@ final class FakeTarget: ToolClient {
         switch name {
         case "get_ui_tree":
             return ToolOutput(
-                "[1] Button \"Send\"" + (counts ? " \(calls.count)" : ""),
+                "[1] Button \"Send\"" + (counts ? " \(calls.count)" : "") + shows,
                 structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
@@ -113,6 +113,14 @@ struct EngineTests {
         let step = rig([.call("click", ["id": 2]), .say("First 200, then 2.")], .vmMacOS)
         step.target.counts = true
         #expect(try await step.engine.run("work it out") == "First 200, then 2.")
+        let words = rig([.call("click", ["id": 2]), .say("It is 134.375.")], .vmMacOS)
+        words.target.shows = "one hundred thirty four point three seven five"
+        #expect(try await words.engine.run("work it out") == "It is 134.375.")
+        // The screen is read once more before the model is asked: the counter is at 3 by then.
+        let slow = rig([.call("click", ["id": 2]), .say("It is 3.")], .vmMacOS)
+        slow.target.counts = true
+        #expect(try await slow.engine.run("work it out") == "It is 3.")
+        #expect(slow.brain.seen.count == 2)
         let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)
         #expect(try await id.engine.run("what does it show") == "It shows nothing.")
     }
