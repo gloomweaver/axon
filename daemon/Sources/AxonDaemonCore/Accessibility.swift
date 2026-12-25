@@ -51,6 +51,8 @@ public final class LiveElement: UIElementSource {
             cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map(LiveElement.init)
         }
         if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
+        // Safari calls it "smart search field", and models then use it to search the page that is open.
+        if a.role == kAXTextFieldRole, Self.string(element, kAXIdentifierAttribute) == "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD" { a.description = "web address, not for searching this site" }
         cached = a
         return a
     }
@@ -241,28 +243,33 @@ public final class Accessibility {
     /// Set when a web page was opened, because the browser shows an empty tab until the page answers.
     var pageOpened: (in: pid_t, at: Date)?
 
-    /// Reading a page while it loads shows half of it, and the model then has to look again. Gives up after a few seconds: some pages never finish.
+    /// Reading a page while it loads shows half of it, and the model then has to look again. A page that stopped growing is ready, even if pictures are still loading.
     private func waitForPage(_ pid: pid_t, _ app: AXUIElement) {
         let end = Date(timeIntervalSinceNow: 4)
+        var size = 0, same = 0
         while Date() < end {
-            let page = (LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute)).flatMap(webArea)
+            let page = (LiveElement.child(app, kAXFocusedWindowAttribute) ?? LiveElement.child(app, kAXMainWindowAttribute)).flatMap { Self.scan($0) { LiveElement.role($0) == "AXWebArea" }.found }
             let expected = pageOpened.map { $0.in == pid && -$0.at.timeIntervalSinceNow < 6 } ?? false
             let loading = page.map { LiveElement.copy($0, "AXLoaded") as? Bool == false || expected && LiveElement.copy($0, kAXURLAttribute) == nil } ?? expected
             if !loading { break }
+            let now = page.map { Self.scan($0).count } ?? 0
+            same = now == size ? same + 1 : 0
+            size = now
+            if size > 5, same >= 4 { break }
             usleep(100_000)
         }
         if pageOpened?.in == pid { pageOpened = nil }
     }
 
-    private func webArea(in window: AXUIElement) -> AXUIElement? {
-        var next = [window], seen = 0
-        while seen < next.count, seen < 200 {
-            let e = next[seen]
+    /// Goes through up to 200 elements from the outside in, and stops at the one that is looked for.
+    private static func scan(_ root: AXUIElement, for wanted: (AXUIElement) -> Bool = { _ in false }) -> (found: AXUIElement?, count: Int) {
+        var all = [root], seen = 0
+        while seen < all.count, seen < 200 {
+            if wanted(all[seen]) { return (all[seen], seen) }
+            all += LiveElement.elements(LiveElement.copy(all[seen], kAXChildrenAttribute))
             seen += 1
-            if LiveElement.role(e) == "AXWebArea" { return e }
-            next += LiveElement.elements(LiveElement.copy(e, kAXChildrenAttribute))
         }
-        return nil
+        return (nil, seen)
     }
 
     public func tree(appName: String?) throws -> (text: String, structured: [String: Any]) {
