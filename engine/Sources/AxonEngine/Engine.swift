@@ -82,7 +82,7 @@ public final class Engine: AgentHost {
         switch mode {
         case .hostCurrent:
             // Without this the model could open apps but not see them, and would look for a way around.
-            guard Accessibility.trusted else { throw AxonError("Axon needs the Accessibility permission. Switch it on in System Settings, Privacy & Security, Accessibility.") }
+            guard Accessibility.trusted else { throw AxonError("Axon needs the permission \(Accessibility.permission). Switch it on in System Settings, Privacy & Security.") }
             return LocalTools(highlight: true)
         case .vmMacOS, .vmLinux: return try await sandbox.connect()
         case .hostVirtual:

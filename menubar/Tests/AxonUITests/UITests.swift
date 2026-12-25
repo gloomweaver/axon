@@ -51,11 +51,10 @@ import Testing
                 #expect(abs(f.spread - last.spread) < 0.12 && abs(f.cell.width - last.cell.width) < 12)
                 // Nothing appears or goes away at full size.
                 for k in 0..<max(f.panes.count, last.panes.count) {
-                    if k < f.panes.count, k < last.panes.count {
-                        #expect(abs(f.panes[k].rect.width - last.panes[k].rect.width) < 45)
-                    } else {
-                        #expect((k < f.panes.count ? f : last).panes[k].grown < 0.3)
-                    }
+                    let p = (k < f.panes.count ? f : last).panes[k]
+                    // A pane that goes stays where it is.
+                    if k >= b.panes.count { #expect(p.rect == a.panes[k].rect) }
+                    if k < f.panes.count, k < last.panes.count { #expect(abs(p.rect.width - last.panes[k].rect.width) < 45) } else { #expect(p.grown < 0.3 || p.alpha < 0.1) }
                 }
                 last = f
             }
@@ -79,6 +78,35 @@ import Testing
         // Every branch that is there starts on glass that is there.
         for t in now where !t.main { #expect(now.contains { o in o.points[0] != t.points[0] && o.points.contains { hypot($0.x - t.points[0].x, $0.y - t.points[0].y) < 3.1 } }) }
     }
+}
+@MainActor @Test func theFieldCanTakeTheKeyboardBeforeItsGlassIsThere() {
+    let f = Field(stage: Stage())
+    #expect(f.canBecomeKey && f.input.window === f)
+    #expect(f.makeFirstResponder(f.input) && f.input.currentEditor() != nil)
+}
+@MainActor @Test func theWindowOfThePodsKeepsItsSizeWhileItIsEmpty() {
+    let stage = Stage(), w = Panels.panel(clickThrough: true), size = CGRect(origin: .zero, size: Scene.size)
+    w.contentView = Panels.podsView(stage)
+    w.setFrame(size, display: true)
+    for _ in 0..<5 { w.layoutIfNeeded(); RunLoop.main.run(until: .now + 0.02) }
+    #expect(w.frame.size == size.size)
+    let pod = Pod(kind: .step, text: "MMMMMMMM", rect: CGRect(x: -100, y: 50, width: 200, height: 34))
+    stage.pods = [0: pod]; stage.panes = [.init(rect: pod.rect, grown: 1)]
+    for _ in 0..<20 { w.layoutIfNeeded(); RunLoop.main.run(until: .now + 0.02) }
+    #expect(w.frame.size == size.size)
+    // The text is really drawn, in the middle of its pane.
+    let v = w.contentView!, r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+    v.cacheDisplay(in: v.bounds, to: r)
+    let k = Double(r.pixelsWide) / Scene.size.width
+    var inked = 0
+    for x in stride(from: Int(400 * k), to: Int(480 * k), by: 1) { for y in stride(from: Int(55 * k), to: Int(80 * k), by: 1) where (r.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 { inked += 1 } }
+    #expect(inked > 60)
+    // The question keeps its size and shows its words and buttons too.
+    let ask = Panels.panel(clickThrough: false), room = CGRect(x: 0, y: 0, width: 360, height: 180)
+    ask.contentView = Panels.hosting(StagePane(stage: Stage(), place: 0, origin: .zero) { Ask(question: .init(id: "1", text: "Open Notes")) { _ in } })
+    ask.setFrame(room, display: true)
+    for _ in 0..<5 { ask.layoutIfNeeded(); RunLoop.main.run(until: .now + 0.02) }
+    #expect(ask.frame.size == room.size)
 }
 @Test func podsShowTheStepThenTheAnswer() {
     var s = Snapshot(status: .acting, mode: .hostCurrent, last: "", muted: false, step: "2/5 · Pressing 7 in Calculator", gist: "Now the seven")

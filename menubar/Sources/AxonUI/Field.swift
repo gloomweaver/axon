@@ -9,7 +9,7 @@ final class Field: NSPanel, NSTextFieldDelegate {
     static let room = CGRect(x: -165, y: 0, width: 330, height: Scene.top + 48)
     /// Returns false when nothing could be done with the text, which then stays.
     var submit: (String) -> Bool = { _ in false }, closed: () -> Void = {}
-    private let input = NSTextField()
+    let input = NSTextField()
 
     init(stage: Stage) {
         super.init(contentRect: CGRect(origin: .zero, size: Self.room.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -18,7 +18,13 @@ final class Field: NSPanel, NSTextFieldDelegate {
         input.font = .systemFont(ofSize: 16); input.cell?.isScrollable = true; input.cell?.wraps = false; input.usesSingleLineMode = true
         input.delegate = self
         input.setAccessibilityLabel("Ask Axon")
-        contentView = NSHostingView(rootView: StagePane(stage: stage, place: 0, origin: Self.room.origin) { FieldView(input: input) })
+        // The input lies on top of the glass and is always there. Inside the animated pane it would not exist yet when the
+        // window opens, and could not take the keyboard.
+        let all = NSView(frame: CGRect(origin: .zero, size: Self.room.size)), glass = Panels.hosting(StagePane(stage: stage, place: 0, origin: Self.room.origin) { FieldIcon() })
+        glass.frame = all.bounds
+        input.frame = CGRect(x: 47, y: Self.room.maxY - Self.rect.midY - 11, width: Self.rect.width - 67, height: 22)
+        all.addSubview(glass); all.addSubview(input)
+        contentView = all
     }
     override var canBecomeKey: Bool { true }
 
@@ -28,8 +34,11 @@ final class Field: NSPanel, NSTextFieldDelegate {
         makeKeyAndOrderFront(nil)
         makeFirstResponder(input)
     }
+    /// The text appears together with the glass. What is typed before that is not lost.
+    func follow(_ p: Form.Pane?) { input.alphaValue = p?.shows ?? 0 }
     override func close() {
         guard isVisible else { return }
+        input.alphaValue = 0
         orderOut(nil) // the app in front gets its keyboard focus back
         closed()
     }
@@ -51,6 +60,7 @@ final class Field: NSPanel, NSTextFieldDelegate {
         input.placeholderString = "Type “stop” to end the task"
         NSAccessibility.post(
             element: input, notification: .announcementRequested, userInfo: [.announcement: "Axon is still working. Type stop to end the task.", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        contentView?.wantsLayer = true
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let l = contentView?.layer else { return input.selectText(nil) }
         let a = CAKeyframeAnimation(keyPath: "transform.translation.x")
         a.values = [0, -7, 6, -4, 2, 0]; a.duration = 0.35
@@ -59,20 +69,11 @@ final class Field: NSPanel, NSTextFieldDelegate {
     }
 }
 
-private struct FieldView: View {
-    struct Input: NSViewRepresentable {
-        let view: NSTextField
-        func makeNSView(context _: Context) -> NSTextField { view }
-        func updateNSView(_: NSTextField, context _: Context) {}
-    }
-    let input: NSTextField
+private struct FieldIcon: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        HStack(spacing: 10) {
-            Canvas { c, _ in c.withCGContext { Icons.draw(.listening, light: scheme == .light, in: $0) } }.frame(width: 22, height: 18).accessibilityHidden(true)
-            Input(view: input).frame(height: 22)
-        }
-        .padding(.leading, 15).padding(.trailing, 20).frame(width: Field.rect.width, height: Field.rect.height)
+        Canvas { c, _ in c.withCGContext { Icons.draw(.listening, light: scheme == .light, in: $0) } }.frame(width: 22, height: 18).accessibilityHidden(true)
+            .padding(.leading, 15).frame(width: Field.rect.width, height: Field.rect.height, alignment: .leading)
     }
 }
 

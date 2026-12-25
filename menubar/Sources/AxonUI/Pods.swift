@@ -80,6 +80,8 @@ struct StagePane<Content: View>: View {
                 ZStack { content }
                     .opacity(p.shows)
                     .pane(p.rect).clipShape(.rect(cornerRadius: Scene.radius(p.rect), style: .circular))
+                    // When everything goes, the whole window fades instead: that always works with real glass.
+                    .opacity(stage.panes.contains { $0.alpha >= 1 } ? p.alpha : 1)
                     .offset(x: p.rect.minX - origin.x, y: p.rect.minY - origin.y)
             }
         }

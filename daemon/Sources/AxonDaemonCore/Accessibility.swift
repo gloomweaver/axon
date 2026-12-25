@@ -230,11 +230,13 @@ public final class Accessibility {
 
     public init() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0) }
 
+    /// What System Settings calls it.
+    public static var permission: String { if #available(macOS 27, *) { "Device Control and Data Access" } else { "Accessibility" } }
     public static var trusted: Bool { AXIsProcessTrusted() }
 
     func requireTrust() throws {
         guard Self.trusted else {
-            throw ToolError("Accessibility permission is not granted to axon-daemon. Grant it in System Settings > Privacy & Security > Accessibility.")
+            throw ToolError("The permission \(Self.permission) is not granted to axon-daemon. Grant it in System Settings > Privacy & Security.")
         }
     }
 

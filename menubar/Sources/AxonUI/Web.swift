@@ -60,6 +60,8 @@ enum Scene: Hashable, Sendable {
 struct Form: Equatable, Sendable {
     struct Pane: Equatable, Sendable {
         var rect: CGRect, grown: Double
+        /// A pane that goes away dissolves where it is, while its tendrils thin and draw back.
+        var alpha = 1.0
         /// How much of the text is visible.
         var shows: Double { min(1, max(0, (grown - 0.35) / 0.35)) }
         /// A pane starts as a drop in the cell, sinks down and then widens.
@@ -84,13 +86,17 @@ struct Form: Equatable, Sendable {
         func g(_ a: Double, _ b: Double) -> Double { l(a, b, b < a ? away : grow) }
         var f = Form(rest: g(rest, to.rest), sides: g(sides, to.sides), spread: g(spread, to.spread), cell: CGSize(width: l(cell.width, to.cell.width, s), height: l(cell.height, to.cell.height, s)))
         for i in 0..<max(panes.count, to.panes.count) {
-            let a = i < panes.count ? panes[i] : Pane(rect: Pane.drop(to.panes[i].rect), grown: 0), b = i < to.panes.count ? to.panes[i] : Pane(rect: Pane.drop(panes[i].rect), grown: 0)
-            if b.grown == 0, x > 0.75 { continue } // it has melted into the cell by now
-            // It sinks first and widens after that. On the way back it is the other way around.
-            let new = a.grown < b.grown, gone = b.grown < a.grown
-            let wide = new ? Self.swing(max(0, x - 0.1) / 0.9) : gone ? Self.ease(x / 0.5) : s, down = gone ? Self.ease((x - 0.15) / 0.6) : s
+            if i >= to.panes.count {
+                var p = panes[i]
+                p.grown *= 1 - away; p.alpha *= pow(max(0, 1 - x / 0.55), 1.4)
+                if p.grown > 0.001 { f.panes.append(p) }
+                continue
+            }
+            let b = to.panes[i], a = i < panes.count ? panes[i] : Pane(rect: Pane.drop(b.rect), grown: 0)
+            // It sinks first and widens after that.
+            let wide = a.grown < b.grown ? Self.swing(max(0, x - 0.1) / 0.9) : s, down = s
             let w = max(24, l(a.rect.width, b.rect.width, wide)), h = max(8, l(a.rect.height, b.rect.height, down)), m = l(a.rect.midX, b.rect.midX, s)
-            f.panes.append(Pane(rect: CGRect(x: m - w / 2, y: l(a.rect.minY, b.rect.minY, down), width: w, height: h), grown: g(a.grown, b.grown)))
+            f.panes.append(Pane(rect: CGRect(x: m - w / 2, y: l(a.rect.minY, b.rect.minY, down), width: w, height: h), grown: g(a.grown, b.grown), alpha: l(a.alpha, 1, grow)))
         }
         return f
     }
@@ -99,6 +105,15 @@ struct Form: Equatable, Sendable {
     var glass: (body: Glass, over: Glass) {
         var g = Glass(), over = Glass(edge: false)
         func add(_ t: [Thread], _ k: Double) { g.threads += k >= 1 ? t : t.compactMap { $0.grown(k) } }
+        /// A tendril that lets go of its pane is thin all along: the wide end was part of the pane.
+        func hold(_ t: [Thread], _ p: Pane) {
+            add(
+                p.alpha >= 1
+                    ? t
+                    : t.map {
+                        var t = $0; for i in t.radii.indices where i > t.radii.count / 3 { t.radii[i] = min(t.radii[i], 1.6) }; return t
+                    }, p.grown)
+        }
         if rest > 0 {
             for (i, t) in [(-88.0, 165.0, 40.0, 2.0), (-70, 140, 26, 1.6), (88, 15, 40, 2), (70, 40, 26, 1.6)].enumerated() {
                 add(Grow.reach(40 + i, from: CGPoint(x: t.0, y: -3), angle: t.1, length: t.2, radius: t.3, depth: 1), rest)
@@ -113,24 +128,24 @@ struct Form: Equatable, Sendable {
                 if i == 0 {
                     // Straight down from the cell into the top of the first pane.
                     let x = s * min(r.width * 0.3, 74) + r.midX * 0.5
-                    add(Grow.bridge(seed, CGPoint(x: s * 13, y: 18), CGPoint(x: s * 18, y: 34), CGPoint(x: x - s * 6, y: r.minY - 14), CGPoint(x: x, y: r.minY + 4), radius: 3.2, twigs: 1), p.grown)
-                } else {
+                    hold(Grow.bridge(seed, CGPoint(x: s * 13, y: 18), CGPoint(x: s * 18, y: 34), CGPoint(x: x - s * 6, y: r.minY - 14), CGPoint(x: x, y: r.minY + 4), radius: 3.2, twigs: 1), p)
+                } else if p.alpha >= 1 {
                     // The panes hold on to each other as well.
                     let above = panes[i - 1].rect, x = (max(r.minX, above.minX) + min(r.maxX, above.maxX)) / 2 + s * min(r.width, above.width) * 0.27
-                    add(
+                    hold(
                         Grow.bridge(
                             seed, CGPoint(x: x, y: above.maxY - 4), CGPoint(x: x + s * 3, y: above.maxY + 3), CGPoint(x: x + s * 7, y: r.minY - 3), CGPoint(x: x + s * 6, y: r.minY + 4), radius: 2.2,
-                            twigs: 0), p.grown)
+                            twigs: 0), p)
                 }
                 // Out of the side of the cell, around what is in between, and into the end of the pane.
                 let widest = panes[..<i].map { max(abs($0.rect.minX), abs($0.rect.maxX)) }.max() ?? 0, out = max(way + 34 + Double(i) * 10, widest + 46), y = min(r.midY, r.minY + 40)
-                add(
+                hold(
                     Grow.bridge(
                         seed + 1, CGPoint(x: s * 28, y: 11), CGPoint(x: s * max(70, out * 0.75), y: 14), CGPoint(x: s * (out + 20), y: y + 2), CGPoint(x: end - s * 4, y: y), radius: 2.9, twigs: 2),
-                    p.grown)
-                if p.grown > 0.5, let c = Grow.coil(80 + i * 20 + side * 10, r, corner: h, atLeft: s < 0).grown((p.grown - 0.5) * 2) { over.threads.append(c) }
+                    p)
+                if p.alpha >= 1, p.grown > 0.5, let c = Grow.coil(80 + i * 20 + side * 10, r, corner: h, atLeft: s < 0).grown((p.grown - 0.5) * 2) { over.threads.append(c) }
             }
-            g.panes.append((r, h))
+            if p.alpha >= 1 { g.panes.append((r, h)) }
         }
         if cell.width > 0 { g.cell = cell }
         return (g, over)
@@ -142,15 +157,21 @@ struct Form: Equatable, Sendable {
         var (body, over) = glass
         body.look = look; over.look = look
         var box = CGRect.null
-        for r in (body.threads + over.threads).map(\.bounds) + body.panes.map(\.rect) + [CGRect(x: -cell.width / 2, y: 0, width: cell.width, height: cell.height)] { box = box.union(r) }
+        for r in (body.threads + over.threads).map(\.bounds) + panes.map(\.rect) + [CGRect(x: -cell.width / 2, y: 0, width: cell.width, height: cell.height)] { box = box.union(r) }
         box = box.insetBy(dx: -14, dy: -14).intersection(CGRect(x: -Scene.size.width / 2, y: 0, width: Scene.size.width, height: Scene.size.height)).integral
         guard let under = body.image(box, scale) else { return nil }
         let all = CGRect(x: 0, y: 0, width: under.width, height: under.height)
-        guard !over.threads.isEmpty, let top = over.image(box, scale),
+        let leaving = panes.filter { $0.alpha > 0 && $0.alpha < 1 }
+        guard !over.threads.isEmpty || !leaving.isEmpty, let top = over.image(box, scale),
             let c = CGContext(
                 data: nil, width: under.width, height: under.height, bitsPerComponent: 8, bytesPerRow: 0, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return Picture(image: under, frame: box, threads: body.threads) }
         c.draw(under, in: all); c.draw(top, in: all)
+        for p in leaving {
+            var g = Glass(panes: [(p.rect, Scene.radius(p.rect))], edge: false)
+            g.look = look
+            if let i = g.image(box, scale) { c.setAlpha(p.alpha); c.draw(i, in: all) }
+        }
         return c.makeImage().map { Picture(image: $0, frame: box, threads: body.threads) }
     }
 }

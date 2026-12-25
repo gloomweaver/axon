@@ -73,7 +73,7 @@ public enum Preview {
             return (left ?? 0) + wide
         }
         func path(_ r: CGRect) -> CGPath { let k = min(Scene.radius(r), r.width / 2); return CGPath(roundedRect: r, cornerWidth: k, cornerHeight: k, transform: nil) }
-        for p in m.form.panes { c.addPath(path(p.rect)); c.setFillColor(CGColor(gray: dark ? 0.62 : 1, alpha: dark ? 0.24 : 0.5)); c.fillPath() }
+        for p in m.form.panes { c.addPath(path(p.rect)); c.setFillColor(CGColor(gray: dark ? 0.62 : 1, alpha: (dark ? 0.24 : 0.5) * p.alpha)); c.fillPath() }
         guard let p = m.form.picture(scale, look: GlassLook(dark: dark)) else { return nil }
         c.saveGState(); c.translateBy(x: p.frame.minX, y: p.frame.maxY); c.scaleBy(x: 1, y: -1); c.draw(p.image, in: CGRect(origin: .zero, size: p.frame.size)); c.restoreGState()
         for (s, mood, a) in m.nuclei where a > 0 {
@@ -93,7 +93,7 @@ public enum Preview {
             let pane = m.form.panes[i], r = pane.rect
             for (f, a) in fills where a * pane.shows > 0 {
                 c.saveGState(); c.addPath(path(r)); c.clip()
-                let a = a * pane.shows
+                let a = a * pane.shows * pane.alpha
                 switch f {
                 case .pod(let x): write(x.text, Pod.font(x.kind), a * (x.kind == .request || x.kind == .gist ? 0.7 : 1), r)
                 case .field(let text):

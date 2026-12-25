@@ -173,11 +173,18 @@ public final class Panels {
         p.ignoresMouseEvents = clickThrough
         return p
     }
+    /// The window keeps the size it is given. By itself SwiftUI shrinks a window to nothing as long as it is empty.
+    static func hosting(_ v: some View) -> NSView {
+        let h = NSHostingView(rootView: v)
+        h.sizingOptions = []
+        return h
+    }
+    static func podsView(_ stage: Stage) -> NSView { hosting(PodsView(stage: stage).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)) }
     public init(model: Model) {
         self.model = model
         web.level = .statusBar + 1; cell.level = .statusBar + 2
         web.setContentSize(Scene.size); web.contentView = view
-        pods.contentView = NSHostingView(rootView: PodsView(stage: stage))
+        pods.contentView = Self.podsView(stage)
         stage.close = { [weak model] in model?.engine.dismissResult() }
         stage.hover = { [weak self] in self?.model.reading = $0 && self?.pods.ignoresMouseEvents == false }
         view.moved = { [weak self] in self?.follow($0, settled: $1) }
@@ -273,7 +280,12 @@ public final class Panels {
         if view.settled { follow(next.form, settled: true) }
 
         if asked != nil { ask.setFrame(edge.place(askRoom), display: true); ask.orderFrontRegardless() } else { ask.orderOut(nil) }
-        if model.typing { field.setFrame(edge.place(Field.room), display: true); if !field.isVisible { field.open(busy: model.engine.busy) } } else { field.close() }
+        if model.typing {
+            field.setFrame(edge.place(Field.room), display: true); if !field.isVisible { field.open(busy: model.engine.busy) }
+        } else {
+            if field.isVisible { pods.orderFrontRegardless() } // it takes over the glass, so that nothing blinks
+            field.close()
+        }
         guard shown, !hides else { return cell.orderOut(nil) }
 
         let body = next != .resting ? CGRect(x: -34, y: 0, width: 68, height: 32) : CGRect(x: -26, y: 0, width: 52, height: 20)
@@ -287,6 +299,8 @@ public final class Panels {
     /// Moves the real glass along with the drawn glass, in the same frame.
     private func follow(_ f: Form, settled: Bool) {
         if stage.panes != f.panes { stage.panes = f.panes }
+        pods.alphaValue = f.panes.contains { $0.alpha >= 1 } ? 1 : f.panes.map(\.alpha).max() ?? 1
+        field.follow(f.panes.first)
         guard let edge else { return }
         if f.panes.count <= stage.taken.count { pods.orderOut(nil) } else { pods.orderFrontRegardless() }
         if settled {
@@ -308,7 +322,7 @@ public final class Panels {
             askRect = CGRect(origin: .zero, size: NSHostingView(rootView: view).fittingSize)
             askRect.origin = CGPoint(x: -askRect.width / 2, y: top)
             askRoom = CGRect(x: askRect.minX - 10, y: 0, width: askRect.width + 20, height: askRect.maxY + 10)
-            ask.contentView = NSHostingView(rootView: StagePane(stage: stage, place: place, origin: askRoom.origin) { view })
+            ask.contentView = Self.hosting(StagePane(stage: stage, place: place, origin: askRoom.origin) { view })
         }
     }
 
