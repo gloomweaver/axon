@@ -9,6 +9,8 @@ public struct Element: Equatable {
     public var role: String, label: String
     /// What the row of the table says that it is in, so that the person can tell one "Delete" from another.
     public var row: String
+    /// Its text, or that of its row, tries to steer Axon.
+    public var planted = false
     public init(role: String, label: String, row: String = "") { self.role = role; self.label = label; self.row = row }
 }
 public struct Action {
@@ -112,6 +114,7 @@ public enum Gates {
         let keys = "\(a.args["keys"] ?? "")"
         let what = a.tool == "hotkey" ? "Press \(keys)" : a.tool == "type" ? "Type" : "Click"
         let place = a.element.map { "\($0.role) \"\($0.label)\"\($0.row.isEmpty || $0.row == $0.label ? "" : " in the row \"\($0.row.prefix(100))\"") in \(app.name)" } ?? app.name
+        if a.element?.planted == true { return "\(what) \(place). The text there tries to steer Axon" }
         if isSensitive(app) {
             return "\(what)\(a.tool == "type" && a.element?.role != "SecureTextField" ? " \(shown("\(a.args["text"] ?? "")"))" : ""): \(place)"
         }
