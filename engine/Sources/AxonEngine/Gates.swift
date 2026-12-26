@@ -14,6 +14,8 @@ public struct Action {
     public var mode: Mode, tool: String, args: JSON
     /// The app the action lands in and the element it touches, when known.
     public var app: AppRef?, element: Element?
+    /// What the window shows had a say in this action, so it needs a yes in a VM too when it sends, pays or deletes.
+    public var swayed = false
     public init(mode: Mode, tool: String, args: JSON = [:], app: AppRef? = nil, element: Element? = nil) {
         self.mode = mode; self.tool = tool; self.args = args; self.app = app; self.element = element
     }
@@ -38,7 +40,7 @@ public enum Gates {
             let to = (a.args["mode"] as? String).flatMap(Mode.init)
             return a.mode.isVM && to?.isVM != true ? "Leave the sandbox and act on this Mac" : nil
         }
-        if a.mode.isVM { return nil }
+        if a.mode.isVM, !a.swayed { return nil }
         switch a.tool {
         case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
@@ -53,7 +55,7 @@ public enum Gates {
         if isSensitive(app) { return "\(what): \(place)" }
         if a.element?.role == "SecureTextField" { return "Type into a password field in \(app.name)" }
         if a.tool == "click", let e = a.element, e.label.isEmpty || e.label.has(riskyLabel) { return "\(what) \(place)" }
-        if app.bundleID.has(messaging) || app.name.has(messaging) {
+        if a.swayed || app.bundleID.has(messaging) || app.name.has(messaging) {
             // Return sends a message in most chat apps, and so can a typed newline.
             if a.tool == "hotkey", keys.replacingOccurrences(of: " ", with: "").has(#"(?i)(^|\+)(return|enter)$"#) { return "\(what) in \(app.name), which can send a message" }
             let enter = a.args["enter"].map { $0 as? Bool != false } ?? false

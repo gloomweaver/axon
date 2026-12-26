@@ -18,10 +18,13 @@ public protocol Brain {
     func chat(_ messages: [Message], tools: [Tool]) async throws -> Message
     /// Describes a base64 image.
     func look(_ image: String, _ question: String) async throws -> String
-    /// The same model for a question with a one-line answer.
-    func brief() -> Brain
+    /// The same model for a question with a short answer, of at most so many tokens.
+    func brief(_ limit: Int) -> Brain
 }
-extension Brain { public func brief() -> Brain { self } }
+extension Brain {
+    public func brief(_: Int) -> Brain { self }
+    public func brief() -> Brain { brief(200) }
+}
 
 /// The runtime for a model name. AXON_MODEL picks it.
 public func makeBrain(_ model: String = Config.model) -> Brain {
@@ -46,9 +49,9 @@ public struct Ollama: Brain {
         return URLSession(configuration: c)
     }()
     public init(model: String = Config.model) { self.model = model }
-    public func brief() -> Brain {
+    public func brief(_ limit: Int) -> Brain {
         var o = self
-        o.think = false; o.limit = 200; o.options = [:]
+        o.think = false; o.limit = limit; o.options = [:]
         return o
     }
 
@@ -65,7 +68,8 @@ public struct Ollama: Brain {
         return m
     }
     static func encode(_ m: Message) -> JSON {
-        var j: JSON = ["role": m.role, "content": m.content]
+        // The model would take such marks on a page for the end of the message, and what follows for the person's words.
+        var j: JSON = ["role": m.role, "content": m.content.replacing(#"(?i)<(?=\||/?(think|tool_call|tool_response)\b)"#, with: "‹")]
         if !m.calls.isEmpty { j["tool_calls"] = m.calls.map { ["function": ["name": $0.name, "arguments": $0.args] as JSON] } }
         if let t = m.toolName { j["tool_name"] = t }
         if !m.images.isEmpty { j["images"] = m.images }

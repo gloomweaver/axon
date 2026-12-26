@@ -23,7 +23,7 @@ private final class Notes: Brain {
         return r
     }
     func look(_ i: String, _ q: String) async throws -> String { try await brain.look(i, q) }
-    func brief() -> Brain { Notes(brain.brief(), out, "\(name)-check\(n)") }
+    func brief(_ limit: Int) -> Brain { Notes(brain.brief(limit), out, "\(name)-check\(n)") }
 }
 
 @Suite(.enabled(if: setting("AXON_PLAY") != nil))
