@@ -148,7 +148,8 @@ public final class Engine: AgentHost {
     private var resultUntil = Date.distantPast, failed = false
 
     public init(
-        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = ChosenBrain(), settings: Settings? = nil, speaker: Speaker? = nil,
+        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = ChosenBrain(), coder: Brain = makeCoder(), programs: ProgramStore = ProgramStore(),
+        settings: Settings? = nil, speaker: Speaker? = nil,
         triggers: TriggerStore = TriggerStore(), profiles: ProfileStore = ProfileStore(), skills: SkillStore = SkillStore(), open: @escaping Connect = Engine.connect, attach: ((Profile) -> SandboxControl)? = nil
     ) {
         let (phrase, head) = store.current
@@ -166,7 +167,7 @@ public final class Engine: AgentHost {
                 }
                 return s
             }
-        agent = Agent(host: self, brain: brain)
+        agent = Agent(host: self, brain: brain, coder: coder, programs: programs)
         visitors = Visitors(self)
         addSettings()
         sounds.onHeard = { [weak self] s in Task { @MainActor in self?.heardSound(s) } }

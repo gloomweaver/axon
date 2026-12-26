@@ -5,10 +5,61 @@ import Testing
 
 @testable import AxonEngine
 
+/// A window of 40 x 20 points that is black until something is clicked or dragged.
+private final class Canvas: ToolClient {
+    var calls: [String] = [], label = "", front = "Paint", done = false, later: String?
+    func listTools() async throws -> [Tool] { ["get_ui_tree", "pixels", "mouse", "hotkey", "type"].map { Tool(name: $0, description: "", schema: [:]) } }
+    func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
+        let app: JSON = ["name": front, "bundle_id": ""]
+        switch name {
+        case "pixels": return ToolOutput("", structured: ["width": 40, "height": 20], images: [Data(repeating: done ? 255 : 0, count: 3200).base64EncodedString()])
+        case "frontmost_app": return ToolOutput(front, structured: app)
+        case "get_ui_tree":
+            return ToolOutput(done ? later ?? "canvas" : "canvas", structured: ["app": app, "texts": ["canvas"], "window": [100.0, 50.0, 40.0, 20.0], "elements": [["id": 1, "role": "Button", "label": "Go", "frame": [110, 60, 5, 5]] as JSON]])
+        case "mouse" where args["probe"] != nil: return ToolOutput("ok", structured: ["elements": [["role": "Button", "label": label]]])
+        default: calls.append("\(name) \(json(args))"); done = done || args["text"] as? String != "by hand"; return ToolOutput("ok")
+        }
+    }
+    func close() async {}
+}
+/// Answers the second look by what the window really shows.
+private final class Coder: Brain {
+    var replies: [String], seen: [[Message]] = [], canvas: Canvas
+    init(_ r: [String], _ c: Canvas) { replies = r; canvas = c }
+    func chat(_ m: [Message], tools: [Tool]) async throws -> Message {
+        if m[0].content.contains("They give this result") { return Message(role: "assistant", content: m[0].content.contains("[1,2]") ? "REACHED: YES" : "REACHED: NO, it is empty") }
+        if m[0].content.contains("Judge only what the goal") { return Message(role: "assistant", content: canvas.done ? "It is white.\nREACHED: YES" : "REACHED: NO, it is still black") }
+        if m[0].content.hasPrefix("These programs exist") { return Message(role: "assistant", content: "1") }
+        if m[0].content.hasPrefix("One task:") { return Message(role: "assistant", content: m[0].content.contains("Another task: paint") ? "Painting, painting: SAME" : "Painting, drawing: DIFFERENT") }
+        if m[0].content.hasPrefix("A request to an agent") { return Message(role: "assistant", content: "NO") }
+        if m[0].content.hasPrefix("Find this") { return Message(role: "assistant", content: m[0].content.contains("star") ? "NONE" : "[100, 200, 300, 600]") }
+        seen.append(m)
+        return Message(role: "assistant", content: replies.isEmpty ? "DONE" : replies.removeFirst())
+    }
+    func look(_: String, _: String) async throws -> String { "" }
+}
+
+private enum WindowSize {
+    static func of(_ png: String) -> [Int]? {
+        guard let d = Data(base64Encoded: png), let s = CGImageSourceCreateWithData(d as CFData, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, nil) else { return nil }
+        return [i.width, i.height]
+    }
+}
+
 @MainActor
 struct ProgramTests {
+    let store: ProgramStore = {
+        var s = ProgramStore(); s.folder = FileManager.default.temporaryDirectory.appendingPathComponent("axon-programs-\(UUID().uuidString)"); return s
+    }()
     func run(_ code: String, _ limits: ProgramRun.Limits = .init(), answer: @escaping ProgramRun.Answer = { _, _ in [:] }) async throws -> ProgramRun.Result { try await ProgramRun.run(code, goal: "g", limits: limits, answer: answer) }
 
+    @Test func aControlKnowsWhatItsRowSays() {
+        func e(_ role: String, _ label: String, _ y: Int) -> JSON { ["id": y, "role": role, "label": label, "frame": [role == "Row" ? 100 : 110, y, role == "Row" ? 300 : 10, 20]] }
+        let all = Programmer.controls(ToolOutput("", structured: ["window": [100.0, 50.0, 400.0, 200.0], "elements": [e("Row", "Ann · Berlin", 60), e("CheckBox", "Pick", 60), e("Row", "Bo · Rome", 900), e("CheckBox", "Pick", 900), e("Button", "Send", 950)]]))
+        #expect(all.map { $0["row"] as? String } == ["Ann · Berlin", "Ann · Berlin", "Bo · Rome", "Bo · Rome", ""])
+        #expect(all[3]["y"] as? Double == 850)
+        #expect(Programmer.kinds(all).contains("2 with the role \"CheckBox\", such as {") && !Programmer.kinds(all).contains("\"id\""))
+    }
     @Test func aProgramComputesLogsAndReturns() async throws {
         let r = try await run("log('hi', [1, 2]); console.log(goal); return { sum: 3 }")
         #expect(r.log == "hi [1,2]\ng\n" && r.value == #"{"sum":3}"# && r.error == nil)
@@ -43,6 +94,13 @@ struct ProgramTests {
         }
         #expect(try await run("return [typeof readFile, typeof load, typeof print, typeof fetch].join()").value == "undefined,undefined,undefined,undefined")
     }
+    @Test func aProgramFindsThingsByTheirLooks() async throws {
+        let (p, c, _) = rig(["```js\nif (find('a star') !== null) throw 1; const b = find('a ball'); log(b); log(find('a ball', 20, 10, 10, 10)); click(b); drag(b, 30, 10)\n```"])
+        #expect(try await p.solve("paint").done)
+        #expect(c.calls.map { $0.match(#"\[\[.*\]\]"#)?[0] } == ["[[8,8]]", "[[8,8],[30,10]]"])
+        #expect(try await run("click(null)").error?.contains("position is missing") == true)
+        #expect(try await run("click({x: 10, y: 20, width: 4, height: 2})") { name, args in throw AxonError(json(args)) }.error?.contains("[[12,21]]") == true)
+    }
     @Test func aProgramThatHangsOrEatsMemoryIsStopped() async throws {
         #expect(try await run("for (;;) {}", .init(seconds: 0.5)).error?.contains("seconds") == true)
         #expect(try await run("const a = []; for (;;) a.push(new Uint8Array(1e7).fill(1))", .init(bytes: 200 << 20)).error?.contains("memory") == true)
@@ -53,6 +111,27 @@ struct ProgramTests {
         try await Task.sleep(for: .milliseconds(200))
         t.cancel()
         await #expect(throws: CancellationError.self) { try await t.value }
+    }
+
+    private func rig(_ replies: [String], _ mode: Mode = .vmMacOS, _ allow: @escaping (Action) async throws -> Void = { _ in }) -> (Programmer, Canvas, Coder) {
+        let c = Canvas(), b = Coder(replies, c)
+        return (Programmer(brain: b, judge: b, store: store, app: AppRef(name: "Paint", bundleID: ""), call: { try await c.call($0, $1) }, allow: allow, mode: mode, log: { _ in }), c, b)
+    }
+    @Test func itRepairsAProgramAndKeepsOnlyTheOneThatWorked() async throws {
+        let (p, canvas, brain) = rig(["```js\nboom()\n```", "```js\nlog(screen().data[0]); show(0, 0, 10, 10)\n```", "```js\nconst b = ui().elements[0]; click(b.x, b.y)\n```"])
+        #expect(try await p.solve("paint it white").done)
+        #expect(canvas.calls == [#"mouse {"app_name":"Paint","points":[[10,10]]}"#])
+        #expect(brain.seen[1].last!.content.contains("boom"))
+        #expect(brain.seen[2].last!.content.contains("still black") && brain.seen[2].last!.images.count == 2)
+        #expect(store.all(for: "Paint").map(\.code) == ["const b = ui().elements[0]; click(b.x, b.y)\n"])
+        #expect(store.all(for: "Safari").isEmpty)
+
+        // The same kind of task needs no new program, another kind does.
+        let (again, _, idle) = rig([])
+        #expect(try await again.solve("paint it white again").done && idle.seen.isEmpty)
+        let (other, _, asked) = rig(["```js\nclick({x: 1, y: 1})\n```"])
+        #expect(try await other.solve("draw a line").done && asked.seen.count == 1)
+        #expect(store.all(for: "Paint").count == 2)
     }
     @Test func aProgramSeesWhatChanged() async throws {
         let code = """
@@ -100,6 +179,143 @@ struct ProgramTests {
         let r = try await run("watch({ area: [10, 5, 4, 2] }).first.at(1, 1)") { name, _ in name == "watch" ? ["area": [10, 5, 4, 2]] : frames[0] }
         #expect(r.error?.contains("outside the area of the stream") == true)
     }
+    @Test func aProgramMayReturnAPlanInsteadOfActing() async throws {
+        // The next program gets it, and may carry it out.
+        let (p, canvas, brain) = rig(["```js\nreturn [{x: 3, y: 4}]\n```", "```js\nfor (const step of last) click(step)\n```"])
+        #expect(try await p.solve("paint it").done)
+        #expect(brain.seen[1].last!.content.contains(#"It returned: [{"x":3,"y":4}]"#) && canvas.calls.count == 1)
+        // Or Axon's model gets it, once a second look finds it complete.
+        let (q, other, seen) = rig(["```js\nanswer([])\n```", "```js\nanswer([1, 2])\n```"])
+        let end = try await q.solve("sort the list")
+        #expect(end.done && end.text.hasSuffix("[1,2]") && other.calls.isEmpty && seen.seen[1].last!.content.contains("it is empty"))
+    }
+    @Test func theModelSeesTheWindowAtTheTimeOfItsClicks() async throws {
+        let (p, _, brain) = rig(["```js\nfor (let i = 0; i < 6; i++) { screen(); click({x: i, y: i}); }\nthrow 1\n```", "```js\nclick(find('a ball'))\n```"])
+        #expect(try await p.solve("paint it").done)
+        let m = brain.seen[1].last!
+        #expect(m.images.count == 2 && m.content.contains("film strip"))
+        #expect(WindowSize.of(m.images[1]) == [40, 2 * 28])
+    }
+    @Test func aPositionThatTheModelOnlyEstimatedIsNotUsed() async throws {
+        let (p, canvas, brain) = rig(["```js\nif (true) click(12, 7)\n```", "```js\n// click(12, 7) was wrong\nconst b = find('a ball'); click(b)\n```"])
+        #expect(try await p.solve("paint it").done)
+        #expect(brain.seen[1].last!.content.contains("click(12, 7") && canvas.calls.count == 1)
+    }
+    @Test func aProgramThatGoesOnAfterTheGoalIsStopped() async throws {
+        var (p, _, brain) = rig(["```js\nclick(ui().elements[0]); while (true) sleep(10)\n```", "```js\nclick(ui().elements[0])\n```"])
+        p.looks = [1]
+        #expect(try await p.solve("paint it white").done)
+        #expect(brain.seen.last!.last!.content.contains("did not end by itself"))
+        #expect(store.all(for: "Paint").map(\.code) == ["click(ui().elements[0])\n"])
+    }
+    @Test func aProgramThatFailedTwiceDoesNotRunAgain() async throws {
+        let same = "```js\nlog(1)\n```", (p, _, brain) = rig([same, same, "```js\nlog(1) // once more\n```", "```js\nclick(ui().elements[0])\n```"])
+        #expect(try await p.solve("paint it white").done)
+        // The talk begins anew: the instructions, the task and the last report.
+        #expect(brain.seen[3].count == 4 && brain.seen[3][3].content.contains("same program again"))
+    }
+    @Test func aProgramThatLeadsToASignInPageIsTheLast() async throws {
+        let (p, canvas, brain) = rig(["```js\nclick(ui().elements[0])\n```"])
+        canvas.later = "[1] SecureTextField \"Password\""
+        let end = try await p.solve("paint it white")
+        #expect(!end.done && end.text.contains("asks for a password") && brain.seen.count == 1)
+    }
+    @Test func theModelLearnsWhichActionsLeftAnEffect() async throws {
+        func picture(_ white: Range<Int>) throws -> WindowPicture {
+            let data = Data((0..<100 * 50).flatMap { [UInt8](repeating: white.contains($0 % 100) ? 255 : 0, count: 4) })
+            return try #require(WindowPicture(ToolOutput("", structured: ["width": 100, "height": 50], images: [data.base64EncodedString()])))
+        }
+        let points = [[CGPoint(x: 10, y: 20)], [CGPoint(x: 10, y: 20), CGPoint(x: 80, y: 20)]]
+        let text = WindowPicture.effect(points, try picture(0..<0), try picture(70..<90), WindowPicture.lines("[1] Link \"Home\"\nText \"0%\""), WindowPicture.lines("[2] Link \"Home\"\nText \"5%\""))
+        #expect(text.contains("Of its 2 clicks and drags, 1 left"))
+        #expect(text.contains(#"before: Text "0%". Instead there are now: Text "5%"."#), "\(text)")
+        #expect(WindowPicture.effect([], try picture(0..<0), try picture(0..<5), ["a"], ["a"]).contains("No text in the window changed"))
+    }
+    @Test func aTextThatWasCopiedFromTheWindowIsNotUsed() async throws {
+        let story = String(repeating: "Once upon a time there was a pig. ", count: 5)
+        let (p, canvas, brain) = rig(["```js\ntype(\"\(story)\")\n```", "```js\ntype(ui().texts[0])\n```"])
+        #expect(try await p.solve("take the typing test").done && brain.seen.count == 2)
+        #expect(canvas.calls.count == 1 && canvas.calls[0].contains(#""text":"canvas""#), "\(canvas.calls)")
+        #expect(Programmer.copied(in: "type('\(story)')", "type this: \(story)") == nil)
+    }
+    @Test func aProgramUsesElementsByTheirIdsAndWaits() async throws {
+        let (p, canvas, _) = rig(["```js\nconst b = waitFor(() => ui().elements.find(e => e.label === 'Go'), 5000); fill(b, 'x'); click(b)\n```"])
+        #expect(try await p.solve("paint it").done)
+        #expect(canvas.calls == [#"type {"id":1,"replace":true,"text":"x"}"#, #"click {"id":1}"#])
+        // Waiting is no hanging, but only for as long as was said.
+        #expect(try await run("return waitFor(() => false, 1200)", .init(idle: 0.5)).value == "null")
+        #expect(try await run("waitFor(() => 1, 5000); for (;;) sleep(10)", .init(idle: 0.5)).error?.contains("did not click") == true)
+        #expect(try await run("waitFor(async () => false)").error?.contains("plain function") == true)
+        #expect(try await run("fill({ x: 1 }, 'a')").error?.contains("needs an element") == true)
+    }
+    @Test func aProgramWithMadeUpDataDoesNotRun() async throws {
+        let (p, canvas, brain) = rig(["```js\ntype('+49 151 23456789')\n```", "```js\ntype(ui().texts[0])\n```"])
+        #expect(try await p.solve("type in the phone number").done)
+        #expect(canvas.calls.count == 1 && brain.seen[1].last!.content.contains("would be made up"))
+    }
+    @Test func aSavedProgramThatFailsIsReplacedAndUnusedOnesAreDeleted() async throws {
+        try store.save("old()", goal: "paint it", app: "Paint")
+        let (p, _, brain) = rig(["```js\nclick({x: 2, y: 2})\n```"])
+        #expect(try await p.solve("paint it red").done)
+        #expect(brain.seen[0].contains { $0.content.contains("old()") } && brain.seen[0].last!.content.contains("failed"))
+        let left = store.all(for: "Paint")
+        #expect(left.map(\.code) == ["click({x: 2, y: 2})\n"])
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -8 * 86_400)], ofItemAtPath: left[0].file.path)
+        #expect(store.all(for: "Paint").isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).isEmpty)
+    }
+    /// Decides like the model would, and records which tools it was offered.
+    private final class Steps: Brain {
+        var offered: [[String]] = [], steps: [Step] = [.call("run_program", ["goal": "white"]), .say("done")]
+        func chat(_ m: [Message], tools: [Tool]) async throws -> Message {
+            if tools.isEmpty { return Message(role: "assistant", content: m[0].content.contains("\"play") ? "YES" : "NO") }
+            offered.append(tools.map(\.name))
+            guard case .call(let n, let a) = steps.removeFirst() else { return Message(role: "assistant", content: "done") }
+            return Message(role: "assistant", content: "", calls: [ToolCall(n, a)])
+        }
+        func look(_: String, _: String) async throws -> String { "" }
+    }
+    @Test func aTaskForAProgramOffersNoClicksUntilTheProgramRan() async throws {
+        let canvas = Canvas(), steps = Steps(), coder = Coder(["```js\nclick({x: 1, y: 1})\n```"], canvas)
+        let e = Engine(mode: .hostCurrent, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: steps, coder: coder, programs: store) { _, _ in canvas }
+        var asked: [String] = []
+        e.ask = {
+            asked.append($0); return true
+        }
+        #expect(try await e.run("play the game") == "done")
+        #expect(asked.count == 1 && asked[0].hasPrefix("Let a program that Axon writes click, drag and type in Paint"))
+        #expect(!steps.offered[0].contains("type") && steps.offered[1].contains("type"))
+        #expect(steps.offered.allSatisfy { $0.contains("run_program") && !$0.contains("mouse") && !$0.contains("pixels") })
+        steps.steps = [.say("done")]
+        try await e.run("write a letter")
+        #expect(steps.offered[2].contains("type"))
+        canvas.front = "Terminal"; steps.steps = [.call("run_program", ["goal": "x"]), .say("done")]
+        try await e.run("play in the terminal")
+        #expect(coder.seen.count == 1)
+    }
+    @Test func manyActionsOfTheSameKindTurnIntoAProgram() async throws {
+        let canvas = Canvas(), steps = Steps(), coder = Coder(["```js\nclick({x: 1, y: 1})\n```"], canvas)
+        steps.steps = (1...6).map { .call("type", ["id": $0, "text": "by hand"]) } + [.call("run_program", ["goal": "the rest"]), .say("done")]
+        let e = Engine(mode: .vmMacOS, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: steps, coder: coder, programs: store) { _, _ in canvas }
+        #expect(try await e.run("write a letter") == "done")
+        #expect(steps.offered[5].contains("type") && !steps.offered[6].contains("type") && steps.offered[7].contains("type"))
+        #expect(coder.seen.count == 1)
+    }
+    @Test func onThisMacAProgramAsksBeforeRiskyButtonsAndStaysInItsWindow() async throws {
+        var asked: [String] = []
+        let deny: (Action) async throws -> Void = { if let q = Gates.question($0) { asked.append(q); throw AxonError("declined") } }
+        let (p, canvas, brain) = rig(["```js\nclick({x: 5, y: 5})\n```", "```js\npress('cmd+space')\n```", "```js\npress('return')\n```"], .hostCurrent, deny)
+        canvas.label = "Send"
+        _ = try await p.solve("send it")
+        #expect(asked == ["Click Button \"Send\" in Paint"])
+        #expect(canvas.calls == [#"hotkey {"keys":"return"}"#])
+        #expect(brain.seen[1].last!.content.contains("declined") && brain.seen[2].last!.content.contains("may not press"))
+        let (q, other, seen) = rig(["```js\ntype('x')\n```"])
+        other.front = "Mail"
+        _ = try await q.solve("type")
+        #expect(other.calls.isEmpty && seen.seen[1].last!.content.contains("Mail is in front"))
+        #expect(Gates.question(Action(mode: .hostCurrent, tool: "run_program", args: ["goal": "win"], app: AppRef(name: "Safari", bundleID: "")))?.contains("Safari: win") == true)
+    }
     @Test func aProgramUsesElementsAndWaits() async throws {
         var calls: [String] = []
         let r = try await run("const b = waitFor(() => ui().elements.find(e => e.label === 'Go'), 5000); fill(b, 'x'); click(b); click(b.x, b.y); click({ x: 10, y: 20, width: 4, height: 2 })") { name, args in
@@ -115,17 +331,6 @@ struct ProgramTests {
         #expect(try await run("waitFor(() => 1, 5000); for (;;) sleep(10)", .init(idle: 0.5)).error?.contains("did not click") == true)
         #expect(try await run("waitFor(async () => false)").error?.contains("plain function") == true)
         #expect(try await run("fill({ x: 1 }, 'a')").error?.contains("needs an element") == true)
-    }
-    @Test func theModelLearnsWhichActionsLeftAnEffect() async throws {
-        func picture(_ white: Range<Int>) throws -> WindowPicture {
-            let data = Data((0..<100 * 50).flatMap { [UInt8](repeating: white.contains($0 % 100) ? 255 : 0, count: 4) })
-            return try #require(WindowPicture(ToolOutput("", structured: ["width": 100, "height": 50], images: [data.base64EncodedString()])))
-        }
-        let points = [[CGPoint(x: 10, y: 20)], [CGPoint(x: 10, y: 20), CGPoint(x: 80, y: 20)]]
-        let text = WindowPicture.effect(points, try picture(0..<0), try picture(70..<90), WindowPicture.lines("[1] Link \"Home\"\nText \"0%\""), WindowPicture.lines("[2] Link \"Home\"\nText \"5%\""))
-        #expect(text.contains("Of its 2 clicks and drags, 1 left"))
-        #expect(text.contains(#"before: Text "0%". Instead there are now: Text "5%"."#), "\(text)")
-        #expect(WindowPicture.effect([], try picture(0..<0), try picture(0..<5), ["a"], ["a"]).contains("No text in the window changed"))
     }
     @Test func aFilmShowsTheWindowBeforeEachAction() async throws {
         let film = Film(), look = ToolOutput("", structured: ["width": 40, "height": 20], images: [Data(repeating: 0, count: 3200).base64EncodedString()])

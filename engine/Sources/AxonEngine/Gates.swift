@@ -23,6 +23,7 @@ public enum Gates {
     static let sensitiveBundles =
         #"(?i)^com\.apple\.(terminal|keychainaccess|passwords|systempreferences|securityagent|scripteditor2)$|^com\.googlecode\.iterm2$|^com\.mitchellh\.ghostty$|^dev\.warp\.|^dev\.axon\.app$|^net\.kovidgoyal\.kitty$|^(io|org)\.alacritty|^com\.github\.wez\.wezterm$|1password|bitwarden|dashlane|lastpass|keepass|enpass|protonpass|nordpass"#
     static let sensitiveNames = #"(?i)\b(terminal|iterm|ghostty|warp|kitty|1password|bitwarden|passwords|keychain|wallet|bank(ing)?|revolut|paypal|wise|coinbase|binance|metamask|ledger)\b"#
+    static func isSensitive(_ app: AppRef) -> Bool { app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) }
     /// What these show is never read aloud or recorded in traces.
     static let passwordApps = #"(?i)^com\.apple\.(keychainaccess|passwords)$|1password|bitwarden|dashlane|lastpass|keepass|keeper|enpass|protonpass|proton\.pass|nordpass|roboform"#
     static let messaging = #"(?i)^com\.apple\.(mail|mobilesms)$|slack|telegram|whatsapp|discord|signal|outlook|teams|spark|messenger|viber|zoom"#
@@ -86,6 +87,8 @@ public enum Gates {
         return one.count > 200 ? "\"\(one.prefix(200))…\" (\(one.count) characters)" : "\"\(one)\""
     }
 
+    static func isSensitive(_ app: AppRef) -> Bool { app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) }
+
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {
         if a.tool == "set_target" {
@@ -99,13 +102,14 @@ public enum Gates {
         case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "list_apps", "find_online", "full_screen", "sound", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files", "speak", "change_setting": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
         case "click", "type", "hotkey": break
+        case "run_program": return "Let a program that Axon writes click, drag and type in \(a.app?.name ?? "the frontmost app"): \(a.args["goal"] ?? "")"
         default: return "Use \(a.tool)"
         }
         guard let app = a.app else { return "Use \(a.tool) without knowing which app it lands in" }
         let keys = "\(a.args["keys"] ?? "")"
         let what = a.tool == "hotkey" ? "Press \(keys)" : a.tool == "type" ? "Type" : "Click"
         let place = a.element.map { "\($0.role) \"\($0.label)\" in \(app.name)" } ?? app.name
-        if app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) {
+        if isSensitive(app) {
             return "\(what)\(a.tool == "type" && a.element?.role != "SecureTextField" ? " \(shown("\(a.args["text"] ?? "")"))" : ""): \(place)"
         }
         if a.tool == "click", let e = a.element, e.label.isEmpty || e.label.has(riskyLabel) { return "\(what) \(place)" }
