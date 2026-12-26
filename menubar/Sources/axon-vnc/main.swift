@@ -1,4 +1,4 @@
-// axon-vnc URL STEP...   where STEP is: wait MS | shot FILE | click X Y | move X Y | drag X Y X Y | keys TEXT | chord cmd+shift+escape | peekclick X Y | peekkeys TEXT
+// axon-vnc URL STEP...   where STEP is: wait MS | shot FILE | click X Y | doubleclick X Y | move X Y | drag X Y X Y | keys TEXT | chord cmd+shift+escape | peekclick X Y | peekkeys TEXT
 // record FILE starts a 15 frames per second video that ends with the last step. It needs ffmpeg.
 // The peek steps go through the Peek window's own view, in a window that is never shown.
 import AppKit
@@ -57,6 +57,10 @@ while !steps.isEmpty {
     case "click":
         let p = CGPoint(x: Double(next())!, y: Double(next())!)
         for b: UInt8 in [0, 1, 0] { client.pointer(p, buttons: b); pause(0.08) }
+    case "doubleclick":
+        let p = CGPoint(x: Double(next())!, y: Double(next())!)
+        client.pointer(p, buttons: 0); pause(0.1)
+        for b: UInt8 in [1, 0, 1, 0] { client.pointer(p, buttons: b); pause(0.05) }
     case "drag":
         let a = CGPoint(x: Double(next())!, y: Double(next())!), b = CGPoint(x: Double(next())!, y: Double(next())!)
         client.pointer(a, buttons: 0); pause(0.1)

@@ -236,12 +236,20 @@ struct DesktopTests {
         try await until("78 in the Linux calculator") { try ok(try await shared.linux.call("get_ui_tree", [:])).text.contains("\"78\"") }
     }
     @Test func linux3_movesByItsOwnTitleBar() async throws {
+        // The Mac's own Calculator is left from an earlier test, and windows stick to each other's edges for a moment.
+        try await g.sh("pkill -x Calculator; sleep 1; true")
         // There and back: Linux may answer while the pointer moves or after the button is up.
         for (dx, dy) in [(-200, 50), (200, -50), (-200, 50), (200, -50), (-200, 50)] {
             let f = try await linuxWindow(360), a = at(f, 97, 22), x = Int(a[1])!, y = Int(a[2])!
             try await screen(["drag", "\(x)", "\(y)", "\(x + dx * 2)", "\(y + dy * 2)", "wait", "300"])
-            try await until("the window \(dx) points across") {
-                let n = try await linuxWindow(360); return abs(n.minX - f.minX - CGFloat(dx)) < 8 && abs(n.minY - f.minY - CGFloat(dy)) < 8 && n.size == f.size
+            var n = f
+            do {
+                try await until("the window \(dx) points across") {
+                    n = try await linuxWindow(360); return abs(n.minX - f.minX - CGFloat(dx)) < 8 && abs(n.minY - f.minY - CGFloat(dy)) < 8 && n.size == f.size
+                }
+            } catch {
+                try await screen(shot("linux-move.png"))
+                throw AxonError("\(error). It went from \(f) to \(n)")
             }
         }
     }
@@ -262,6 +270,52 @@ struct DesktopTests {
         try await until("the pasted text") { try ok(try await shared.linux.call("get_ui_tree", [:])).text.contains("copied on the Mac") }
         try await screen(["keys", " and linux", "wait", "200", "chord", "cmd+a", "chord", "cmd+c", "wait", "400"] + shot("linux-windows.png"))
         try await until("the text back on the Mac") { try await g.sh("pbpaste").contains("copied on the Mac and linux") }
+    }
+    @Test func linux6_resizesFromJustOutsideItsEdge() async throws {
+        let f = try await linuxWindow(600), y = Int(f.midY * 2), x = Int(f.maxX * 2) + 2
+        try await screen(["drag", "\(x)", "\(y)", "\(x + 160)", "\(y)", "wait", "300"])
+        let n = try await linuxWindow(680)
+        #expect(n.height == f.height && n.minX == f.minX)
+        try await sizeInLinux(n.size)
+    }
+    @Test func linux7_itsMaximizeButtonMeansFullScreen() async throws {
+        let f = try await linuxWindow(680)
+        try await screen(at(f, f.width - 59, 23) + ["wait", "2000"])
+        try await sizeInLinux(CGSize(width: 1440, height: 900))
+        try await screen(["click", "1400", "900", "wait", "300", "chord", "cmd+a", "keys", "typed in full screen", "wait", "300"] + shot("linux-full-screen.png"))
+        try await until("the typed text") { try ok(try await shared.linux.call("get_ui_tree", [:])).text.contains("typed in full screen") }
+        try await screen(["chord", "ctrl+cmd+f", "wait", "2000"])
+        #expect(try await linuxWindow(680) == f)
+        try await sizeInLinux(f.size)
+    }
+    @Test func linux8_aDoubleClickFillsTheScreenAndBack() async throws {
+        let f = try await linuxWindow(680), twice = ["doubleclick"] + at(f, 130, 12).dropFirst()
+        try await screen(twice + ["wait", "1000"])
+        let big = try await linuxWindow(1440), again = ["doubleclick"] + at(big, 130, 12).dropFirst()
+        try await sizeInLinux(big.size)
+        try await screen(again + ["wait", "1000"])
+        let back = try await linuxWindow(680)
+        #expect(back == f)
+        // A window that still believed it is maximized would refuse this.
+        let x = Int(f.maxX * 2) + 2, y = Int(f.midY * 2)
+        try await screen(["drag", "\(x)", "\(y)", "\(x + 80)", "\(y)", "wait", "300"])
+        try await sizeInLinux(try await linuxWindow(720).size)
+    }
+    @Test func linux9_theAgentsClickLandsAfterAResize() async throws {
+        let f = try await linuxWindow(720)
+        let before = try ok(try await shared.linux.call("get_ui_tree", [:])), menu = try id(before, "Main menu")
+        let x = Int(f.maxX * 2) + 2, y = Int(f.midY * 2)
+        try await screen(["drag", "\(x)", "\(y)", "\(x - 200)", "\(y)", "wait", "300"]) // the button moves with the right edge
+        func windows() async throws -> Int { try await shared.linux.call("run_shell", ["cmd": "xwininfo -display :100 -root -tree"]).text.components(separatedBy: "(\"gnome-text-editor\"").count }
+        let closed = try await windows()
+        _ = try ok(try await shared.linux.call("click", ["id": menu]))
+        try await until("the open menu") { try await windows() > closed }
+        try await screen(shot("linux-after-resize.png"))
+    }
+    private func sizeInLinux(_ s: CGSize) async throws {
+        try await until("\(s) in Linux") {
+            try await shared.linux.call("run_shell", ["cmd": "xwininfo -display :100 -root -tree"]).text.contains("\(Int(s.width) * 2)x\(Int(s.height) * 2)")
+        }
     }
     /// The frame, in points from the top left, of the Linux window with this width.
     private func linuxWindow(_ width: CGFloat) async throws -> CGRect {

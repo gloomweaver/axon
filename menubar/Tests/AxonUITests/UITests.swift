@@ -56,3 +56,32 @@ import Testing
     #expect(drag(4) == NSRect(x: 200, y: 220, width: 260, height: 180)) // the bottom right corner
     #expect(drag(8, ago: 5) == start) // too late to be this drag
 }
+/// Linux repeats the frames it is told. An old one arrives while the window is still being dragged.
+@MainActor @Test func anOldFrameFromLinuxDoesNotPullTheWindowBack() {
+    let w = LinuxWindow(id: 1, owner: LinuxWindows(), popup: false, framed: false)
+    w.settled = true
+    let frames = [300, 260, 220].map { x in w.setFrame(NSRect(x: x, y: 200, width: x + 100, height: 200), display: false); return w.linuxFrame }
+    #expect(w.isLate { $0 == frames[1] } && w.isLate { $0.size == frames[1].size })
+    #expect(!w.isLate { $0 == frames[2] } && !w.isLate { $0.size == frames[2].size }) // the newest
+    #expect(!w.isLate { $0 == frames[1].offsetBy(dx: 2, dy: 0) }) // Linux chose this one itself
+    w.follow(["maximized": true])
+    let full = w.linuxFrame
+    w.follow(["maximized": false])
+    #expect(w.linuxFrame == frames[2] && w.isLate { $0 == CGRect(origin: full.origin, size: frames[2].size) }) // the new size in the old place
+}
+/// GTK apps draw their own title bar and buttons, and the Mac does the rest.
+@MainActor @Test func linuxWindowsCanBeResizedAndFillTheScreen() {
+    let w = LinuxWindow(id: 1, owner: LinuxWindows(), popup: false, framed: false)
+    #expect(w.styleMask.contains([.titled, .resizable, .miniaturizable, .fullSizeContentView]) && w.collectionBehavior.contains(.fullScreenPrimary))
+    #expect(w.standardWindowButton(.zoomButton)?.isHidden == true) // the app draws its own
+    let start = NSRect(x: 100, y: 100, width: 500, height: 300)
+    w.setFrame(start, display: false); w.settled = true
+    #expect(w.linuxFrame.size == CGSize(width: 1000, height: 600)) // no room lost to a title bar
+    for state in ["maximized", "fullscreen"] {
+        w.follow([state: true])
+        #expect(w.frame.width > 500 && w.frame.height > 300)
+        #expect(!w.styleMask.contains(.fullScreen)) // nobody clicked in it, so it must not take the whole screen
+        w.follow([state: false])
+        #expect(w.frame == start)
+    }
+}
