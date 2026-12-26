@@ -282,13 +282,13 @@ public final class Accessibility {
             if let f = e.frame { d["frame"] = [Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)] }
             return d
         }
-        return (
-            lines.joined(separator: "\n"),
-            [
-                "app": app.json, "elements": elements, "empty": empty,
-                "truncated": win.truncated, "elapsed_ms": (ms * 10).rounded() / 10,
-            ]
-        )
+        var structured: [String: Any] = [
+            "app": app.json, "elements": elements, "empty": empty,
+            "truncated": win.truncated, "elapsed_ms": (ms * 10).rounded() / 10,
+        ]
+        // For Axon itself. It is not in the text that the model reads.
+        if let p = win.page as? LiveElement, let u = LiveElement.copy(p.element, kAXURLAttribute) as? URL { structured["page"] = u.absoluteString }
+        return (lines.joined(separator: "\n"), structured)
     }
 
     func resolve(_ id: Int) throws -> ElementRegistry.Record {

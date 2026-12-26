@@ -19,7 +19,7 @@ public final class Model: ObservableObject {
     }
     private var ears: Task<Void, Never>?
     public let engine: Engine
-    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces()
+    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces(), memories = Memories()
     /// Shows what has to be downloaded, and asks.
     var onModels: () -> Void = {}
     /// Shows or hides the Peek window when the agent asks for it.
@@ -32,7 +32,7 @@ public final class Model: ObservableObject {
         box.windows = linuxWindows; box.screen = LinuxWindows.pixels
         box.onAttach = { [linuxWindows] in linuxWindows.attach($0) }
         engine = Engine(linux: box)
-        engine.traces = .shared
+        engine.traces = .shared; engine.memories = memories.store
         traces.onPlay = { [engine] in engine.deaf = $0 }
         let now = engine.snapshot
         state = now; mood = now.status; previous = now.status
@@ -55,6 +55,8 @@ public final class Model: ObservableObject {
         Task.detached { [store = traces.store] in
             while true { try? store.prune(); try? store.settle(); try? await Task.sleep(for: .seconds(3600)) } // the old ones go, also when no new one comes
         }
+        // The app makes the key, because macOS lets only the program that made it read it without a question. This one asks nothing.
+        Task.detached { [store = memories.store] in if store.isOn, store.keyProblem == .none { try? store.unlock() } }
         models.working = { [engine] in engine.busy }
         Task { await prepareModels() }
         listen()
@@ -83,7 +85,7 @@ public final class Model: ObservableObject {
         case .idleMinutes: engine.idleSuspend = Config.idleSuspend
         case .traceDays, .traceSize: Task.detached { [store = traces.store] in try? store.prune() }
         case .traceEncrypt: Task.detached { [store = traces.store] in try? store.settle() }
-        case .think, .trace: break
+        case .think, .trace, .memories: break
         }
     }
     /// Downloads what is missing once the person has agreed. Everything that does not need a missing model works meanwhile.

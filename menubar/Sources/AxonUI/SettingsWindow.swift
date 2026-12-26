@@ -8,6 +8,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case models = "Models"
     case components = "Components"
     case sandbox = "Sandbox"
+    case memories = "Memories"
     case debug = "Debug"
     public var id: Self { self }
 
@@ -17,6 +18,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: "brain"
         case .components: "shippingbox"
         case .sandbox: "macwindow.on.rectangle"
+        case .memories: "bookmark"
         case .debug: "ladybug"
         }
     }
@@ -26,6 +28,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: ModelSettings(model: model, store: model.models)
         case .components: ComponentSettings(store: model.components)
         case .sandbox: SandboxSettings(model: model)
+        case .memories: MemorySettings(model: model, memories: model.memories)
         case .debug: DebugSettings(model: model, traces: model.traces)
         }
     }

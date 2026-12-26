@@ -20,8 +20,8 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false
-    let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
+    var calls: [String] = [], closed = false, empty = false, page: String?
+    var app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused"].map {
             Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : [:])
@@ -32,7 +32,10 @@ final class FakeTarget: ToolClient {
         switch name {
         case "get_ui_tree":
             return ToolOutput(
-                "[1] Button \"Send\"", structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
+                "[1] Button \"Send\"",
+                structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty].merging(
+                    page.map { ["page": $0] } ?? [:]
+                ) { a, _ in a })
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
         case "run_shell" where args["cmd"] as? String == "hang": try await Task.sleep(for: .seconds(60)); return ToolOutput("late")
