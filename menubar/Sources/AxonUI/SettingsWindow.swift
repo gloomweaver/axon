@@ -8,6 +8,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     case models = "Models"
     case components = "Components"
     case sandbox = "Sandbox"
+    case programs = "Programs"
     case debug = "Debug"
     public var id: Self { self }
 
@@ -17,6 +18,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: "brain"
         case .components: "shippingbox"
         case .sandbox: "macwindow.on.rectangle"
+        case .programs: "curlybraces"
         case .debug: "ladybug"
         }
     }
@@ -26,6 +28,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
         case .models: ModelSettings(model: model, store: model.models)
         case .components: ComponentSettings(store: model.components)
         case .sandbox: SandboxSettings(model: model)
+        case .programs: ProgramSettings(programs: model.programs)
         case .debug: DebugSettings(model: model, traces: model.traces)
         }
     }
@@ -74,6 +77,14 @@ struct SettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 400)
     }
+}
+
+@MainActor func agrees(_ question: String, _ detail: String, _ yes: String) -> Bool {
+    let a = NSAlert()
+    a.messageText = question
+    a.informativeText = detail
+    a.addButton(withTitle: yes); a.addButton(withTitle: "Cancel")
+    return a.runModal() == .alertFirstButtonReturn
 }
 
 struct GeneralSettings: View {
