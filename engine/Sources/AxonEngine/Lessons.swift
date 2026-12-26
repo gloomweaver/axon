@@ -25,7 +25,7 @@ struct Trail {
         if secret || Self.isPrivate(app, page?.host) || text.has(#"(?i)\b(?:incognito|private browsing|inprivate|инкогнито|частный доступ)\b"#) { return close() }
         labels.formUnion(elements.map(\.label))
         // The last one counts, because the way there can lead through a search engine.
-        if let page, let site = page.host.map(Memory.Place.host), let a = Self.search(page, typed.filter { $0.place.site == site }.map(\.text), asked) { direct = (site, a) }
+        if let page, let site = page.host.map(Memory.Place.host), let a = Self.search(page, typed.filter { $0.place.site == site }.map(\.text), asked, app: app.name) { direct = (site, a) }
     }
     /// An action that worked, in the place where it began.
     mutating func did(_ c: ToolCall, _ e: Element?, at place: Memory.Place?) {
@@ -43,6 +43,9 @@ struct Trail {
         guard !closed else { return nil }
         let wanted = Words.Bag(task).meanings, does = wanted.intersection(Words.actions)
         if let d = direct, Self.isPlain(site: d.site), does.contains("search") {
+            // A search that ended on another site than the one asked for did not work, whatever the model says.
+            let named = Self.sites(in: task)
+            guard named.isEmpty || named.contains(where: { d.site == $0 || d.site.hasSuffix(".\($0)") || $0.hasSuffix(".\(d.site)") }) else { return nil }
             return Memory(own: false, place: .init(site: d.site), text: "In \(d.site): the address \(d.address) opens a search directly, with your words in place of WORDS.", about: "search")
         }
         guard !does.isEmpty, let place = steps.first?.place, steps.count <= Self.longest, steps.allSatisfy({ $0.place.same(place) }) else { return nil }
@@ -82,6 +85,11 @@ struct Trail {
         guard Words.isPlain(e.label), !e.label.has(Gates.riskyLabel), e.role.has("^[A-Za-z]{1,30}$") else { return nil }
         return "\(c.name == "type" ? "type into" : "click") \(e.role) \"\(e.label)\""
     }
+    /// The sites that a request names, such as example.com.
+    private static func sites(in task: String) -> [String] {
+        guard let r = try? NSRegularExpression(pattern: #"(?<![\w@.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])"#, options: .caseInsensitive) else { return [] }
+        return r.matches(in: task, range: NSRange(task.startIndex..., in: task)).compactMap { Range($0.range, in: task).map { Memory.Place.host(String(task[$0]).lowercased()) } }
+    }
     private static func isPrivate(_ app: AppRef, _ host: String?) -> Bool {
         [Gates.sensitiveBundles, Gates.passwordManagers].contains { app.bundleID.has($0) } || app.name.has(Gates.sensitiveNames) || app.name.has(Gates.passwordManagers)
             || host?.has(Gates.sensitiveNames) == true
@@ -95,17 +103,19 @@ struct Trail {
         return parts.allSatisfy { Words.isPlain($0) || ["m", "en", "ru", "docs", "drive", "app", "web"].contains($0) }
     }
     /// The address of a search with the words taken out. Everything else in the address must be plain, and other parts of the query go.
-    static func search(_ page: URL, _ typed: [String], _ asked: Set<String> = []) -> String? {
+    static func search(_ page: URL, _ typed: [String], _ asked: Set<String> = [], app: String = "") -> String? {
         guard page.scheme == "https", let host = page.host, page.user == nil, page.port == nil else { return nil }
         let words = Set(typed.map { $0.trimmed.lowercased() }.filter { !$0.isEmpty })
-        /// Whether it is what was typed, or made of words of the request that are not just the name of the site.
+        /// Whether it is what was typed, or made of words of the request that are not just the name of the site or the browser.
         func isWanted(_ v: String) -> Bool {
             let v = v.replacingOccurrences(of: "+", with: " ").trimmed.lowercased(), parts = Set(Words.split(v))
-            return words.contains(v) || !parts.isEmpty && parts.isSubset(of: asked) && !parts.isSubset(of: Set(Words.split(host)))
+            return words.contains(v) || !parts.isEmpty && parts.isSubset(of: asked) && !parts.isSubset(of: Set(Words.split("\(host) \(app)")))
         }
         func isPlain(_ path: [String]) -> Bool { path.count <= 3 && path.allSatisfy { $0.has("^[a-z]$") || $0 == "wiki" || Words.isPlain($0) && $0.has("^[A-Za-z_-]+$") } }
         var path = page.path.split(separator: "/").map(String.init)
-        if let key = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.value.map(isWanted) == true })?.name, key.has("^[A-Za-z_]{1,20}$"), isPlain(path) {
+        if let key = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.filter({ $0.value.map(isWanted) == true }).max(by: {
+            Words.split($0.value ?? "").count < Words.split($1.value ?? "").count
+        })?.name, key.has("^[A-Za-z_]{1,20}$"), isPlain(path) {
             return "https://\(host)/\(path.joined(separator: "/"))?\(key)=WORDS"
         }
         // Some sites have the words in the path, such as /wiki/Red_bicycle.
