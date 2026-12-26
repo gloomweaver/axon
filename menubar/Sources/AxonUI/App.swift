@@ -19,7 +19,7 @@ public final class Model: ObservableObject {
     }
     private var ears: Task<Void, Never>?
     public let engine: Engine
-    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces()
+    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces(), programs = Programs()
     /// Shows what has to be downloaded, and asks.
     var onModels: () -> Void = {}
     /// Shows or hides the Peek window when the agent asks for it.

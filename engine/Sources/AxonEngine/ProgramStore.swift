@@ -24,7 +24,7 @@ public struct ProgramInfo: Identifiable, Equatable, Sendable {
     /// A copy for editing exists.
     public let hasDraft: Bool
 }
-public enum Keep: Codable, Equatable, Sendable { case standard, days(Double), forever }
+public enum Keep: Codable, Hashable, Sendable { case standard, days(Double), forever }
 
 /// Saved programs are files that can be read by hand: a first line that says what the program is for, then the code.
 /// A list beside them says what Axon saved. It is sealed with Axon's key, and a program runs only when its file is still the same.
@@ -93,6 +93,17 @@ public final class ProgramStore: @unchecked Sendable {
                 all.append(ProgramInfo(id: id, goal: p?.goal ?? "", app: p?.app ?? "", state: .added, created: t, used: t, times: 0, successes: 0, failures: 0, keep: .forever, expires: nil, hasDraft: false))
             }
             return all.sorted { ($0.used, $0.id) > ($1.used, $1.id) }
+        }
+    }
+    /// Gets the key, for which macOS may ask. The first time, it is made.
+    public func unlock() throws { try keys.make() }
+    /// Makes a new key. Every program then counts as added from outside.
+    public func startOver() throws { try keys.startOver() }
+    /// The whole text as Axon saved it, or of a file that was added.
+    public func text(_ id: String) throws -> String {
+        try open { list in
+            guard let t = list.programs[id]?.text ?? (self.files().contains(id) ? self.file(id) : nil) else { throw Self.unknown }
+            return t
         }
     }
     public func defaultDays() throws -> Double { try open { $0.days ?? self.days } }
