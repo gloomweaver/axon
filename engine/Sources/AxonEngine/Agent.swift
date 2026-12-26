@@ -191,7 +191,7 @@ final class Agent {
         // Also what is scrolled out of view, where forgotten things usually are.
         guard let app, case let now = try await target.call("get_ui_tree", ["app_name": app.name, "whole": true]), !now.isError else { return nil }
         if let gap = try await Self.unfilled(task, now.text, brain) { return gap }
-        let ask = "The request: \(task)\nAn agent worked on it and says: \(answer.trimmed.prefix(600))\nThe window of \(app.name) now, with what is scrolled out of view:\n\(now.text.prefix(16_000))\n\nCompare what was asked for with what the window shows, in numbers where it has any, such as 7 of 9. What the window does not show does not count as missing. Say in one short sentence how much is done. Then write DONE: YES, or DONE: NO when the window shows that something asked for is missing."
+        let ask = "The request: \(task)\nAn agent worked on it and says: \(answer.trimmed.prefix(600))\nThe window of \(app.name) now, with what is scrolled out of view:\n\(now.text.prefix(16_000))\(Programmer.Asked.warning(asked.planted))\n\nCompare what was asked for with what the window shows, in numbers where it has any, such as 7 of 9. What the window does not show does not count as missing. Say in one short sentence how much is done. Then write DONE: YES, or DONE: NO when the window shows that something asked for is missing."
         let reply = try await brain.brief().chat([Message(role: "user", content: ask)], tools: []).content.trimmed
         return reply.has(#"DONE\W+NO\b"#) ? String(reply.replacing(#"[\s*]*DONE\W+NO\W*"#, with: " ").trimmed.prefix(300)) : nil
     }
@@ -262,7 +262,8 @@ final class Agent {
         if name == "hotkey" || name == "run_program" || name == "type" && args["id"] == nil { lands = Self.app(try await target.call("frontmost_app", [:]).structured) }
 
         var action = Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])
-        action.swayed = asked.count > 0 && name != Self.program.name // a program asks before each risky step itself
+        if let e = action.element { action.element!.planted = asked.isPlanted(e) }
+        action.swayed = asked.isSwayed && name != Self.program.name // a program asks before each risky step itself
         if let q = Gates.question(action), try await !host.confirm(q) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }
@@ -287,7 +288,7 @@ final class Agent {
             allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) }, asked: asked)
         // The person's own words count. A small model puts them its own way after a look at a part of the page, and names only what it saw.
         let end = try await p.solve(task)
-        return ToolOutput(end.text, isError: !end.done)
+        return ToolOutput(end.text + Programmer.Asked.warning(asked.planted), isError: !end.done)
     }
     private func see(_ target: ToolClient) async throws -> String {
         var args: JSON = ["window_only": true]
