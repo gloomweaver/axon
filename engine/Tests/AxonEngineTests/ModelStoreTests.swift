@@ -303,6 +303,32 @@ struct ModelStoreTests {
         defer { next.stop() }
         _ = try await next.transcribe(PCM(repeating: 0, count: 16_000))
     }
+    @Test func aModelOfSeveralFilesArrivesWholeAndContinues() async throws {
+        defer { clean() }
+        let server = await ModelServer(), n = Int64(bytes.count)
+        let parts = ["a", "deep/b"].map { ModelSpec.Part("\(server.url!)/\($0)", $0, n, sum(bytes)) }
+        let f = ModelSpec(name: "folder", version: "1", uses: [.hearing], size: 2 * n, license: "MIT", source: .folder(parts), optional: true)
+        // The first file and a part of the second one arrive, and then the connection is gone.
+        server.cuts = [bytes.count, 100_000, 0, 0, 0, 0]
+        let s = await store([f, spec(server)], server, waits: [])
+        #expect(!s.has(.hearing) && s.total == 3 * n)
+        s.download(); await s.wait()
+        #expect(!f.complete(in: folder) && s.states["folder"] == .missing && s.done >= n + 100_000)
+        server.cuts = []
+        let again = await store([f, spec(server)], server)
+        await done(again)
+        #expect(f.complete(in: folder) && again.ready && again.problem == nil)
+        #expect(server.ranges.contains("100000"))
+        #expect(try Data(contentsOf: f.place(in: folder)!.appendingPathComponent("deep/b")) == bytes)
+    }
+    @Test func anOptionalModelDoesNotKeepAxonFromHearing() async throws {
+        defer { clean() }
+        let server = await ModelServer(), needed = spec(server), first = await store([needed], server)
+        await done(first)
+        let extra = ModelSpec(name: "folder", version: "1", uses: [.hearing], size: 9, license: "MIT", source: .folder([.init("\(server.url!)/gone", "a", 9, sum(bytes))]), optional: true)
+        let s = await store([needed, extra], server)
+        #expect(s.has(.hearing) && s.updating && !s.ready)
+    }
     @Test func withoutOllamaTheFilesStillArrive() async throws {
         defer { clean() }
         let server = await ModelServer()
@@ -321,6 +347,9 @@ struct ModelStoreTests {
             #expect(s.size > 0 && !s.license.isEmpty && !s.version.isEmpty)
             switch s.source {
             case .ollama(let d): #expect(d.count == 64)
+            case .folder(let parts):
+                #expect(s.size == parts.reduce(0) { $0 + $1.size } && Set(parts.map(\.path)).count == parts.count)
+                for p in parts { #expect(p.sha256.count == 64 && URL(string: p.url)?.scheme == "https" && !p.url.contains("/resolve/main/")) }
             case .file(let u, let d): #expect(d.count == 64 && URL(string: u)?.scheme == "https" && !u.contains("/resolve/main/"))
             }
         }

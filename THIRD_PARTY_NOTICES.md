@@ -7,6 +7,7 @@ Axon's own code is under the [MIT license](LICENSE). The parts below keep their 
 | Part | License | Note |
 | --- | --- | --- |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.32.0, © Microsoft Corporation | MIT | Its full notices are in `ThirdPartyNotices.txt` of the release archive |
+| [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) 1.2.0, © Argmax, Inc. | MIT | Contains parts of [swift-transformers](https://github.com/huggingface/swift-transformers), © Hugging Face, under Apache 2.0 |
 | [Whisper large-v3-turbo](https://github.com/openai/whisper) weights, © OpenAI, in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) format | MIT | |
 | [Silero VAD](https://github.com/snakers4/silero-vad), © Silero Team | MIT | |
 | Eye tracking in `engine/Sources/AxonEngine/Gaze`, adapted from [GazeMirror](https://github.com/jscholler/GazeMirror), © 2026 Jerome Scholler, whose pupil finder adapts [GazeTracking](https://github.com/antoinelame/GazeTracking), © 2019 Antoine Lamé | MIT, [text below](#mit-license-of-gazemirror-and-gazetracking) | |

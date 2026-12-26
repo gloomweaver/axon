@@ -55,6 +55,13 @@ public final class AppleSpeech: Recognizer {
 
 public enum SpeechChoice: String, CaseIterable, Sendable { case whisper, apple }
 
+private struct SpeechRecognizer: Recognizer {
+    let speech: Speech
+    var live: Bool { false }
+    func transcribe(_ pcm: PCM) async throws -> String { try await speech.transcribe(pcm) }
+    func stop() { Task { await speech.stop() } }
+}
+
 /// Whisper is the default. It understands accents and other languages better, and the name "Axon" much better.
 public func startRecognizer(_ choice: SpeechChoice, log: (String) -> Void = { _ in }) async throws -> any Recognizer {
     if choice == .apple {
@@ -64,5 +71,5 @@ public func startRecognizer(_ choice: SpeechChoice, log: (String) -> Void = { _ 
             log("Apple's speech recognition does not support this Mac's language or macOS version, so whisper listens.")
         }
     }
-    return try await Whisper.start()
+    return SpeechRecognizer(speech: try await Speech.start())
 }
