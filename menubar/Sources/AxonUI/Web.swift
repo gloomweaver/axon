@@ -237,7 +237,9 @@ final class WebView: NSView {
                 if lit { lights.sublayers = [shine(goal)] }
                 CATransaction.commit()
             }
-            if done, goal == self.goal, form == goal.form { link?.invalidate(); link = nil; if !lit { light(core: false, run: true) } }
+            // Somebody who types without a pause gets the lights too, as soon as the field is open.
+            if !lit, motion.opened(now), goal == self.goal { light(core: false, run: true) }
+            if done, goal == self.goal, form == goal.form { link?.invalidate(); link = nil }
         }
     }
 
