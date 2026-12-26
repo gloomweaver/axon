@@ -33,16 +33,18 @@ import Testing
     #expect(way(.acting) > 0)
     #expect(Scene.spread.lights(.stopped, threads).isEmpty)
 }
+/// An empty text field.
+private let fieldRect = CGRect(x: -80, y: Scene.top, width: 160, height: 42)
 @Test func theWebStaysBelowTheMenuBarAndInsideItsWindow() throws {
     let wide = CGRect(x: -220, y: 50, width: 440, height: 210)
-    for s in [Scene.resting, .spread, .holding([Field.rect, wide.offsetBy(dx: 0, dy: 55)]), .holding([wide])] {
+    for s in [Scene.resting, .spread, .holding([fieldRect, wide.offsetBy(dx: 0, dy: 55)]), .holding([wide])] {
         let p = try #require(s.form.picture(1, look: GlassLook()))
         #expect(p.frame.minY >= 0 && p.frame.maxY < Scene.size.height && p.frame.width < Scene.size.width)
     }
 }
 @Test func everyChangeFlowsWithoutAJump() {
     let pod = CGRect(x: -100, y: 50, width: 200, height: 34), next = CGRect(x: -80, y: 97, width: 300, height: 34)
-    let all = [Scene.resting, .spread, .holding([Field.rect]), .holding([pod]), .holding([pod, next])].map(\.form)
+    let all = [Scene.resting, .spread, .holding([fieldRect]), .holding([pod]), .holding([pod, next])].map(\.form)
     for a in all {
         for b in all where a != b {
             var last = a
@@ -83,7 +85,80 @@ import Testing
 @MainActor @Test func theFieldCanTakeTheKeyboardBeforeItsGlassIsThere() {
     let f = Field(stage: Stage())
     #expect(f.canBecomeKey && f.input.window === f)
-    #expect(f.makeFirstResponder(f.input) && f.input.currentEditor() != nil)
+    #expect(f.makeFirstResponder(f.input) && f.firstResponder === f.input)
+}
+@MainActor @Test func theFieldGrowsInWidthThenInHeightAndThenScrolls() {
+    let f = Field(stage: Stage())
+    f.prepare(busy: false)
+    let empty = f.rect
+    var last = empty, wrapped = false
+    func add(_ s: String) { f.input.insertText(s, replacementRange: f.input.selectedRange()) }
+    for _ in 0..<60 {
+        add("word ")
+        let r = f.rect
+        #expect(r.width >= last.width && r.height >= last.height && r.minY == empty.minY && abs(r.midX) < 0.01)
+        // It never gets higher before it has its full width.
+        if r.height > last.height { wrapped = true; #expect(abs(r.width - Typed.widest) < 0.01) }
+        last = r
+    }
+    #expect(wrapped && empty.width < 200 && empty.height == 42 && last.maxY <= Field.room.height)
+    // More text than fits: the size stays, and the end of the text is in view.
+    let clip = f.input.enclosingScrollView!.contentView
+    #expect(f.input.frame.height > clip.bounds.height && abs(clip.bounds.maxY - f.input.frame.height) < 1)
+    // Deleting takes it back to where it was, with the first line in view.
+    while f.input.string.count > 20 { f.input.deleteBackward(nil) }
+    #expect(f.rect.height == 42 && f.rect.width < Typed.widest && clip.bounds.minY == 0)
+    f.input.selectAll(nil); f.input.deleteBackward(nil)
+    #expect(f.rect == empty)
+    // Short lines need no width.
+    add("one\ntwo\n")
+    #expect(f.rect.width == empty.width && f.rect.height == 42 + 2 * (f.input.layoutManager?.defaultLineHeight(for: Typed.font) ?? 0))
+    f.input.selectAll(nil); add(String(repeating: "A long pasted text. ", count: 400))
+    #expect(f.rect.size == last.size)
+    f.prepare(busy: true)
+    #expect(f.input.string.isEmpty && f.rect.width > empty.width && f.rect.height == 42)
+}
+@MainActor @Test func onlyTheGlassOfTheFieldTakesClicks() {
+    let f = Field(stage: Stage())
+    f.follow(.init(rect: fieldRect, grown: 1))
+    #expect(f.covers(CGPoint(x: Field.room.width / 2, y: 70)) && !f.covers(CGPoint(x: 20, y: 70)) && !f.covers(CGPoint(x: Field.room.width / 2, y: 110)))
+    f.follow(nil)
+    #expect(!f.covers(CGPoint(x: Field.room.width / 2, y: 70)))
+}
+@Test func theGlassFollowsFastTypingWithoutAJump() {
+    func field(_ w: Double, _ h: Double = 42) -> Scene { .holding([CGRect(x: -w / 2, y: Scene.top, width: w, height: h)]) }
+    var m = Motion(), t = 0.0, wide = 160.0
+    m.go(field(wide), from: Scene.resting.form, at: 0)
+    // Letters come from the first moment on, while the field still opens.
+    var last = m.form(0).panes.first?.rect.width ?? 0, speed = 0.0
+    for i in 1...240 {
+        if i % 8 == 0, wide < 400 { wide += 9; let ok = m.flow(field(wide), at: t); #expect(ok) }
+        let before = m.form(t)
+        t += 1 / 120
+        let f = m.form(t), w = f.panes[0].rect.width
+        if t > Form.duration, wide < 400 {
+            #expect(w >= last && w - last < 2.5 && abs(w - last - speed) < 0.7) // steady, no steps
+            #expect(wide - w < 2 * 27) // the end of the text is on the glass
+        }
+        if t > Form.duration { #expect(f.panes[0].grown == 1) } // typing doesn't hold the opening up
+        speed = w - (before.panes.first?.rect.width ?? 0); last = w
+    }
+    // A long text at once, then an empty field: quick, in one go and without swinging past.
+    for (w, h) in [(440.0, 122.0), (160, 42)] {
+        let from = m.form(t).panes[0].rect.size, at = t
+        let ok = m.flow(field(w, h), at: t)
+        #expect(ok)
+        #expect(abs(m.form(t).panes[0].rect.width - from.width) < 0.11)
+        while !m.settled(t) {
+            t += 1 / 120
+            let r = m.form(t).panes[0].rect
+            #expect(r.width >= min(w, from.width) - 0.01 && r.width <= max(w, from.width) + 0.01 && r.minY == Scene.top)
+        }
+        #expect(t - at < 0.6 && m.form(t) == field(w, h).form)
+    }
+    // With Reduce Motion it is there at once.
+    m.go(field(300), from: m.form(t), at: t, still: true)
+    #expect(m.settled(t) && m.form(t) == field(300).form)
 }
 @MainActor @Test func theWindowOfThePodsKeepsItsSizeWhileItIsEmpty() {
     let stage = Stage(), w = Panels.panel(clickThrough: true), size = CGRect(origin: .zero, size: Scene.size)

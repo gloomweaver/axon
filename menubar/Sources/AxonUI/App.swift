@@ -172,7 +172,7 @@ public final class Panels {
     private let web = panel(clickThrough: true), pods = panel(clickThrough: true), ask = panel(clickThrough: false), cell = panel(clickThrough: false)
     private let stage = Stage(), view = WebView(), button = CellButton()
     private lazy var field = Field(stage: stage)
-    private var asked: String?, askRect = CGRect.zero, askRoom = CGRect.zero
+    private var asked: String?, askPlace = 0, askRect = CGRect.zero, askRoom = CGRect.zero
     private var edge: Edge?, hides = false
     private var peek: NSPanel?
     private var client: VNCClient?
@@ -220,6 +220,7 @@ public final class Panels {
             return true
         }
         field.closed = { [weak model] in model?.typing = false }
+        field.resized = { [weak self] in self?.refresh(typed: true) }
         model.onPeek = { [weak self] in $0 ? self?.openPeek() : self?.peek?.close() }
         watch.append(model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in MainActor.assumeIsolated { self?.refresh() } })
         for (center, name) in [
@@ -259,17 +260,21 @@ public final class Panels {
         }
     }
 
-    private func refresh() {
+    /// `typed` means that only the size of the text field has changed.
+    private func refresh(typed: Bool = false) {
         var state = model.state, mood = model.mood
         if !model.notice.isEmpty, state.step.isEmpty, !model.typing { state.step = model.notice; state.done = true; state.failed = true; mood = .error }
-        if model.typing, !field.isVisible { display = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.id }
+        if model.typing, !field.isVisible {
+            display = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.id
+            field.prepare(busy: model.engine.busy)
+        }
         guard let screen = screen() else { return }
-        let edge = Edge(screen, full: Self.filled(screen))
+        let edge = typed ? self.edge ?? Edge(screen, full: false) : Edge(screen, full: Self.filled(screen)) // every letter comes by here
 
         // The panes, from top to bottom.
         var rects: [CGRect] = []
-        if model.typing { rects.append(Field.rect) }
-        let top = model.typing ? Field.rect.maxY + 13 : Scene.top
+        if model.typing { rects.append(field.rect) }
+        let top = model.typing ? field.rect.maxY + 13 : Scene.top
         question(state.question, top, place: rects.count)
         let shown = model.logoVisible || model.typing || state.question != nil
         let plan = shown ? Pod.plan(state, mood: mood, top: top) : []
@@ -298,12 +303,13 @@ public final class Panels {
             stage.origin = Self.all.origin
         }
         if !hides { web.orderFrontRegardless() }
-        view.show(next, mood, scale: screen.backingScaleFactor, look: .system, still: still)
+        view.show(next, mood, scale: screen.backingScaleFactor, look: .system, still: still, flow: typed)
         if view.settled { follow(next.form, settled: true) }
 
         if asked != nil { ask.setFrame(edge.place(askRoom), display: true); ask.orderFrontRegardless() } else { ask.orderOut(nil) }
         if model.typing {
-            field.setFrame(edge.place(Field.room), display: true); if !field.isVisible { field.open(busy: model.engine.busy) }
+            if !typed { field.setFrame(edge.place(Field.room), display: true) }
+            if !field.isVisible { field.open() }
         } else {
             if field.isVisible { pods.orderFrontRegardless() } // it takes over the glass, so that nothing blinks
             field.close()
@@ -337,15 +343,16 @@ public final class Panels {
         if stage.origin != room.origin { stage.origin = room.origin; pods.setFrame(edge.place(room), display: true) }
     }
     private func question(_ q: Snapshot.Question?, _ top: Double, place: Int) {
-        if q?.id != asked {
-            asked = q?.id
-            guard let q else { return }
+        guard let q else { asked = nil; return }
+        // Its place changes when the text field opens above it.
+        if q.id != asked || place != askPlace {
+            asked = q.id; askPlace = place
             let view = Ask(question: q) { [weak self] yes in self?.model.engine.answer(q.id, yes) }
-            askRect = CGRect(origin: .zero, size: NSHostingView(rootView: view).fittingSize)
-            askRect.origin = CGPoint(x: -askRect.width / 2, y: top)
-            askRoom = CGRect(x: askRect.minX - 10, y: 0, width: askRect.width + 20, height: askRect.maxY + 10)
-            ask.contentView = Self.hosting(StagePane(stage: stage, place: place, origin: askRoom.origin) { view })
+            askRect.size = NSHostingView(rootView: view).fittingSize
+            ask.contentView = Self.hosting(StagePane(stage: stage, place: place, origin: CGPoint(x: -askRect.width / 2 - 10, y: 0)) { view })
         }
+        askRect.origin = CGPoint(x: -askRect.width / 2, y: top)
+        askRoom = CGRect(x: askRect.minX - 10, y: 0, width: askRect.width + 20, height: askRect.maxY + 10)
     }
 
     public func openTrail() {

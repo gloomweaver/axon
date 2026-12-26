@@ -38,6 +38,8 @@ public enum Preview {
     struct Moment {
         var form: Form, texts: [[(Fill, Double)]] = []
         var lights: [([Particle], Double)] = [], nuclei: [(Scene, Mood, Double)] = [], t = 1.1
+        /// The caret does not blink while somebody types.
+        var typing = false
         enum Fill: Equatable { case pod(Pod), field(String), question(String) }
         init(form: Form) { self.form = form }
         @MainActor init(_ s: Snapshot, _ mood: Mood, typing: Bool) {
@@ -47,10 +49,12 @@ public enum Preview {
             nuclei = [(scene, mood, 1)]
         }
     }
+    private static let hint = "Ask Axon…"
     static func plan(_ s: Snapshot, _ mood: Mood, typing: String?) -> (Scene, [Moment.Fill]) {
-        let pods = Pod.plan(s, mood: mood, top: typing != nil ? Field.rect.maxY + 13 : Scene.top)
+        let field = typing.map { Typed.rect(Typed($0).size(hint: hint)) }
+        let pods = Pod.plan(s, mood: mood, top: field.map { $0.maxY + 13 } ?? Scene.top)
         var rects = pods.map(\.rect), fills = pods.map { Moment.Fill.pod($0) }
-        if let typing { rects.insert(Field.rect, at: 0); fills.insert(.field(typing), at: 0) }
+        if let field { rects.insert(field, at: 0); fills.insert(.field(typing ?? ""), at: 0) }
         if let q = s.question { rects.append(CGRect(x: -170, y: Scene.top, width: 340, height: 116)); fills.append(.question(q.text)) }
         return (!rects.isEmpty ? .holding(rects) : mood == .listening || mood == .dictating ? .spread : .resting, fills)
     }
@@ -58,7 +62,8 @@ public enum Preview {
         let w = size.width, h = size.height, bar = 32.0, ink: CGFloat = dark ? 1 : 0.08
         guard let c = context(Int(w), Int(h), scale) else { return nil }
         if let paper {
-            c.draw(paper, in: CGRect(x: 0, y: h - w * Double(paper.height) / Double(paper.width), width: w, height: w * Double(paper.height) / Double(paper.width)))
+            let k = max(w / Double(paper.width), h / Double(paper.height)), pw = k * Double(paper.width), ph = k * Double(paper.height)
+            c.draw(paper, in: CGRect(x: (w - pw) / 2, y: h - ph, width: pw, height: ph))
         } else {
             c.setFillColor((dark ? RGB(0.13, 0.17, 0.27) : RGB(0.84, 0.92, 1)).cg()); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
         }
@@ -109,10 +114,22 @@ public enum Preview {
                         c.draw(i, in: CGRect(origin: .zero, size: x.rect.size)); c.restoreGState()
                     }
                 case .field(let text):
-                    c.saveGState(); c.setAlpha(a); c.translateBy(x: r.minX + 15, y: r.midY - 9); Icons.draw(.listening, light: !dark, in: c); c.restoreGState()
-                    let left = r.minX + 47, end = write(text.isEmpty ? "Ask Axon…" : text, .systemFont(ofSize: 16), text.isEmpty ? a * 0.75 : a, r, left: left)
-                    if (m.t * 1.2).truncatingRemainder(dividingBy: 1) < 0.6 {
-                        c.setFillColor(RGB.cyan.cg(a)); c.fill(CGRect(x: (text.isEmpty ? left : end) + 1, y: r.midY - 9, width: 1.5, height: 18))
+                    c.saveGState(); c.setAlpha(a); c.translateBy(x: r.minX + 15, y: r.minY + Typed.line / 2 - 9); Icons.draw(.listening, light: !dark, in: c); c.restoreGState()
+                    // Laid out as in the app, with the caret at the end.
+                    let t = Typed(text.isEmpty ? hint : text), all = NSRange(location: 0, length: t.storage.length), left = r.minX + Typed.left, top = r.minY + t.pad
+                    t.storage.addAttribute(.foregroundColor, value: NSColor(white: ink, alpha: text.isEmpty ? a * 0.75 : a), range: all)
+                    let glyphs = t.manager.glyphRange(for: t.container), up = t.height - t.visible
+                    var end = CGRect(x: 0, y: 0, width: 0, height: t.row)
+                    if !text.isEmpty {
+                        let extra = t.manager.extraLineFragmentRect
+                        end = extra.height > 0 ? extra : t.manager.boundingRect(forGlyphRange: NSRange(location: glyphs.length - 1, length: 1), in: t.container)
+                    }
+                    c.clip(to: CGRect(x: left - 2, y: top, width: r.maxX - left, height: t.visible))
+                    NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+                    t.manager.drawGlyphs(forGlyphRange: glyphs, at: CGPoint(x: left, y: top - up))
+                    NSGraphicsContext.restoreGraphicsState()
+                    if (m.t * 1.2).truncatingRemainder(dividingBy: 1) < 0.6 || m.typing {
+                        c.setFillColor(CGColor(gray: ink, alpha: a)); c.fill(CGRect(x: left + (text.isEmpty ? 0 : end.maxX) + 0.5, y: top - up + end.minY + 1, width: 1.5, height: t.row - 2))
                     }
                 case .question(let text):
                     let left = r.minX + 18
@@ -132,31 +149,32 @@ public enum Preview {
 
     /// Plays the cues with the timing of the app and writes one PNG a frame.
     static func film(_ cues: [Demo.Cue], to dir: URL, fps: Double, paper: CGImage?, dark: Bool, size: CGSize) {
-        struct Change { var at: Double, from: Form, scene: Scene, mood: Mood, fills: [Moment.Fill], threads: [Thread], reshaped: Bool }
-        var changes: [Change] = [], t = 0.0
-        func form(_ t: Double, _ all: [Change]) -> Form {
-            guard let c = all.last(where: { $0.reshaped && $0.at <= t }) else { return all[0].scene.form }
-            return c.from.toward(c.scene.form, (t - c.at) / Form.duration)
-        }
+        struct Change { var at: Double, scene: Scene, mood: Mood, fills: [Moment.Fill], threads: [Thread], reshaped: Bool, typing: Bool }
+        var changes: [Change] = [], t = 0.0, typed: String?
+        var motion = Motion(), ways: [(Double, Motion)] = []
         for q in cues {
             let (scene, fills) = plan(q.s, q.mood, typing: q.typing)
-            let new = changes.last.map { $0.scene != scene } ?? true
-            changes.append(Change(at: t, from: changes.isEmpty ? scene.form : form(t, changes), scene: scene, mood: q.mood, fills: fills, threads: scene.form.glass.body.threads, reshaped: new))
+            let new = changes.last.map { $0.scene != scene } ?? true, grows = typed != nil && q.typing != nil
+            if new, !(grows && motion.flow(scene, at: t)) { motion.go(scene, from: ways.isEmpty ? scene.form : motion.form(t), at: t) }
+            ways.append((t, motion)); typed = q.typing
+            changes.append(Change(at: t, scene: scene, mood: q.mood, fills: fills, threads: scene.form.glass.body.threads, reshaped: new && !grows, typing: q.typing != nil && q.lasts < 0.3))
             t += q.lasts
         }
-        let all = changes, end = t
+        let all = changes, end = t, way = ways
         func fade(_ x: Double) -> Double { min(1, max(0, x)) }
         func moment(_ t: Double) -> Moment {
-            var m = Moment(form: form(t, all))
-            m.t = t
-            let i = all.lastIndex { $0.at <= t } ?? 0
+            let i = all.lastIndex { $0.at <= t } ?? 0, field = { (c: Change) in if case .field? = c.fills.first { true } else { false } }
+            var m = Moment(form: way[i].1.form(t))
+            m.t = t; m.typing = all[i].typing
+            // While the field grows, the lights stay inside its tendrils.
+            let now = field(all[i]) ? m.form.glass.body.threads : [], opened = all[...i].last { $0.reshaped }?.at ?? 0
             for (j, c) in all.enumerated() where c.at <= t && j >= i - 3 {
                 let next = j + 1 < all.count ? all[j + 1] : nil, gone = next.map { fade(1 - (t - $0.at) / 0.1) } ?? 1
-                let same = next.map { $0.scene == c.scene && $0.mood == c.mood } ?? false
-                let old = j > 0 && all[j - 1].scene == c.scene && all[j - 1].mood == c.mood
+                let same = next.map { ($0.scene == c.scene || field($0) && field(c)) && $0.mood == c.mood } ?? false
+                let old = j > 0 && (all[j - 1].scene == c.scene || field(all[j - 1]) && field(c)) && all[j - 1].mood == c.mood
                 if !(same && j < i) {
                     let begin = c.at + (c.reshaped ? Form.duration : 0)
-                    if c.scene != .resting { m.lights.append((c.scene.lights(c.mood, c.threads), (old ? 1 : fade((t - begin) / 0.35)) * gone)) }
+                    if c.scene != .resting { m.lights.append((c.scene.lights(c.mood, field(c) && !now.isEmpty ? now : c.threads), (field(c) ? fade((t - opened - Form.duration) / 0.35) : old ? 1 : fade((t - begin) / 0.35)) * gone)) }
                     m.nuclei.append((c.scene, c.mood, (old || j == 0 ? 1 : fade((t - c.at) / 0.3)) * (next.map { fade(1 - (t - $0.at) / 0.3) } ?? 1)))
                 }
                 for (k, f) in c.fills.enumerated() {
@@ -179,6 +197,10 @@ public enum Preview {
     }
     private static func read(_ f: String) -> CGImage? { NSImage(contentsOfFile: f)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
 
+    /// The text field with everything that changes its size.
+    public static func typingFilm(to dir: URL, paper: String?, dark: Bool) {
+        film(Demo.typing, to: dir, fps: 50, paper: paper.flatMap(read), dark: dark, size: CGSize(width: 640, height: 230))
+    }
     /// A whole request, from rest to rest, as numbered frames.
     public static func film(to dir: URL, paper: String?, dark: Bool, typed: Bool) {
         film(Demo.request(typed: typed), to: dir, fps: 25, paper: paper.flatMap(read), dark: dark, size: CGSize(width: 640, height: 220))

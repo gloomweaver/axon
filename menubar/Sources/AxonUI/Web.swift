@@ -182,7 +182,9 @@ struct Form: Equatable, Sendable {
 final class WebView: NSView {
     private let glass = CALayer()
     private var lights = CALayer(), nucleus = CALayer()
-    private var form = Form(), start = Form(), began = 0.0, goal: Scene?, mood = Mood.idle, threads: [Thread] = []
+    private var form = Form(), motion = Motion(), goal: Scene?, mood = Mood.idle, threads: [Thread] = []
+    /// Whether the lights run. While a pane only changes its size, they stay inside the tendrils that lead to it.
+    private var lit = false
     private var link: CADisplayLink?, drawing = false, scale: CGFloat = 2, look = GlassLook(), still = false
     /// Tells the panes where they are in this frame, so that real glass and drawn glass move as one.
     var moved: (Form, _ settled: Bool) -> Void = { _, _ in }
@@ -200,16 +202,16 @@ final class WebView: NSView {
     required init?(coder _: NSCoder) { nil }
     override func hitTest(_: NSPoint) -> NSView? { nil }
 
-    func show(_ s: Scene, _ m: Mood, scale: CGFloat, look: GlassLook, still: Bool) {
+    func show(_ s: Scene, _ m: Mood, scale: CGFloat, look: GlassLook, still: Bool, flow: Bool = false) {
         let redraw = scale != self.scale || look != self.look || goal == nil
         self.scale = scale; self.look = look; self.still = still
         if s != goal || redraw {
             // Small changes, such as a wider pane, keep the lights running until the new shape is there.
             let kept = if case .holding(let a)? = goal, case .holding(let b) = s { a.count == b.count } else { false }
-            goal = s; start = form; began = CACurrentMediaTime()
-            if !kept { swap(&lights, for: CALayer(), fade: still ? 0 : 0.1) }
-            if m != mood || nucleusRests != (s == .resting) { mood = m; light(core: true, run: false) }
-            if still { began -= Form.duration }
+            goal = s
+            if still || !flow || !motion.flow(s, at: CACurrentMediaTime()) { motion.go(s, from: form, at: CACurrentMediaTime(), still: still) }
+            if !kept { lit = false; swap(&lights, for: CALayer(), fade: still ? 0 : 0.1) }
+            if m != mood || nucleusRests != (s == .resting) { mood = m; lit = false; light(core: true, run: false) }
             if link == nil {
                 link = displayLink(target: self, selector: #selector(tick))
                 link!.add(to: .main, forMode: .common)
@@ -221,7 +223,7 @@ final class WebView: NSView {
     }
     @objc private func tick() {
         guard !drawing, let goal else { return } // a slow frame is left out, not queued
-        let x = min(1, (CACurrentMediaTime() - began) / Form.duration), f = start.toward(goal.form, x), scale = scale, look = look
+        let now = CACurrentMediaTime(), f = motion.form(now), done = motion.settled(now), scale = scale, look = look
         drawing = true
         Task { [weak self] in
             let p = await Task.detached(priority: .userInteractive) { f.picture(scale, look: look) }.value
@@ -231,10 +233,11 @@ final class WebView: NSView {
                 form = f; threads = p.threads
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 glass.contents = p.image; glass.contentsScale = scale; glass.frame = p.frame
-                moved(f, x >= 1 && goal == self.goal)
+                moved(f, done && goal == self.goal)
+                if lit { lights.sublayers = [shine(goal)] }
                 CATransaction.commit()
             }
-            if x >= 1, goal == self.goal, form == goal.form { link?.invalidate(); link = nil; light(core: false, run: true) }
+            if done, goal == self.goal, form == goal.form { link?.invalidate(); link = nil; if !lit { light(core: false, run: true) } }
         }
     }
 
@@ -243,9 +246,13 @@ final class WebView: NSView {
         guard let goal else { return }
         if core { nucleusRests = goal == .resting; swap(&nucleus, for: Self.core(goal, mood, still: still) ?? CALayer(), fade: still ? 0 : 0.3) }
         guard run else { return }
+        lit = true
+        swap(&lights, for: shine(goal), fade: still ? 0 : 0.35)
+    }
+    private func shine(_ s: Scene) -> CALayer {
         let l = CALayer()
-        if goal != .resting { for x in goal.lights(mood, threads) { l.addSublayer(Self.particle(x, still: still)) } }
-        swap(&lights, for: l, fade: still ? 0 : 0.35)
+        if s != .resting { for x in s.lights(mood, threads) { l.addSublayer(Self.particle(x, still: still)) } }
+        return l
     }
     private func swap(_ holder: inout CALayer, for new: CALayer, fade: Double) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -299,6 +306,7 @@ final class WebView: NSView {
         shine.values = us.map { Particle.shine($0) }
         let both = CAAnimationGroup()
         both.animations = [go, shine]; both.duration = p.period; both.repeatCount = .infinity; both.timeOffset = p.period * p.shift
+        both.beginTime = 0.001 // all count from the same moment, so a light that is put on a new path goes on from where it was
         // 30 frames a second are enough for slow lights, and cost half as much.
         both.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
         dot.add(both, forKey: "run")

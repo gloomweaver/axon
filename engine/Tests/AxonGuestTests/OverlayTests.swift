@@ -76,6 +76,24 @@ struct OverlayTests {
         }
         try await pause(8)
     }
+    @Test func d2_growsWithTheText() async throws {
+        let long = "Clean up these notes and send them to the team:\n- The review moves to Thursday\n- Mara brings the new onboarding screens, and Jun has the numbers from last week\n- Lunch is at the usual place\n- Planning starts at four and runs for ninety minutes"
+        try await g.sh("pkill -x Calculator; open -a TextEdit; pbcopy", long)
+        async let film: Void = screen(
+            ["record", shots.appendingPathComponent("field-grows.mp4").path, "wait", "500", "chord", "option+space", "keys", "find the last message from anna", "wait", "500"] + shot("grow-1.png")
+                + ["keys", " about the trip and add the dates to my calendar", "wait", "600"] + shot("grow-2.png") + ["chord", "cmd+a", "chord", "cmd+v", "wait", "100"] + shot("grow-3.png") + ["wait", "800"]
+                + shot("grow-4.png") + ["chord", "cmd+a", "chord", "delete", "wait", "800"] + shot("grow-5.png"))
+        try await cost("typing, pasting and clearing", seconds: 7)
+        try await film
+        // A click on the glass stays in the field, and one right beside it reaches the window below.
+        try await screen(["click", "1440", "195", "keys", "still here", "wait", "300"] + shot("grow-6.png") + ["chord", "cmd+a", "chord", "delete", "wait", "600"])
+        #expect(try await g.front() == "TextEdit")
+        try await screen(["click", "1820", "195", "wait", "900"] + shot("grow-7.png"))
+        #expect(try await g.front() != "TextEdit")
+        let notes = try await g.tree("TextEdit").text
+        #expect(!notes.contains("still here") && !notes.contains("Clean up"))
+        try await g.sh("open -a TextEdit")
+    }
     @Test func e_saysThatAnotherAppOpensOnTheSameShortcut() async throws {
         try await g.sh("cp /tmp/axon-testapp /tmp/Launcher; (nohup /tmp/Launcher --launcher >/dev/null 2>&1 &); sleep 1")
         for _ in 0..<2 { // the launcher's panel opens and closes along with the field
