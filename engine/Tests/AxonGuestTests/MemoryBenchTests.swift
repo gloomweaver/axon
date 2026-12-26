@@ -20,12 +20,10 @@ struct MemoryBenchTests {
     struct Case { let name: String, teach: String?, tell: String?, ask: String, app: String, match: String }
     static let cases: [Case] = [
         .init(
-            name: "write", teach: "Create a new document in TextEdit and write buy milk.", tell: nil, ask: "Create a new document in TextEdit and write call the plumber.", app: "TextEdit",
-            match: "(?i)call the plumber"),
-        .init(
-            name: "search", teach: "Search for Alan Turing on en.wikipedia.org in Safari.", tell: nil, ask: "Search for Marie Curie on en.wikipedia.org in Safari.", app: "Safari",
+            name: "wikipedia", teach: "Search for Alan Turing on en.wikipedia.org in Safari.", tell: nil, ask: "Search for Marie Curie on en.wikipedia.org in Safari.", app: "Safari",
             match: "Window \"Marie Curie"),
-        .init(name: "own", teach: nil, tell: "Remember that when I say the number app, I mean Calculator", ask: "Open the number app and work out 12 times 7.", app: "Calculator", match: "\\b84\\b"),
+        .init(name: "youtube", teach: "Search for dogs on youtube.com in Safari.", tell: nil, ask: "Search for cats on youtube.com in Safari.", app: "Safari", match: "Window \"cats - YouTube"),
+        .init(name: "own", teach: nil, tell: "Remember that when I say my helper, I mean Calculator", ask: "Open my helper and work out 12 times 7.", app: "Calculator", match: "\\b84\\b"),
     ]
 
     @MainActor @Test func compares() async throws {
@@ -41,11 +39,11 @@ struct MemoryBenchTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let store = MemoryStore(folder, keys: Keys(Chain(), mark: folder.appendingPathComponent("mark"))) { true }
             try store.unlock()
-            for _ in 0..<2 { try await run(c, c.ask, nil) }
+            for _ in 0..<5 { try await run(c, c.ask, nil) }
             if let t = c.teach { try await run(c, t, store, teaching: true) }
             if let t = c.tell { try await run(c, t, store, teaching: true) }
             for m in try store.list().all { print("MEMORY \(c.name): \(m.text) [\(m.about)]") }
-            for _ in 0..<2 { try await run(c, c.ask, store) }
+            for _ in 0..<5 { try await run(c, c.ask, store) }
         }
         try await g.close()
     }
@@ -56,8 +54,8 @@ struct MemoryBenchTests {
         let e = Engine(mode: .vmMacOS, sandbox: g.box, brain: Ollama()) { _, _ in try await g.open() }
         e.memories = store
         _ = try await e.target()
-        var steps = 0
-        e.onLog = { _ in steps += 1 }
+        var steps: [String] = []
+        e.onLog = { steps.append(String($0.prefix(110))) }
         let start = Date(),
             limit = Task {
                 try await pause(120); e.cancel()
@@ -67,8 +65,8 @@ struct MemoryBenchTests {
         limit.cancel()
         await e.close()
         let screen = teaching ? "" : try await g.call("get_ui_tree", ["app_name": c.app]).text
-        print(
-            "RUN \(c.name) \(teaching ? "teaching" : store == nil ? "without" : "with") \(teaching ? "" : screen.has(c.match) ? "ok" : "FAIL") \(String(format: "%.1f", took)) s, \(steps) steps: \(answer.prefix(160))"
-        )
+        let result = teaching ? "" : screen.has(c.match) ? "ok" : "FAIL"
+        print("RUN \(c.name) \(teaching ? "teaching" : store == nil ? "without" : "with") \(result) \(String(format: "%.1f", took)) s, \(max(0, steps.count - 1)) steps: \(answer.prefix(120))")
+        for s in steps.dropLast() { print("    \(s)") }
     }
 }

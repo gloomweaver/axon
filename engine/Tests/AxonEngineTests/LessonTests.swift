@@ -59,6 +59,17 @@ struct LessonTests {
         #expect(learn("search example for cats", "https://example.com/anna/cats") == nil)
         #expect(learn("open cats on example", "https://example.com/results?q=cats") == nil)
     }
+    @Test func theBrowserAndAnotherSiteAreNotTheSearch() {
+        func learn(_ task: String, _ page: String) -> String? {
+            var t = Trail(task)
+            t.saw(Self.safari, [], "", page: URL(string: page))
+            return t.lesson(task)?.text
+        }
+        #expect(learn("Search for dogs in Safari", "https://www.example.com/search?client=safari&q=dogs")?.contains("/search?q=WORDS") == true)
+        #expect(learn("Search for dogs in Safari", "https://www.example.com/search?client=safari") == nil)
+        #expect(learn("Search for dogs on example.org in Safari", "https://www.example.com/search?client=safari&q=dogs+example.org") == nil)
+        #expect(learn("Search for dogs on www.example.com in Safari", "https://www.example.com/search?q=dogs")?.contains("?q=WORDS") == true)
+    }
     @Test func whatIsPlainToSeeIsNotKept() {
         #expect(trail(inNotes, [(ToolCall("type", ["id": 1, "text": "x"]), Element(role: "TextArea", label: ""))]).lesson("write a note") == nil)
     }
