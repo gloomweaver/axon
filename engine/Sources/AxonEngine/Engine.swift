@@ -43,6 +43,8 @@ public final class Engine: AgentHost {
 
     /// Where requests are recorded. Nil records nothing.
     public var traces: TraceStore?
+    /// What Axon remembers. Nil remembers nothing.
+    public var memories: MemoryStore?
 
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
@@ -79,6 +81,12 @@ public final class Engine: AgentHost {
         }
     }
 
+    var remembers: Bool { memories?.isOn == true }
+    func recall(_ task: String, at place: Memory.Place?, except given: [Memory]) async -> [Memory] {
+        guard let memories else { return [] }
+        let known = Set(given.map(\.id)), room = Memory.room - given.reduce(0) { $0 + $1.line.count }, most = Memory.most - given.count
+        return most > 0 ? await Task.detached { memories.find(task, at: place, room: room, most: most, except: known) }.value : []
+    }
     func log(_ line: String) { last = line; onLog(line) }
     public var busy: Bool { running != nil }
     public var snapshot: Snapshot {

@@ -84,7 +84,7 @@ Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.
 
 ## Settings
 
-*Settings…* in the menu bar opens a window with four pages:
+*Settings…* in the menu bar opens a window with these pages:
 
 | Page | |
 | --- | --- |
@@ -92,7 +92,18 @@ Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.
 | Models | Which models Axon uses, what is downloaded, and pausing a download |
 | Components | Installs Ollama, whisper.cpp, Tart and the sandboxes, after showing what it will do |
 | Sandbox | When an idle sandbox is suspended, and the shared folder |
+| Memories | What Axon remembers |
 | Debug | Every request, step by step |
+
+**Memories** are short notes that help Axon with later requests, such as "When I say calendar, I mean the work calendar". You can
+search, change and delete them, tie one to an app or site, and switch all of it off.
+
+- For each request, Axon looks for the few that fit, by app or site and then by words, also between English and Russian. The model
+  gets at most three, with 600 characters in all, and none when nothing fits.
+- They stay on this Mac in `~/.axon/memories/memories.sqlite`, always encrypted with a key in your Keychain, and out of Time
+  Machine. When macOS refuses the key, which can happen after an update as long as Axon has no signing certificate, Axon works
+  without memories until you press *Unlock…* on the page. The `axon` command cannot read them unless macOS allows it the key.
+- A memory is only a hint. It never replaces a question to you, and Axon refuses to keep what looks like a password.
 
 **Debug** shows what you said or typed, the route, the model's thinking, each action with its result, and how it ended, with
 times. A request is written down when it ends. Recording is on until you switch it off. While it is off, nothing is recorded,
@@ -128,6 +139,7 @@ The `axon` command uses the same choices. These environment variables count more
 | `AXON_TRACE_DAYS` | `14` | How long they are kept |
 | `AXON_TRACE_ENCRYPT` | `0` | `1` encrypts them, once the key was made on the Debug page |
 | `AXON_TRACE_MB` | `1000` | How much space they may take |
+| `AXON_MEMORIES` | `1` | `0` keeps and uses no memories |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
 

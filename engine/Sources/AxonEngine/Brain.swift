@@ -5,6 +5,8 @@ public struct Message {
     public var role: String, content: String, calls: [ToolCall] = [], toolName: String?
     /// Screen contents after the call. Only the newest one is sent to the model.
     public var tree: String?
+    /// Memories that fit the request. They leave the conversation when the request ends.
+    var notes: String?
     public init(role: String, content: String, calls: [ToolCall] = [], toolName: String? = nil, tree: String? = nil) {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }

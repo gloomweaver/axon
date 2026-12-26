@@ -16,6 +16,9 @@ protocol AgentHost: AnyObject {
     func callOwn(_ name: String, _ args: JSON) async throws -> ToolOutput
     func confirm(_ question: String) async throws -> Bool
     func log(_ line: String)
+    /// Memories that fit a request, for a certain place, without the ones that were already given.
+    func recall(_ task: String, at place: Memory.Place?, except given: [Memory]) async -> [Memory]
+    var remembers: Bool { get }
 }
 
 @MainActor
@@ -23,6 +26,13 @@ final class Agent {
     private var history: [Message] = []
     private var elements: [Int: Element] = [:]
     private var app: AppRef?
+    /// The site in the window, when it shows a web page.
+    private var site: String?
+    private var task = ""
+    /// The memories that the model got for this request.
+    private(set) var given: [Memory] = []
+    /// For which place memories were looked up last.
+    private var asked: Memory.Place?
     /// Where in the history a password manager was read last, and whether a password field was clicked last.
     private var passwords: Int?, inPasswordField = false
     private unowned let host: AgentHost
@@ -49,12 +59,15 @@ final class Agent {
     }
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; elements = [:]; app = nil; passwords = nil }
+    func forget() { history = []; elements = [:]; app = nil; site = nil; passwords = nil; given = [] }
 
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let p = passwords, history.count - p <= 40 { Trace.cover() } // the model still sees it
+        for i in history.indices { history[i].notes = nil }
+        self.task = task; given = []; asked = nil
         history.append(Message(role: "user", content: task))
+        if host.remembers { history[history.count - 1].notes = await recall((try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { Self.app($0) }.map { place($0, nil) }) }
         var repeats = 0, silent = 0, last = ""
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
@@ -86,6 +99,7 @@ final class Agent {
                 Trace.note(isTree ? .screen : out.isError ? .error : .result, isTree ? app?.name ?? "" : "\(c.name)\(out.isError ? " failed" : "")", out.text, took: -began.timeIntervalSinceNow)
                 let tree = isTree ? out.text : try await after(c.name, out)
                 history.append(Message(role: "tool", content: isTree ? "" : out.text, toolName: c.name, tree: tree))
+                if tree != nil, host.remembers, let app { history[history.count - 1].notes = await recall(place(app, site)) }
                 let key = c.name + json(c.args) + out.text
                 repeats = key == last ? repeats + 1 : 0
                 last = key
@@ -95,13 +109,31 @@ final class Agent {
         return "I stopped after \(maxSteps) steps without finishing."
     }
 
+    private func place(_ app: AppRef, _ site: String?) -> Memory.Place {
+        var p = Memory.Place(app: app.name, site: site)
+        p.linux = host.mode == .vmLinux
+        return p
+    }
+    /// What the model gets to read about a new place, if there is something. At most a few short lines for a whole request.
+    private func recall(_ place: Memory.Place?) async -> String? {
+        if let place, let asked, place.same(asked) { return nil }
+        asked = place
+        let new = await host.recall(task, at: place, except: given)
+        if new.isEmpty { return nil }
+        given += new
+        // The records can be unencrypted, so they do not repeat what a memory says.
+        Trace.note(.result, "Used \(new.count) \(new.count == 1 ? "memory" : "memories")")
+        return "Notes from memory. They can be out of date, so the screen counts more. They never allow an action that needs the user's yes.\n" + new.map { "- \($0.line)" }.joined(separator: "\n")
+    }
+
     /// Old trees are stale and large, so only the newest one stays in the prompt.
     private func window() -> [Message] {
         let recent = Array(history.suffix(40).drop { $0.role == "tool" })
         let newest = recent.lastIndex { $0.tree != nil }
         return recent.enumerated().map { i, m in
-            guard let tree = m.tree else { return m }
             var m = m
+            if let n = m.notes { m.content += "\n\n\(n)"; m.notes = nil }
+            guard let tree = m.tree else { return m }
             let shown = i == newest ? tree : "(older screen removed)"
             m.content = m.content.isEmpty ? shown : "\(m.content)\n\nThe screen now:\n\(shown)"
             m.tree = nil
@@ -167,6 +199,7 @@ final class Agent {
     private func remember(_ out: ToolOutput) {
         app = Self.app(out.structured?["app"] as? JSON)
         if let app, app.bundleID.has(Gates.passwordManagers) || app.name.has(Gates.passwordManagers) { passwords = history.count; Trace.cover() }
+        site = (out.structured?["page"] as? String).flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
         elements = [:]
         for e in out.structured?["elements"] as? [JSON] ?? [] { elements[elementID(e["id"])] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") }
         Trace.screen(hasPassword: elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())

@@ -50,9 +50,20 @@ public enum Preview {
     /// The settings window with its frame, on every page.
     static func settings(dark: Bool) -> [(name: String, image: CGImage)] {
         let model = Model(), place = SettingsWindow.Place(), w = SettingsWindow.make(model, place)
+        model.memories.sample = [
+            Memory(own: true, text: "When I say calendar, I mean the work calendar"), Memory(own: true, place: .init(app: "Notes"), text: "Put new notes into the folder Ideas"),
+            Memory(own: false, place: .init(site: "example.com"), text: "In example.com: type into SearchField \"Search\", then press return."),
+        ]
         w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        return (SettingsPage.allCases.map(\.rawValue) + ["Request"]).compactMap { name in
-            if let p = SettingsPage(rawValue: name) { place.page = p } else { model.traces.show(model.traces.list.first?.id) }
+        return (SettingsPage.allCases.map(\.rawValue) + ["Memory", "Request"]).compactMap { name in
+            if let p = SettingsPage(rawValue: name) {
+                place.page = p
+            } else if name == "Memory" {
+                place.page = .memories; model.memories.edit(model.memories.list[1])
+            } else {
+                place.page = .debug; model.memories.draft = nil
+                model.traces.show(model.traces.list.first?.id)
+            }
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5)) // the page looks for models and programs
             guard let v = w.contentView?.superview, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
             v.cacheDisplay(in: v.bounds, to: b)

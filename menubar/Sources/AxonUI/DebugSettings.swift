@@ -174,13 +174,6 @@ struct DebugSettings: View {
     private func startOver() {
         if agrees("Make a new key?", "Everything that Axon encrypted with the old key stays unreadable for good.", "Make a new key") { traces.startOver() }
     }
-    private func agrees(_ question: String, _ detail: String, _ yes: String) -> Bool {
-        let a = NSAlert()
-        a.messageText = question
-        a.informativeText = detail
-        a.addButton(withTitle: yes); a.addButton(withTitle: "Cancel")
-        return a.runModal() == .alertFirstButtonReturn
-    }
 
     @ViewBuilder private func request(_ t: Trace) -> some View {
         Section {
@@ -218,6 +211,15 @@ struct DebugSettings: View {
         guard p.runModal() == .OK, let u = p.url else { return }
         do { try t.plain.write(to: u, atomically: true, encoding: .utf8) } catch { NSAlert(error: error).runModal() }
     }
+}
+
+/// Asks before something that cannot be undone.
+@MainActor func agrees(_ question: String, _ detail: String, _ yes: String) -> Bool {
+    let a = NSAlert()
+    a.messageText = question
+    a.informativeText = detail
+    a.addButton(withTitle: yes); a.addButton(withTitle: "Cancel")
+    return a.runModal() == .alertFirstButtonReturn
 }
 
 struct StepRow: View {
