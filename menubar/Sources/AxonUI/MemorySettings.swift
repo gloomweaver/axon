@@ -95,7 +95,7 @@ struct MemorySettings: View {
                 }
             }
         } footer: {
-            note("Axon looks for the few memories that fit a request and leaves the rest out. They stay on this Mac, encrypted with a key in your Keychain.")
+            note("Axon learns from the requests it does, not from what you do yourself. It looks for the few memories that fit a request and leaves the rest out. They stay on this Mac, encrypted with a key in your Keychain.")
         }
         Section {
             if let p = memories.problem { Text(p).foregroundStyle(.red) }

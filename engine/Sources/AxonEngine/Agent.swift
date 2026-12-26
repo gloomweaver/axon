@@ -36,6 +36,8 @@ final class Agent {
     private var site: String?
     /// The memories that the model got for this request.
     private(set) var given: [Memory] = []
+    /// The way through this request, to learn from.
+    private(set) var trail = Trail()
     /// For which place memories were looked up last.
     private var asked: Memory.Place?
     /// Whether a password field was clicked last.
@@ -110,7 +112,8 @@ final class Agent {
         for i in history.indices { history[i].notes = nil }
         skillPressed = skillButtons.filter { $0.label.has(Gates.riskyLabel) }
         if let initialScreen, !initialScreen.isError { self.screen = Screen(initialScreen) }
-        self.task = task; given = []; asked = nil; tried = []; feed.forget(); pressed = [:]
+        self.task = task; given = []; asked = nil; trail = Trail(); tried = []; feed.forget(); pressed = [:]
+        if !host.remembers { trail.close() }
         history.append(Message(role: "user", content: task, tree: initialScreen?.isError == false ? initialScreen?.text : nil))
         history[history.count - 1].note = note
         if host.remembers { history[history.count - 1].notes = await recall((try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { AppRef($0) }.map { place($0, nil) }) }
@@ -154,12 +157,13 @@ final class Agent {
                 host.log(c.name == Pointed.replace.name ? c.name : "\(c.name) \(json(c.args))") // the person's own text stays out of the log
                 host.phase = .acting
                 noteAction(c)
-                let began = Date()
+                let touched = screen?.elements[elementID(c.args["id"])], began = Date(), start = self.where
                 var out: ToolOutput
                 do { out = try await act(c.name, c.args, tools) } catch {
                     try Task.checkCancellation()
                     out = ToolOutput("Error: \(error.localizedDescription)", isError: true)
                 }
+                if !out.isError { trail.did(c, touched, at: start) }
                 // The player showed that all of it worked, so there is nothing left to think about.
                 if c.name == "find_online", reply.calls.count == 1, let answer = out.structured?["answer"] as? String {
                     history += [Message(role: "tool", content: out.text, toolName: c.name), Message(role: "assistant", content: answer)]
@@ -299,8 +303,12 @@ final class Agent {
         let t = try await host.target().call("get_ui_tree", stay.map { ["app_name": $0] } ?? [:])
         if t.isError { throw AxonError(t.text) }
         let s = Screen(t)
-        site = (t.structured?["page_url"] as? String).flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
-        if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
+        let pageURL = (t.structured?["page_url"] as? String).flatMap { URL(string: $0) }
+        site = pageURL.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
+        if let app = s.app {
+            if app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
+            trail.saw(app, s.elements.values, s.text, page: pageURL)
+        }
         Trace.screen(hasPassword: s.elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
         return s
     }
@@ -442,8 +450,12 @@ final class Agent {
         if out.isError, step != nil, name != "run_shell" { done.removeLast() }
         if name == "get_ui_tree", !out.isError {
             let s = Screen(out)
-            site = (out.structured?["page_url"] as? String).flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
-            if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
+            let pageURL = (out.structured?["page_url"] as? String).flatMap { URL(string: $0) }
+            site = pageURL.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
+            if let app = s.app {
+                if app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
+                trail.saw(app, s.elements.values, s.text, page: pageURL)
+            }
             Trace.screen(hasPassword: s.elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
             screen = s
             out.screen = s
