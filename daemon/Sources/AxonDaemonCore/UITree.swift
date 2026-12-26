@@ -37,6 +37,8 @@ public struct TreeEntry {
 public struct PrunedTree {
     public var lines: [String] = []
     public var entries: [TreeEntry] = []
+    /// The web page in the window, if there is one.
+    public var page: UIElementSource?
     public var visited = 0
     public var truncated = false
     /// Changes with anything these elements say, also with text that `lines` cuts off. Valid within one process.
@@ -87,6 +89,8 @@ public struct TreePruner {
         h.combine(a.enabled); h.combine(a.selected); h.combine(a.focused)
         out.digest = h.finalize()
         if a.role.isEmpty || a.role == "AXScrollBar" || a.role == "AXGrowArea" || a.role == "AXRuler" { return }
+
+        if a.role == "AXWebArea", out.page == nil { out.page = node }
 
         // Elements scrolled out of view or collapsed cannot be acted on. A zero-size
         // group can still hold visible children, so only its own line is dropped.
