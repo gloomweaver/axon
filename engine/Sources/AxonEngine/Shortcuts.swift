@@ -5,8 +5,8 @@ import Foundation
 extension Shortcut {
     /// The one tool call that does what was asked, or nil when the model has to work it out.
     static func call(for task: String) -> ToolCall? {
-        if let page = pageToOpen(task) ?? search(task) { return ToolCall("open_app", page) }
-        if let app = appToOpen(task) ?? appToSwitchTo(task) { return ToolCall("open_app", ["name": fullNames[app.lowercased()] ?? app]) }
+        if let page = pageToOpen(task) ?? search(task) ?? site(task) { return ToolCall("open_app", page) }
+        if let app = appToOpen(task) ?? appToSwitchTo(task) { return ToolCall("open_app", ["name": app]) }
         return sound(task).map { ToolCall("sound", $0) }
     }
 
@@ -14,12 +14,9 @@ extension Shortcut {
         task.trimmed.match(#"(?i)^(?:please |(?:can|could) you (?:please )?|пожалуйста,? )?(?:"# + pattern + #")(?:,? (?:please|пожалуйста))?[.!?]*$"#)
     }
 
-    /// Short names that macOS does not know.
-    private static let fullNames = [
-        "chrome": "Google Chrome", "хром": "Google Chrome", "хроме": "Google Chrome", "edge": "Microsoft Edge", "brave": "Brave Browser",
-        "сафари": "Safari", "vs code": "Visual Studio Code", "vscode": "Visual Studio Code",
-    ]
-    private static let browser = "(safari|сафари|google chrome|chrome|хроме?|firefox|microsoft edge|edge|brave browser|brave|arc|opera|vivaldi|orion)"
+    /// Whichever name is said, open_app finds the browser that is meant.
+    private static let browser =
+        "((?:(?:the|my) )?browser|браузере?|safari|сафари|google chrome|chrome|хроме?|chromium|firefox|файрфоксе?|microsoft edge|edge|brave browser|brave|брейве?|arc|opera|опере|vivaldi|orion)"
 
     // MARK: Search
 
@@ -59,10 +56,19 @@ extension Shortcut {
             let browsers = m.enumerated().filter { ![0, f.site, f.query].contains($0.offset) }.compactMap(\.element)
             guard browsers.count <= 1 else { return nil }
             var args = ["url": address + encoded]
-            if let b = browsers.first { args["name"] = fullNames[b.lowercased()] ?? b }
+            if let b = browsers.first { args["name"] = b }
             return args
         }
         return nil
+    }
+
+    /// "open YouTube in Brave". Without a browser it could be an app.
+    static func site(_ task: String) -> [String: String]? {
+        let site = "(" + sites.map(\.name).joined(separator: "|") + ")"
+        guard let m = ask(task, "(?:open|go to|открой|зайди на) \(site) (?:in|using|with|в) \(browser)"), let named = m[1], let b = m[2],
+            let page = sites.first(where: { named.has("(?i)^(\($0.name))$") }).flatMap({ URL(string: $0.address) }), let host = page.host
+        else { return nil }
+        return ["name": b, "url": "https://\(host)/"]
     }
 
     // MARK: Apps

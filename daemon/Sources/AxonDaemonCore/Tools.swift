@@ -56,11 +56,12 @@ public final class AxonTools: ToolProvider {
                 "window_only": ["type": "boolean", "description": "Default true. False captures the whole main display."],
             ], readOnly: true),
         tool(
-            "open_app", "Open an app by name, or bring it to the front if it is running. With url, a browser opens that web page.",
+            "open_app", "Open an app by name, or bring it to the front if it is running. A short name is enough. With url, a browser opens that web page.\(Apps.defaultBrowser().map { " The default browser is \($0.name)." } ?? "")",
             [
                 "name": ["type": "string"],
                 "url": ["type": "string", "description": "A web address for the browser to open. Use this instead of typing into its address field."],
             ], required: ["name"]),
+        tool("list_apps", "List the installed apps and the running ones. Use this, not run_shell, to find out which apps there are.", readOnly: true),
         tool(
             "run_shell", "Run a command with zsh in the home folder and return its output and exit code.",
             ["cmd": ["type": "string"], "timeout_s": ["type": "number", "description": "Default 60, at most 600."]], required: ["cmd"]),
@@ -127,6 +128,7 @@ public final class AxonTools: ToolProvider {
             // A web address without a browser goes to the default one.
             let name = url != nil && args["name"] == nil ? try Self.browser(for: url!) : try Self.string(args, "name")
             return try locked { try openApp(name, url) }
+        case "list_apps": return .text(Self.describe(Apps.installed(), browser: Apps.defaultBrowser()?.name))
         case "run_shell":
             let cmd = try Self.string(args, "cmd")
             let t = min(600, max(1, (args["timeout_s"] as? NSNumber)?.doubleValue ?? 60))
@@ -161,7 +163,7 @@ public final class AxonTools: ToolProvider {
     }
 
     /// Only web pages: other kinds of address can open files or make apps act.
-    static func webAddress(_ s: String) throws -> URL {
+    public static func webAddress(_ s: String) throws -> URL {
         let s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let u = URL(string: s.contains("://") ? s : "https://" + s), ["http", "https"].contains(u.scheme?.lowercased()), u.host?.isEmpty == false, u.user == nil else {
             throw ToolError("\"\(s)\" is not a web address.")
@@ -172,10 +174,16 @@ public final class AxonTools: ToolProvider {
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { throw ToolError("No browser is set up.") }
         return app.deletingPathExtension().lastPathComponent
     }
+    public static func describe(_ apps: [InstalledApp], browser: String?) -> String {
+        func names(_ a: [InstalledApp]) -> String { a.map { TreePruner.clean($0.name) }.sorted().joined(separator: ", ") }
+        return "Running: \(names(apps.filter(\.isRunning)))\nInstalled: \(names(apps))" + (browser.map { "\nDefault browser: \(TreePruner.clean($0))" } ?? "")
+    }
     private func openApp(_ name: String, _ url: URL?) throws -> ToolResult {
+        let isID = name.split(separator: ".").count > 2 && !name.hasSuffix(".app") && !name.contains("/") && !name.contains(" ")
+        let app = isID ? nil : try Apps.resolve(name, forPage: url != nil), said = name, name = app?.name ?? name
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = name.contains(".") && !name.hasSuffix(".app") && !name.contains("/") && !name.contains(" ") ? ["-b", name] : ["-a", name]
+        p.arguments = isID ? ["-b", name] : ["-a", app?.opens ?? name]
         if let url { p.arguments!.append(url.absoluteString) }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
@@ -183,8 +191,7 @@ public final class AxonTools: ToolProvider {
         p.waitUntilExit()
         // A running program without an app bundle can still be brought forward, but it was not given the page.
         guard p.terminationStatus == 0 || url == nil && Apps.find(name) != nil else {
-            let near = Apps.similar(to: name)
-            throw ToolError("There is no app named \"\(name)\"." + (near.isEmpty ? "" : " Names that sound alike: \(near.joined(separator: ", ")). If one of them is clearly meant, open it."))
+            throw ToolError.noApp(said, in: Apps.installed(), browser: Apps.defaultBrowser()?.name)
         }
         let end = Date().addingTimeInterval(8)
         while Date() < end {
@@ -199,5 +206,16 @@ public final class AxonTools: ToolProvider {
             usleep(100_000)
         }
         return .text("\"\(name)\" was launched but is not in front yet.")
+    }
+}
+
+extension ToolError {
+    public static func several(_ said: String, _ names: [String]) -> ToolError { ToolError("More than one app fits \"\(said)\": \(names.joined(separator: ", ")). Ask the user which one.") }
+    public static func noApp(_ said: String, in apps: [InstalledApp], browser: String?) -> ToolError {
+        var near: [String] = []
+        if case .none(let some) = AppNames.match(said, in: apps) { near = some }
+        return ToolError(
+            "There is no app named \"\(said)\"." + (near.isEmpty ? "" : " Names that sound alike: \(near.joined(separator: ", ")). If one of them is clearly meant, open it.")
+                + (AppNames.isBrowser(said) ? browser.map { " The browser here is \($0)." } ?? "" : ""))
     }
 }

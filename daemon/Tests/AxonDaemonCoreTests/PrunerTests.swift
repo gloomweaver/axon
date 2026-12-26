@@ -93,9 +93,3 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
         #expect(throws: ToolError.self, "\(bad)") { try AxonTools.webAddress(bad) }
     }
 }
-@Test func suggestsAppsThatSoundAlike() {
-    let all = ["Ghostty", "Safari", "Calculator", "Notes", "Steam", "Google Chrome", "Visual Studio Code", "Craft"]
-    for heard in ["Gosty", "Gostie", "Ghosting", "ghost tea"] { #expect(Apps.closest(heard, in: all).first == "Ghostty", "\(heard)") }
-    #expect(Apps.closest("Calculater", in: all).first == "Calculator")
-    #expect(Apps.closest("Photoshop", in: all).isEmpty)
-}

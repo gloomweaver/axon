@@ -35,6 +35,20 @@ struct ShortcutGuestTests {
         _ = try await say("switch to Safari")
         #expect(try await g.front() == "Safari")
     }
+    @Test func findsAppsByShortAndRussianNames() async throws {
+        // A second browser whose full name is longer than the one people say.
+        try await g.sh("rm -rf '/Applications/Quill Browser.app'; mkdir -p '/Applications/Quill Browser.app/Contents/MacOS'")
+        try await g.sh("cat > '/Applications/Quill Browser.app/Contents/Info.plist'", Self.quill)
+        try await g.sh("cat > '/Applications/Quill Browser.app/Contents/MacOS/quill' && chmod +x '/Applications/Quill Browser.app/Contents/MacOS/quill'", Data(contentsOf: root.appendingPathComponent("daemon/.build/release/axon-testapp")))
+        try await g.sh("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f '/Applications/Quill Browser.app'")
+        for (said, app) in [("open quill", "Quill Browser"), ("switch to Finder", "Finder"), ("Open example.com in Quill", "Quill Browser"), ("открой калькулятор", "Calculator"), ("open the browser", "Safari")] {
+            #expect(try await say(said).hasPrefix("\(app) is open"), "\(said)")
+        }
+        let apps = try await g.call("list_apps").text
+        #expect(apps.contains("Quill Browser") && apps.contains("Default browser: Safari"))
+        #expect(try await g.call("open_app", ["name": "Firefox"]).text.contains("The browser here is Safari"))
+        try await g.sh("pkill -x quill; rm -rf '/Applications/Quill Browser.app'")
+    }
     @Test func changesTheVolume() async throws {
         #expect(try await say("set the volume to 40") == "The volume is at 40%.")
         #expect(try await volume().contains("output volume:40"))
@@ -68,6 +82,13 @@ struct ShortcutGuestTests {
     }
     @Test func z_closes() async throws { try await g.close() }
 
+    private static let quill = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.axon.quill</string><key>CFBundleName</key><string>Quill Browser</string>
+        <key>CFBundleExecutable</key><string>quill</string><key>CFBundlePackageType</key><string>APPL</string>
+        <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>web</string><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array>
+        </dict></plist>
+        """
     /// Twenty seconds of a quiet tone.
     private static let tone: Data = {
         let rate = 8000, n = rate * 20

@@ -142,40 +142,57 @@ public enum Apps {
                 $0.localizedName?.lowercased() == want || $0.bundleIdentifier?.lowercased() == want
                     || $0.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == want
             }
-            return (exact ?? apps.first { $0.localizedName?.lowercased().contains(want) ?? false }).map(info)
+            if let found = exact ?? apps.first(where: { $0.localizedName?.lowercased().contains(want) ?? false }) { return info(found) }
+            // "VS Code" and names said in Russian. Only apps with windows, so that no helper is taken for one.
+            let shown = apps.filter { $0.activationPolicy == .regular }
+            guard case .one(let app) = AppNames.match(name, in: shown.map { InstalledApp($0.localizedName ?? "") }) else { return nil }
+            return shown.first { $0.localizedName == app.name }.map(info)
         }
+    }
+
+    /// The apps in the usual folders and those that run. Reading the folders needs no permission.
+    public static func installed() -> [InstalledApp] {
+        let files = FileManager.default
+        func list(_ dir: String, deeper: Bool = true) -> [String] {
+            ((try? files.contentsOfDirectory(atPath: dir)) ?? []).filter { !$0.hasPrefix(".") }.flatMap { $0.hasSuffix(".app") ? ["\(dir)/\($0)"] : deeper && !$0.contains(".") ? list("\(dir)/\($0)", deeper: false) : [] }
+        }
+        let (running, browsers) = onMain {
+            (
+                NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != ownUI }.compactMap { $0.bundleURL?.path },
+                NSWorkspace.shared.urlsForApplications(toOpen: aPage).map(name)
+            )
+        }
+        var seen = Set<String>()
+        return (["/Applications", "/System/Applications", "/System/Cryptexes/App/System/Applications", NSHomeDirectory() + "/Applications"].flatMap { list($0) } + ["/System/Library/CoreServices/Finder.app"] + running)
+            .filter { $0.hasSuffix(".app") && seen.insert(name(URL(fileURLWithPath: $0))).inserted }
+            .map { path in
+                let n = name(URL(fileURLWithPath: path))
+                return InstalledApp(n, opens: path, isBrowser: browsers.contains(n), isRunning: running.contains { name(URL(fileURLWithPath: $0)) == n })
+            }
+    }
+    private static let aPage = URL(string: "https://example.com")!
+    private static func name(_ app: URL) -> String { app.deletingPathExtension().lastPathComponent }
+    public static func defaultBrowser() -> InstalledApp? { onMain { NSWorkspace.shared.urlForApplication(toOpen: aPage) }.map { InstalledApp(name($0), opens: $0.path, isBrowser: true) } }
+
+    /// The installed app somebody means. Nil when none fits.
+    public static func resolve(_ said: String, forPage: Bool = false) throws -> InstalledApp? {
+        switch AppNames.match(said, in: installed(), browser: defaultBrowser(), forPage: forPage, translations: translations) {
+        case .one(let app): return app
+        case .several(let names): throw ToolError.several(said, names)
+        case .none: return nil
+        }
+    }
+    /// What an app is called in every language it speaks.
+    private static func translations(_ app: InstalledApp) -> [String] {
+        let dir = URL(fileURLWithPath: app.opens).appendingPathComponent("Contents/Resources")
+        func names(_ d: NSDictionary?) -> [String] { ["CFBundleDisplayName", "CFBundleName"].compactMap { d?[$0] as? String } }
+        if let all = NSDictionary(contentsOf: dir.appendingPathComponent("InfoPlist.loctable")) { return all.allValues.flatMap { names($0 as? NSDictionary) } }
+        let languages = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".lproj") }
+        return languages.flatMap { names(NSDictionary(contentsOf: dir.appendingPathComponent("\($0)/InfoPlist.strings"))) }
     }
 
     /// Setting AXFrontmost works from a background process, unlike cooperative activation.
     @discardableResult
-    /// Installed apps whose names sound like this one. Speech recognition often writes "Gosty" for Ghostty.
-    public static func similar(to name: String) -> [String] {
-        let dirs = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-        let all = dirs.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
-        return closest(name, in: all)
-    }
-    static func closest(_ name: String, in all: [String]) -> [String] {
-        /// The consonants, with letters that sound alike made equal.
-        func sound(_ s: String) -> [Character] {
-            var out: [Character] = []
-            for c in s.lowercased() where c.isLetter && !"aeiouyh".contains(c) {
-                let c: Character = "ckq".contains(c) ? "k" : c == "z" ? "s" : c
-                if out.last != c { out.append(c) }
-            }
-            return out
-        }
-        func distance(_ a: [Character], _ b: [Character]) -> Int {
-            var row = Array(0...b.count)
-            for (i, x) in a.enumerated() {
-                var corner = row[0]; row[0] = i + 1
-                for (j, y) in b.enumerated() { (corner, row[j + 1]) = (row[j + 1], min(row[j] + 1, row[j + 1] + 1, corner + (x == y ? 0 : 1))) }
-            }
-            return row[b.count]
-        }
-        let n = name.lowercased().filter { $0.isLetter }
-        return all.map { a in (a, Double(distance(sound(n), sound(a)) + distance(Array(n), Array(a.lowercased()))) / Double(max(n.count, a.count))) }
-            .filter { $0.1 <= 0.65 }.sorted { $0.1 < $1.1 }.prefix(3).map(\.0)
-    }
     public static func bringToFront(_ pid: pid_t, timeout: TimeInterval = 2) -> Bool {
         if frontmost()?.pid == pid { return true }
         AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
