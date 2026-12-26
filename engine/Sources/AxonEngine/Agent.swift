@@ -25,6 +25,7 @@ final class Agent {
     private unowned let host: AgentHost
     private let brain: Brain, coder: Brain, programs: ProgramStore
     private let maxSteps = 30
+    private var asked = Programmer.Asked()
     /// Tools for the engine, not for the model.
     static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "pixels", "mouse", "watch", "frame"]
     static let program = Tool(
@@ -57,6 +58,7 @@ final class Agent {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let args = Shortcut.pageToOpen(task) ?? Shortcut.appToOpen(task).map({ ["name": $0] }), let answer = try await open(args, task) { return answer }
         history.append(Message(role: "user", content: task))
+        asked = Programmer.Asked()
         var results: [String: Int] = [:], silent = 0, doubted = false, acted = 0, counted = false
         var forProgram = try await needsProgram(task), row: (name: String, times: Int)? = ("", 0) // of the same action
         for _ in 0..<maxSteps {
@@ -259,7 +261,9 @@ final class Agent {
         var lands = app
         if name == "hotkey" || name == "run_program" || name == "type" && args["id"] == nil { lands = Self.app(try await target.call("frontmost_app", [:]).structured) }
 
-        if let q = Gates.question(Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])), try await !host.confirm(q) {
+        var action = Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])
+        action.swayed = asked.count > 0 && name != Self.program.name // a program asks before each risky step itself
+        if let q = Gates.question(action), try await !host.confirm(q) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }
         try Task.checkCancellation()
@@ -280,7 +284,7 @@ final class Agent {
         if !mode.isVM, Gates.isSensitive(app) { return ToolOutput("Programs may not run in \(app.name).", isError: true) }
         let p = Programmer(
             brain: coder, judge: brain, store: programs, app: app, call: { try await target.call($0, $1) },
-            allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) })
+            allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) }, asked: asked)
         // The person's own words count. A small model puts them its own way after a look at a part of the page, and names only what it saw.
         let end = try await p.solve(task)
         return ToolOutput(end.text, isError: !end.done)

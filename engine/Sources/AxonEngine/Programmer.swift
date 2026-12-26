@@ -14,6 +14,7 @@ struct Programmer {
     let mode: Mode
     let log: (String) -> Void
     var rounds = 30
+    var asked = Asked()
     /// Seconds between the looks at a running program, to see whether the goal is already reached.
     var looks = [60.0, 60, 120, 240]
 
@@ -44,6 +45,7 @@ struct Programmer {
         press("return"), press("cmd+a"); type("text") types where the cursor is.
         sleep(ms); log(...values).
         find("what it looks like") returns {x, y, width, height} of a thing in the window now, or null when it is not there. You look at the window for this. It is exact to a few pixels and takes about 1 s. find(what, x, y, width, height) looks only in that part, enlarged, which is better for small things.
+        ask(question, {answers, about, area}) asks a model that reads and sees, for what no rule can tell, such as what a text means or what a picture shows. about is the text to judge, area a box to look at; without both it sees the whole window. answers is what may come back: a list such as ["bill", "advert", "other"], "number", or "text" for a few words. Without it that is ["yes", "no"]. It returns one of them, or null when the model is unsure: leave such a thing alone and log it. Write the question and the list as fixed texts, and ask about one thing at a time: ask("Is this a complaint?", {about: e.row}). It takes about 1 s, at most 200 for a task, so first use what the program can tell itself.
         show(x, y, width, height) adds that part of the window to what you see after the run, enlarged. Use it to look at details.
         goal is the task as a string. last is what the program before this one returned, or null.
         answer(value) ends the task with a result instead of actions: a plan, a list, a measurement or a number.
@@ -63,6 +65,8 @@ struct Programmer {
         """
 
     struct Outcome { var text: String, done: Bool }
+    /// How often the programs of one task asked a model. Axon's own steps after them count as swayed as well.
+    final class Asked { var count = 0 }
 
     func solve(_ goal: String) async throws -> Outcome {
         let saved = store.all(for: app.name)
@@ -133,7 +137,7 @@ struct Programmer {
                         if $0 == "mouse", $1["scroll"] == nil { places.append(($1["points"] as? [[Double]] ?? []).filter { $0.count == 2 }.map { CGPoint(x: $0[0], y: $0[1]) }) }
                         film.act(acts.last!, $1["points"] as? [[Double]] ?? []) { [call, app] in try? await call("pixels", ["app_name": app.name]) }
                     }
-                    return try await answer($0, $1, &shown, &named, film, &pace)
+                    return try await answer($0, $1, &shown, &named, film, &pace, program)
                 }
             }
             // A loop without an end would go on after the goal was reached, and click on whatever is there.
@@ -225,7 +229,7 @@ struct Programmer {
     static func copied(in code: String, _ goal: String) -> String? { strings(in: code).first { $0.count > 100 && !$0.contains("${") && !goal.contains($0) } }
 
     /// The texts written in a program, without those in comments.
-    static func strings(in code: String) -> [String] {
+    nonisolated static func strings(in code: String) -> [String] {
         let code = code.replacing(#"(?m)^\s*//.*$"#, with: ""), strings = try! NSRegularExpression(pattern: #""(\\.|[^"\\\n])*"|'(\\.|[^'\\\n])*'|`(\\.|[^`\\])*`"#)
         return strings.matches(in: code, range: NSRange(code.startIndex..., in: code)).map { String(code[Range($0.range, in: code)!].dropFirst().dropLast()) }
     }
@@ -291,7 +295,14 @@ struct Programmer {
 
     // MARK: What a program may ask for
 
-    private func answer(_ name: String, _ args: JSON, _ shown: inout [CGRect], _ named: inout [Int: Element], _ film: Film, _ pace: inout Pace) async throws -> JSON {
+    private func answer(_ name: String, _ args: JSON, _ shown: inout [CGRect], _ named: inout [Int: Element], _ film: Film, _ pace: inout Pace, _ code: String) async throws -> JSON {
+        // An answer may come from a model that the window misled. From then on the rules of this Mac hold in a VM too.
+        let strict = !mode.isVM || asked.count > 0
+        func action(_ tool: String, _ args: JSON = [:], _ e: Element? = nil) -> Action {
+            var a = Action(mode: mode, tool: tool, args: args, app: app, element: e)
+            a.swayed = asked.count > 0
+            return a
+        }
         func ok(_ o: ToolOutput) throws -> ToolOutput { if o.isError { throw AxonError(o.text) }; return o }
         switch name {
         case "screen":
@@ -323,18 +334,29 @@ struct Programmer {
             let n = try await brain.brief().chat([m], tools: []).content.split { !$0.isNumber && $0 != "." }.compactMap { Double($0) }.suffix(4).map { $0 / 1000 }
             guard n.count == 4 else { return [:] }
             return ["box": ["x": (part.minX + n[0] * part.width).rounded(), "y": (part.minY + n[1] * part.height).rounded(), "width": ((n[2] - n[0]) * part.width).rounded(), "height": ((n[3] - n[1]) * part.height).rounded()]]
+        case "ask":
+            let q = try Question(args, in: code), r = args["rect"] as? [Double] ?? []
+            guard asked.count < 200 else { throw AxonError("ask() was used 200 times, which is the most for one task.") }
+            asked.count += 1
+            var png: String?
+            if r.count == 4 || q.about.isEmpty {
+                let p = try await picture(), all = CGRect(x: 0, y: 0, width: p.width, height: p.height)
+                png = p.png(r.count == 4 ? CGRect(x: r[0], y: r[1], width: r[2], height: r[3]) : all)
+                guard png != nil else { throw AxonError("That part is outside the window.") }
+            }
+            return try await q.ask(judge.brief(), picture: png).map { ["answer": $0] } ?? [:]
         case "show":
             if let r = args["rect"] as? [Double], r.count == 4, shown.count < 3 { shown.append(CGRect(x: r[0], y: r[1], width: r[2], height: r[3])) }
             return [:]
         case "mouse":
             var a = args
             a["app_name"] = app.name
-            if !mode.isVM, args["scroll"] == nil {
+            if strict, args["scroll"] == nil {
                 let hits = try await call("mouse", a.merging(["probe": true]) { $1 }).structured?["elements"] as? [JSON] ?? []
                 for e in hits {
                     let e = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "")
                     // The person allowed the program to use this window. A drawing has no labels, and asking for each point would never end.
-                    if !e.label.isEmpty { try await allow(Action(mode: mode, tool: "click", app: app, element: e)) }
+                    if !e.label.isEmpty { try await allow(action("click", [:], e)) }
                 }
             }
             let hit = try await call("mouse", a)
@@ -347,7 +369,7 @@ struct Programmer {
             let tool = name == "tap" ? "click" : "type"
             var a: JSON = ["id": id]
             if tool == "type" { a["text"] = args["text"]; a["replace"] = true }
-            try await allow(Action(mode: mode, tool: tool, args: a, app: app, element: e))
+            try await allow(action(tool, a, e))
             _ = try ok(try await call(tool, a))
             return [:]
         case "press", "type":
@@ -356,8 +378,8 @@ struct Programmer {
             guard front == app.name else { throw AxonError("\(front) is in front now, not \(app.name).") }
             let tool = name == "press" ? "hotkey" : "type"
             // Spotlight and other shortcuts of the system reach beyond the window.
-            if !mode.isVM, tool == "hotkey", "\(args["keys"] ?? "")".has(#"(?i)cmd|command|meta|super|ctrl|control|⌘|⌃"#) { throw AxonError("Programs may not press shortcuts with cmd or ctrl on this Mac.") }
-            try await allow(Action(mode: mode, tool: tool, args: args, app: app))
+            if strict, tool == "hotkey", "\(args["keys"] ?? "")".has(#"(?i)cmd|command|meta|super|ctrl|control|⌘|⌃"#) { throw AxonError("Programs may not press shortcuts with cmd or ctrl \(mode.isVM ? "after they used ask()" : "on this Mac").") }
+            try await allow(action(tool, args))
             _ = try ok(try await call(tool, args))
             return [:]
         default: throw AxonError("There is no function \(name).")

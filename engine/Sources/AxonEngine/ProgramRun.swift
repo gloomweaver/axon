@@ -134,6 +134,10 @@ final class ProgramRun: @unchecked Sendable {
             type(text) { ask("type", { text: String(text) }); },
             sleep(ms) { ask("sleep", { ms: Number(ms) }); },
             show(x, y, width, height) { ask("show", { rect: at(x, y, width, height) }); },
+            ask(question, { answers, about, area } = {}) {
+              const a = Array.isArray(area) ? area : area ? [area.x, area.y, area.width, area.height] : [];
+              return ask("ask", { question: String(question), ...(answers === undefined ? {} : { answers: answers === Number ? "number" : answers === String ? "text" : answers }), ...(about === undefined || about === null ? {} : { about: String(about) }), rect: at(...a) }).answer ?? null;
+            },
             answer(value) { ask("answer", { value: big(value) }); },
             log(...a) { ask("log", { text: a.map(big).join(" ") }); },
           };
@@ -224,7 +228,7 @@ final class ProgramRun: @unchecked Sendable {
                     try? send([:])
                 default:
                     // The person may be asked first, and that takes as long as it takes.
-                    let acts = Self.actions.contains(call)
+                    let acts = Self.actions.contains(call) || call == "ask"
                     if acts { broke.acted = .distantFuture }
                     defer { if acts { broke.acted = Date() } }
                     var reply: JSON
