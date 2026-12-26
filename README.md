@@ -41,7 +41,8 @@ JavaScript, runs it, looks again, and corrects it until the goal is reached. Not
 - **Reacts quickly.** It can follow a window, or a small area of it, as a stream of up to 60 pictures a second. Axon tells the
   model how fast the program really was, so that the next version can choose better.
 - **Kept for a while.** A program that worked is used again for the same kind of task, and corrected when it no longer fits.
-  It is a file in `~/.axon/programs` that you can read or delete. Axon deletes it after 7 days without use. When several programs
+  It is a file in `~/.axon/programs` that you can read or delete. Axon deletes it after 7 days without use, and never runs one that was
+  changed or added by something else. When several programs
   did a part of the task, the model joins them, and the joined program first runs at the next task.
 - **Locked in.** A program runs in a process of its own without access to files, the network or other apps. It is stopped after
   10 minutes, after a minute without a click or key, or when it uses too much memory. It can only ask Axon for pictures, clicks

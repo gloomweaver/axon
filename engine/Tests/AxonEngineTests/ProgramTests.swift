@@ -49,7 +49,9 @@ private enum WindowSize {
 @MainActor
 struct ProgramTests {
     let store: ProgramStore = {
-        var s = ProgramStore(); s.folder = FileManager.default.temporaryDirectory.appendingPathComponent("axon-programs-\(UUID().uuidString)"); return s
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("axon-programs-\(UUID().uuidString)"), keys = Keys(MemoryKeychain(), mark: folder.appendingPathComponent("mark"))
+        try! keys.make()
+        return ProgramStore(folder.appendingPathComponent("programs"), keys: keys)
     }()
     func run(_ code: String, _ limits: ProgramRun.Limits = .init(), answer: @escaping ProgramRun.Answer = { _, _ in [:] }) async throws -> ProgramRun.Result { try await ProgramRun.run(code, goal: "g", limits: limits, answer: answer) }
 
@@ -253,16 +255,20 @@ struct ProgramTests {
         #expect(try await p.solve("type in the phone number").done)
         #expect(canvas.calls.count == 1 && brain.seen[1].last!.content.contains("would be made up"))
     }
-    @Test func aSavedProgramThatFailsIsReplacedAndUnusedOnesAreDeleted() async throws {
+    @Test func aSavedProgramThatFailsIsReplaced() async throws {
         try store.save("old()", goal: "paint it", app: "Paint")
         let (p, _, brain) = rig(["```js\nclick({x: 2, y: 2})\n```"])
         #expect(try await p.solve("paint it red").done)
         #expect(brain.seen[0].contains { $0.content.contains("old()") } && brain.seen[0].last!.content.contains("failed"))
         let left = store.all(for: "Paint")
         #expect(left.map(\.code) == ["click({x: 2, y: 2})\n"])
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -8 * 86_400)], ofItemAtPath: left[0].file.path)
-        #expect(store.all(for: "Paint").isEmpty)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: store.folder.path).isEmpty)
+        #expect(try store.list().map(\.successes) == [1])
+        // Without the key nothing is kept, but the task is still done.
+        let none = ProgramStore(FileManager.default.temporaryDirectory.appendingPathComponent("axon-none-\(UUID().uuidString)"), keys: Keys(MemoryKeychain(), mark: URL(fileURLWithPath: "/nowhere")))
+        var log: [String] = []
+        let c = Canvas(), b = Coder(["```js\nclick({x: 2, y: 2})\n```"], c)
+        let q = Programmer(brain: b, judge: b, store: none, app: AppRef(name: "Paint", bundleID: ""), call: { try await c.call($0, $1) }, allow: { _ in }, mode: .vmMacOS, log: { log.append($0) })
+        #expect(try await q.solve("paint it").done && log.contains("Did not keep the program: Axon has no key yet."))
     }
     /// Decides like the model would, and records which tools it was offered.
     private final class Steps: Brain {
