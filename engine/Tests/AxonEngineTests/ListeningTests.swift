@@ -38,7 +38,7 @@ private final class Counter: @unchecked Sendable { var n = 0, times: [Double] = 
 /// The real models on synthetic voices. Serialized, because whisper is timed.
 @Suite(.serialized, .enabled(if: FileManager.default.fileExists(atPath: Config.modelFile("ggml-large-v3-turbo-q5_0.bin").path)))
 struct SpeechTests {
-    private func hear(_ whisper: Whisper, _ voice: String, _ texts: [String]) async throws -> (heard: [Heard], wakes: Int, log: Counter) {
+    private func hear(_ whisper: any SpeechModel, _ voice: String, _ texts: [String]) async throws -> (heard: [Heard], wakes: Int, log: Counter) {
         let c = Counter()
         let l = Listener(
             ears: try ModelEars(), onWake: { c.n += 1 },
@@ -55,7 +55,13 @@ struct SpeechTests {
         return (out, c.n, c)
     }
     @Test func hearsCommandsAndDictationAndIgnoresOtherSpeech() async throws {
-        let w = try await Whisper.start()
+        try await check(Whisper.start())
+    }
+    static let neural = ModelSpec.list.first { $0.name == ModelSpec.neuralSpeech }!
+    @Test(.enabled(if: neural.complete(in: Config.models))) func hearsTheSameOnTheNeuralEngine() async throws {
+        try await check(NeuralWhisper.start(Self.neural.place(in: Config.models)!))
+    }
+    private func check(_ w: any SpeechModel) async throws {
         defer { w.stop() }
         for v in ["Samantha", "Daniel", "Karen"] {
             let r = try await hear(w, v, ["Axon, open Notes and make a list"])

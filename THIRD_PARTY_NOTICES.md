@@ -7,13 +7,14 @@ Axon's own code is under the [MIT license](LICENSE). The parts below keep their 
 | Part | License | Note |
 | --- | --- | --- |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.32.0, © Microsoft Corporation | MIT | Its full notices are in `ThirdPartyNotices.txt` of the release archive |
+| [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) 1.2.0, © Argmax, Inc. | MIT | Contains parts of [swift-transformers](https://github.com/huggingface/swift-transformers), © Hugging Face, under Apache 2.0 |
 | `models/axon.onnx`, the "Axon" wake word | **CC BY-NC-SA 4.0** | Trained for this project on openWakeWord's validation features (CC BY-NC-SA 4.0) and on clips of the macOS system voices, which Apple licenses for personal, non-commercial projects |
 
 ## Downloaded when Axon first starts
 
 | Part | License | Note |
 | --- | --- | --- |
-| [Whisper large-v3-turbo](https://github.com/openai/whisper) weights, © OpenAI, in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) format | MIT | |
+| [Whisper large-v3-turbo](https://github.com/openai/whisper) weights, © OpenAI, in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) format, and in [Core ML format](https://huggingface.co/argmaxinc/whisperkit-coreml) by Argmax | MIT | |
 | [Silero VAD](https://github.com/snakers4/silero-vad), © Silero Team | MIT | |
 | [openWakeWord](https://github.com/dscripka/openWakeWord) `melspectrogram.onnx` and `embedding_model.onnx`, © David Scripka | **CC BY-NC-SA 4.0** | Not for commercial use |
 | [Qwen3](https://ollama.com/library/qwen3) and [Qwen2.5-VL](https://ollama.com/library/qwen2.5vl), © Alibaba Cloud, through Ollama | Apache 2.0 | |

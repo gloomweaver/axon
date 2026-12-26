@@ -61,13 +61,18 @@ public final class ModelStore: ObservableObject {
     public var problem: String? { failure ?? ollamaProblem }
     public var ready: Bool { specs.allSatisfy { states[$0.name] == .ready } }
     /// Whether a use works, with the listed models or with older ones that they are about to replace.
-    public func has(_ use: ModelSpec.Use) -> Bool { specs.allSatisfy { !$0.uses.contains(use) || states[$0.name] == .ready || hasOlder($0) } }
+    /// An optional model only counts when nothing else has that use.
+    public func has(_ use: ModelSpec.Use) -> Bool {
+        let all = specs.filter { $0.uses.contains(use) }, must = all.filter { !$0.optional }
+        return (must.isEmpty ? all : must).allSatisfy { states[$0.name] == .ready || hasOlder($0) }
+    }
     /// True when everything works already, and the download only brings newer models.
-    public var updating: Bool { !unready.isEmpty && unready.allSatisfy(hasOlder) }
+    public var updating: Bool { !unready.isEmpty && unready.allSatisfy { hasOlder($0) || $0.optional && $0.uses.allSatisfy(has) } }
     private func hasOlder(_ s: ModelSpec) -> Bool {
         switch s.source {
         case .ollama: s.uses.allSatisfy { ![nil, s.name].contains(record.inUse[$0.rawValue]) }
         case .file: Self.size(find(s.name)) != nil
+        case .folder: false
         }
     }
 
@@ -96,14 +101,19 @@ public final class ModelStore: ObservableObject {
         case .ollama: return there.map { $0[s.name] != nil ? .ready : .missing } ?? .unknown
         // A file in Axon's folder was checked before it got its name.
         case .file(_, let sum): return Self.size(s.place(in: folder)!) == s.size || sums[find(s.name)] == sum ? .ready : .missing
+        case .folder: return s.complete(in: folder) ? .ready : .missing
         }
     }
-    private static func size(_ f: URL) -> Int64? { (try? FileManager.default.attributesOfItem(atPath: f.path))?[.size] as? Int64 }
+    nonisolated static func size(_ f: URL) -> Int64? { (try? FileManager.default.attributesOfItem(atPath: f.path))?[.size] as? Int64 }
     private func count() {
         total = missing.reduce(0) { $0 + $1.size }
         done = missing.reduce(0) { $0 + partial($1) }
     }
-    private func partial(_ s: ModelSpec) -> Int64 { s.place(in: folder).flatMap { Self.size(Download.partial($0)) } ?? pulled[s.name] ?? 0 }
+    private func partial(_ s: ModelSpec) -> Int64 {
+        let files = s.files(in: folder)
+        // A folder keeps the files that are complete. A single file that is complete is not missing.
+        return files.isEmpty ? pulled[s.name] ?? 0 : files.reduce(0) { $0 + (Self.size(Download.partial($1.file)) ?? (files.count > 1 ? Self.size($1.file) : nil) ?? 0) }
+    }
 
     /// Downloads what is missing. One failure does not keep the others from arriving.
     public func download() {
@@ -147,6 +157,15 @@ public final class ModelStore: ObservableObject {
                     if let digest = await ollama.installed()?[s.name] { record = .load(folder); record.pulled[s.name] = digest; try record.save(folder) }
                 }
             case .file(let url, let sum): try await Download(url: URL(string: url)!, file: s.place(in: folder)!, size: s.size, sha256: sum, waits: waits, test: tryout).run(meter)
+            case .folder:
+                var before: Int64 = 0
+                for (part, file) in s.files(in: folder) {
+                    if Self.size(file) != part.size {
+                        try await Download(url: URL(string: part.url)!, file: file, size: part.size, sha256: part.sha256, waits: waits).run(Meter(after: before, in: meter))
+                    }
+                    before += part.size
+                    meter.bytes = before
+                }
             }
             states[s.name] = .ready
             done = others + s.size
@@ -206,7 +225,7 @@ public final class ModelStore: ObservableObject {
     /// Axon's folder holds nothing but its own downloads. Old ones go once every listed file is here.
     private func pruneFiles() {
         let files = specs.compactMap { s in s.place(in: folder).map { (s, $0) } }
-        guard !files.isEmpty, files.allSatisfy({ Self.size($0.1) == $0.0.size || states[$0.0.name] == .ready }) else { return }
+        guard !files.isEmpty, files.allSatisfy({ $0.0.complete(in: folder) || states[$0.0.name] == .ready }) else { return }
         let kept = Set(files.map { $0.1.deletingLastPathComponent().lastPathComponent })
         for d in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where d.has("^[0-9a-f]{12}$") && !kept.contains(d) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(d))

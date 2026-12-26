@@ -6,10 +6,13 @@ let package = Package(
     name: "axon-engine",
     platforms: [.macOS(.v15)],
     products: [.library(name: "AxonEngine", targets: ["AxonEngine"]), .executable(name: "axon", targets: ["axon"])],
-    dependencies: [.package(path: "../daemon")],
+    dependencies: [
+        .package(path: "../daemon"),
+        .package(url: "https://github.com/argmaxinc/argmax-oss-swift", exact: "1.2.0"),
+    ],
     targets: [
         .target(name: "COrt", exclude: ["LICENSE.onnxruntime"]),
-        .target(name: "AxonEngine", dependencies: ["COrt", .product(name: "AxonDaemonCore", package: "daemon")], swiftSettings: v5),
+        .target(name: "AxonEngine", dependencies: ["COrt", .product(name: "AxonDaemonCore", package: "daemon"), .product(name: "WhisperKit", package: "argmax-oss-swift")], swiftSettings: v5),
         .executableTarget(name: "axon", dependencies: ["AxonEngine"], swiftSettings: v5),
         // Makes training data for the wake word. Only wakeword/train.py uses its output.
         .executableTarget(name: "axon-features", dependencies: ["AxonEngine"], swiftSettings: v5),
