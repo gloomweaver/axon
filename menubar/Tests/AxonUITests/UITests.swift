@@ -64,6 +64,10 @@ import Testing
     #expect(w.isLate { $0 == frames[1] } && w.isLate { $0.size == frames[1].size })
     #expect(!w.isLate { $0 == frames[2] } && !w.isLate { $0.size == frames[2].size }) // the newest
     #expect(!w.isLate { $0 == frames[1].offsetBy(dx: 2, dy: 0) }) // Linux chose this one itself
+    w.follow(["maximized": true])
+    let full = w.linuxFrame
+    w.follow(["maximized": false])
+    #expect(w.linuxFrame == frames[2] && w.isLate { $0 == CGRect(origin: full.origin, size: frames[2].size) }) // the new size in the old place
 }
 /// GTK apps draw their own title bar and buttons, and the Mac does the rest.
 @MainActor @Test func linuxWindowsCanBeResizedAndFillTheScreen() {
