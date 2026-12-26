@@ -14,6 +14,8 @@ public final class EchoCanceller {
     private let setup = vDSP_create_fftsetup(9, FFTRadix(kFFTRadix2))!
     private var x = [Float](repeating: 0, count: size) // two blocks of the speaker signal
     private var history = [Spectrum](repeating: Spectrum(), count: parts)
+    /// How many blocks the speakers have been silent. Once every part of the history is silent there is nothing to remove.
+    private var silent = parts + 2
     private var learning = [Spectrum](repeating: Spectrum(), count: parts), trusted = [Spectrum](repeating: Spectrum(), count: parts)
     private var power = [Float](repeating: 1, count: bins), errorMean = [Float](repeating: 0, count: bins), echoMean = [Float](repeating: 0, count: bins)
     private var pey: Float = 1, pyy: Float = 1, leak: Float = 0, learned: Float = 0, adapted = false
@@ -72,8 +74,11 @@ public final class EchoCanceller {
         lastMic = mic[Self.n - 1]; lastSpeaker = speaker[Self.n - 1]
 
         x = Array(x[Self.n...]) + s
+        let sxx = squares(s)
+        silent = sxx < 1 ? min(Self.parts + 2, silent + 1) : 0
+        if silent > Self.parts + 1 { return finish(rest(d), d, sxx) }
         history.removeLast(); history.insert(transform(x), at: 0)
-        let sxx = squares(s), xf = energy(history[0])
+        let xf = energy(history[0])
 
         // Two filters: one keeps learning, and its result is only used once it has proven better.
         let y1 = echo(trusted), e1 = vDSP.subtract(d, y1), y2 = echo(learning), e2 = vDSP.subtract(d, y2)
@@ -92,7 +97,10 @@ public final class EchoCanceller {
         }
         learn(from: e2, echo: y2, sxx: sxx, xf: xf)
 
-        let out = gate(suppress(e, y), mic: d, playing: sxx > 1e5)
+        return finish(suppress(e, y), d, sxx)
+    }
+    private func finish(_ clean: [Float], _ d: [Float], _ sxx: Float) -> [Float] {
+        let out = gate(clean, mic: d, playing: sxx > 1e5)
         before = 0.99 * before + 0.01 * squares(d); after = 0.99 * after + 0.01 * squares(out)
         removed = sxx < 1e4 ? 0 : 10 * log10(max(1, before / max(1, after)))
         return out.map {
@@ -158,6 +166,15 @@ public final class EchoCanceller {
             let c = transform(t)
             vDSP.add(learning[p].re, c.re, result: &learning[p].re); vDSP.add(learning[p].im, c.im, result: &learning[p].im)
         }
+    }
+
+    /// The same as `suppress` without anything to turn down: the two windows add up to one, so the last block comes out as it was.
+    private func rest(_ d: [Float]) -> [Float] {
+        if gains.contains(where: { $0 < 0.999 }) || tailEcho.contains(where: { $0 != 0 }) { return suppress(d, [Float](repeating: 0, count: Self.n)) }
+        let out = tailError
+        tailError = d
+        for i in 0..<Self.n { overlap[i] = window[Self.n + i] * window[Self.n + i] * d[i] }
+        return out
     }
 
     /// Turns down each tone by the share of it that is probably still echo.
