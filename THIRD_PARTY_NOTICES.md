@@ -9,6 +9,7 @@ Axon's own code is under the [MIT license](LICENSE). The parts below keep their 
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.32.0, © Microsoft Corporation | MIT | Its full notices are in `ThirdPartyNotices.txt` of the release archive |
 | [Whisper large-v3-turbo](https://github.com/openai/whisper) weights, © OpenAI, in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) format | MIT | |
 | [Silero VAD](https://github.com/snakers4/silero-vad), © Silero Team | MIT | |
+| Eye tracking in `engine/Sources/AxonEngine/Gaze`, adapted from [GazeMirror](https://github.com/jscholler/GazeMirror), © 2026 Jerome Scholler, whose pupil finder adapts [GazeTracking](https://github.com/antoinelame/GazeTracking), © 2019 Antoine Lamé | MIT, [text below](#mit-license-of-gazemirror-and-gazetracking) | |
 | [openWakeWord](https://github.com/dscripka/openWakeWord) `melspectrogram.onnx` and `embedding_model.onnx`, © David Scripka | **CC BY-NC-SA 4.0** | Not for commercial use |
 | `models/axon.onnx`, the "Axon" wake word | **CC BY-NC-SA 4.0** | Trained for this project on openWakeWord's validation features (CC BY-NC-SA 4.0) and on clips of the macOS system voices, which Apple licenses for personal, non-commercial projects |
 
@@ -26,3 +27,26 @@ To lift that, replace those three model files with ones trained on freely licens
 | macOS in a VM | Apple's license allows two extra copies on each Mac, for software development, testing, or personal non-commercial use |
 
 Models that Ollama downloads have the license shown on their Ollama page.
+
+## MIT license of GazeMirror and GazeTracking
+
+Copyright (c) 2026 Jerome Scholler (GazeMirror)
+Copyright (c) 2019 Antoine Lamé (GazeTracking)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

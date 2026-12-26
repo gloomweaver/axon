@@ -29,6 +29,7 @@ public final class Model: ObservableObject {
     /// The value of every setting, so that the menu follows changes made by voice.
     @Published var choices: [String: String] = [:]
     public let engine: Engine
+    public let gaze = GazeTracker()
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
     private var control: ControlServer?
@@ -181,6 +182,7 @@ public struct MenuView: View {
             }
         }
         Button("Play a demo of the overlay") { model.playDemo() }.disabled(model.engine.busy)
+        GazeMenu(gaze: model.gaze)
         Divider()
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
         Button("Quit Axon") { model.quit() }
@@ -229,6 +231,7 @@ struct SpokenHint: View {
 @MainActor
 public final class Panels {
     private let model: Model
+    private let gaze: GazePanels
     private let web = panel(clickThrough: true), pods = panel(clickThrough: true), ask = panel(clickThrough: false), cell = panel(clickThrough: false)
     private let stage = Stage(), view = WebView(), button = CellButton()
     private lazy var field = Field(stage: stage)
@@ -265,6 +268,7 @@ public final class Panels {
     static func podsView(_ stage: Stage) -> NSView { hosting(PodsView(stage: stage).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)) }
     public init(model: Model) {
         self.model = model
+        gaze = GazePanels(model.gaze)
         web.level = .statusBar + 1; cell.level = .statusBar + 2
         web.setContentSize(Scene.size); web.contentView = view
         pods.contentView = Self.podsView(stage)
