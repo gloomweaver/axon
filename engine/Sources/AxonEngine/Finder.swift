@@ -141,6 +141,7 @@ actor FinderModel {
         var r = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/\(path)")!)
         r.httpMethod = "POST"; r.httpBody = try JSONSerialization.data(withJSONObject: body)
         r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type") // the server takes large pictures only with this
         do {
             let (d, reply) = try await Self.session.data(for: r)
             guard (reply as? HTTPURLResponse)?.statusCode == 200 else { throw AxonError("The finder did not answer.") }
