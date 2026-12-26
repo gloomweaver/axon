@@ -7,7 +7,10 @@ import Foundation
 /// Without the program or the model files the main model is asked instead.
 actor Finder {
     /// What the small model says about one picture: the place in thousandths of its width and height, or that the thing is not there.
-    enum Answer: Equatable { case at(CGPoint), absent }
+    enum Answer: Equatable {
+        case at(CGPoint)
+        case absent
+    }
     typealias Ask = @Sendable (_ what: String, _ png: Data) async throws -> Answer?
 
     private let quick: Ask, slow: Ask, honest: @Sendable () async -> Bool
@@ -64,7 +67,8 @@ actor Finder {
         { what, png in
             let text = try await brain.look(
                 png.base64EncodedString(),
-                "Find this in the picture: \(what)\nReply only with its box as [left, top, right, bottom] in thousandths of the width and height of the picture, from 0 to 1000. Reply NONE when it is not in the picture.")
+                "Find this in the picture: \(what)\nReply only with its box as [left, top, right, bottom] in thousandths of the width and height of the picture, from 0 to 1000. Reply NONE when it is not in the picture."
+            )
             guard let m = text.match(#"(\d+)\D+(\d+)\D+(\d+)\D+(\d+)"#) else { return text.has("(?i)none") ? .absent : nil }
             let n = m.dropFirst().compactMap { $0.flatMap(Double.init) }
             guard n.count == 4, n.allSatisfy({ $0 <= 1000 }) else { return nil }
@@ -82,7 +86,9 @@ actor FinderModel {
         c.timeoutIntervalForRequest = 20; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
-    private static var program: String? { ([Config.finderServer] + ["/Applications/Ollama.app/Contents/Resources/llama-server", "/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]).first { access($0, X_OK) == 0 } }
+    private static var program: String? {
+        ([Config.finderServer] + ["/Applications/Ollama.app/Contents/Resources/llama-server", "/opt/homebrew/bin/llama-server", "/usr/local/bin/llama-server"]).first { access($0, X_OK) == 0 }
+    }
     private static var files: (text: String, eyes: String)? {
         let t = Config.finder.appendingPathComponent("text.gguf").path, e = Config.finder.appendingPathComponent("eyes.gguf").path
         return access(t, R_OK) == 0 && access(e, R_OK) == 0 ? (t, e) : nil
@@ -92,14 +98,19 @@ actor FinderModel {
     func ask(_ what: String, _ png: Data) async throws -> Finder.Answer? {
         guard try await ready() else { return nil }
         defer { idle() }
-        let prompt = "<|im_start|>user\n<|vision_start|>\(Self.marker)<|vision_end|>Output the center point of the position corresponding to the instruction: \(what). The output should just be the coordinates of a point, in the format [x,y]. If the described thing is not in the picture, output [-1,-1].<|im_end|>\n<|im_start|>assistant\n["
-        let r = try await post("completion", ["prompt": ["prompt_string": prompt, "multimodal_data": [png.base64EncodedString()]] as JSON, "temperature": 0, "n_predict": 14, "stop": ["]"], "cache_prompt": true])
+        let prompt =
+            "<|im_start|>user\n<|vision_start|>\(Self.marker)<|vision_end|>Output the center point of the position corresponding to the instruction: \(what). The output should just be the coordinates of a point, in the format [x,y]. If the described thing is not in the picture, output [-1,-1].<|im_end|>\n<|im_start|>assistant\n["
+        let r = try await post(
+            "completion", ["prompt": ["prompt_string": prompt, "multimodal_data": [png.base64EncodedString()]] as JSON, "temperature": 0, "n_predict": 14, "stop": ["]"], "cache_prompt": true])
         return (r["content"] as? String).flatMap(Finder.parse)
     }
     /// Whether it says that there is no button in an empty picture.
     func honest() async -> Bool {
         if let saysNo { return saysNo }
-        guard let c = CGContext(data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+        guard
+            let c = CGContext(
+                data: nil, width: 640, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return false }
         c.setFillColor(CGColor(gray: 0.95, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 640, height: 400))
         guard let p = c.makeImage().flatMap(Picture.init), let png = p.png(p.bounds), let a = try? await ask("the Save button", png) else { return false }
         saysNo = a == .absent
@@ -112,7 +123,12 @@ actor FinderModel {
         guard !failed, let program = Self.program, let files = Self.files else { return false }
         port = Self.freePort(); key = UUID().uuidString
         // The key keeps other programs on this Mac from using it.
-        let h = try Helper("/usr/bin/env", ["LLAMA_MEDIA_MARKER=\(Self.marker)", "LLAMA_API_KEY=\(key)", program, "-m", files.text, "--mmproj", files.eyes, "--host", "127.0.0.1", "--port", "\(port)", "-c", "4096", "-np", "1", "-ngl", "99", "--image-min-tokens", "64", "--no-webui"])
+        let h = try Helper(
+            "/usr/bin/env",
+            [
+                "LLAMA_MEDIA_MARKER=\(Self.marker)", "LLAMA_API_KEY=\(key)", program, "-m", files.text, "--mmproj", files.eyes, "--host", "127.0.0.1", "--port", "\(port)", "-c", "4096", "-np", "1",
+                "-ngl", "99", "--image-min-tokens", "64", "--no-webui",
+            ])
         for _ in 0..<200 {
             if let (_, r) = try? await Self.session.data(from: URL(string: "http://127.0.0.1:\(port)/health")!), (r as? HTTPURLResponse)?.statusCode == 200 { helper = h; return true }
             do { try await Task.sleep(for: .milliseconds(100)) } catch { h.stop(); throw error }
@@ -138,7 +154,9 @@ actor FinderModel {
     }
     private func idle() {
         stop?.cancel()
-        stop = Task { try? await Task.sleep(for: .seconds(15 * 60)); if !Task.isCancelled { self.end() } }
+        stop = Task {
+            try? await Task.sleep(for: .seconds(15 * 60)); if !Task.isCancelled { self.end() }
+        }
     }
     private func end() { helper?.stop(); helper = nil }
 
@@ -146,6 +164,7 @@ actor FinderModel {
         let s = socket(AF_INET, SOCK_STREAM, 0); defer { Darwin.close(s) }
         var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_addr.s_addr = inet_addr("127.0.0.1")
         var n = socklen_t(MemoryLayout<sockaddr_in>.size)
-        return withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, n) == 0 && getsockname(s, $0, &n) == 0 } } ? Int(UInt16(bigEndian: a.sin_port)) : 18_391
+        return withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, n) == 0 && getsockname(s, $0, &n) == 0 } }
+            ? Int(UInt16(bigEndian: a.sin_port)) : 18_391
     }
 }

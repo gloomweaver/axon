@@ -72,7 +72,9 @@ struct EngineTests {
         let r = rig([.call("get_ui_tree", [:]), .call("click_seen", ["what": "the red dot"]), .call("click_seen", ["what": "a cat"]), .say("Done.")])
         r.target.empty = true; r.target.shot = onePixel
         var asked: [String] = []
-        r.engine.ask = { asked.append($0); return true }
+        r.engine.ask = {
+            asked.append($0); return true
+        }
         _ = try await r.engine.run("click the red dot")
         #expect(!r.brain.offered[0].contains("click_seen") && r.brain.offered[1].contains("click_seen") && !r.brain.offered[1].contains("click_at"))
         #expect(r.target.calls.filter { $0.hasPrefix("click_at") } == [#"click_at {"app_name":"Notes","x":200,"y":300}"#])

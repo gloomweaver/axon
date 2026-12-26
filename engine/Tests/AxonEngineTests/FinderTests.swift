@@ -16,7 +16,7 @@ private func window(_ boxes: [CGRect] = [], scrolled: Int = 0, size: (Int, Int) 
         n = n &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
         c.setFillColor(CGColor(gray: CGFloat(n >> 32 % 200) / 255, alpha: 1)); c.fill(CGRect(x: i % 30 * 20, y: i / 30 * 20 - scrolled, width: 4 + Int(n >> 40 % 12), height: 4 + Int(n >> 50 % 12)))
     }
-    c.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); boxes.forEach { c.fill($0) }
+    c.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); for b in boxes { c.fill(b) }
     let d = NSMutableData(), to = CGImageDestinationCreateWithData(d, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(to, c.makeImage()!, nil); CGImageDestinationFinalize(to)
     return d as Data
@@ -26,7 +26,13 @@ private final class Log: @unchecked Sendable { var sizes: [CGSize] = [], slow = 
 struct FinderTests {
     private func finder(_ log: Log, _ quick: Finder.Answer?..., slow: Finder.Answer? = nil) -> Finder {
         let left = Log2(quick)
-        return Finder(quick: { _, png in let p = Picture(png)!; log.sizes.append(CGSize(width: p.width, height: p.height)); return left.next() }, slow: { _, _ in log.slow += 1; return slow })
+        return Finder(
+            quick: { _, png in
+                let p = Picture(png)!; log.sizes.append(CGSize(width: p.width, height: p.height)); return left.next()
+            },
+            slow: { _, _ in
+                log.slow += 1; return slow
+            })
     }
     private final class Log2: @unchecked Sendable { var a: [Finder.Answer?]; init(_ a: [Finder.Answer?]) { self.a = a }; func next() -> Finder.Answer? { a.isEmpty ? nil : a.removeFirst() } }
 
@@ -48,7 +54,11 @@ struct FinderTests {
         #expect(log.slow == 0)
     }
     @Test func aModelThatNeverSaysNoIsNotAskedAboutAPart() async throws {
-        let log = Log(), f = Finder(quick: { _, png in log.sizes.append(CGSize(width: Picture(png)!.width, height: 0)); return .at(CGPoint(x: 1, y: 1)) }, slow: { _, _ in nil }, honest: { false })
+        let log = Log(),
+            f = Finder(
+                quick: { _, png in
+                    log.sizes.append(CGSize(width: Picture(png)!.width, height: 0)); return .at(CGPoint(x: 1, y: 1))
+                }, slow: { _, _ in nil }, honest: { false })
         _ = try await f.find("a", in: window(), window: "a")
         _ = try await f.find("b", in: window([CGRect(x: 300, y: 200, width: 40, height: 20)]), window: "a")
         #expect(log.sizes.map(\.width) == [900, 900]) // the whole window, enlarged

@@ -69,7 +69,8 @@ axon vm init --linux    # Linux, about 6 GB on disk
 
 Some windows show things that they do not describe to screen readers, such as drawings and games. Axon finds these in a
 picture of the window, normally with the same model as everything else, which takes one to two seconds. A small model
-made for this needs a fraction of that. It uses about 2 GB of disk and memory, and runs in a process of its own.
+made for this needs about half of that. It uses about 2 GB of disk and memory, and runs in a process of its own. As
+published, it points somewhere even when the thing is not in the window.
 
 [finder/convert.py](finder/convert.py) says how to get it into `~/.axon/finder`. It runs in `llama-server`, which comes
 with the Ollama app.

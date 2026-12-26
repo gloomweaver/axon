@@ -15,7 +15,11 @@ struct Picture {
     init?(_ i: CGImage) {
         var p = [UInt8](repeating: 0, count: i.width * i.height * 4)
         let drawn = p.withUnsafeMutableBytes { b -> CGImage? in
-            guard let c = CGContext(data: b.baseAddress, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            guard
+                let c = CGContext(
+                    data: b.baseAddress, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return nil }
             c.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height))
             return c.makeImage()
         }
@@ -28,7 +32,8 @@ struct Picture {
     func png(_ part: CGRect) -> Data? {
         guard let cut = image.cropping(to: part) else { return nil }
         let k = Self.enlarge(Int(part.width), Int(part.height)), w = Int(part.width * k), h = Int(part.height * k)
-        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
         c.interpolationQuality = k == k.rounded() ? .none : .high
         c.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
         let data = NSMutableData()
@@ -89,9 +94,11 @@ struct Picture {
                 }
                 // A few spread pixels rule out almost every place.
                 var probes: [(Int, Int, Int)] = [], low = 255, high = 0
-                for y in stride(from: 1, to: h, by: max(1, h / 8)) { for x in stride(from: 1, to: w, by: max(1, w / 12)) {
-                    let v = Int(a[((ry + y) * old.width + rx + x) * 4 + 1]); probes.append((x, y, v)); low = min(low, v); high = max(high, v)
-                } }
+                for y in stride(from: 1, to: h, by: max(1, h / 8)) {
+                    for x in stride(from: 1, to: w, by: max(1, w / 12)) {
+                        let v = Int(a[((ry + y) * old.width + rx + x) * 4 + 1]); probes.append((x, y, v)); low = min(low, v); high = max(high, v)
+                    }
+                }
                 // An empty surface looks the same everywhere.
                 guard high - low > 24 else { return nil }
                 let n = w * h, cap = 10 * probes.count

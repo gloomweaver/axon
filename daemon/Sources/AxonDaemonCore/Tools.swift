@@ -75,7 +75,10 @@ public final class AxonTools: ToolProvider {
             ], required: ["pid", "from", "to"]),
         tool(
             "click_at", "Click at a point in an app's window, for things that only a picture of it shows.",
-            ["app_name": ["type": "string"], "x": ["type": "number", "description": "In thousandths of the window's width."], "y": ["type": "number", "description": "In thousandths of its height."]],
+            [
+                "app_name": ["type": "string"], "x": ["type": "number", "description": "In thousandths of the window's width."],
+                "y": ["type": "number", "description": "In thousandths of its height."],
+            ],
             required: ["app_name", "x", "y"]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
     ]
@@ -147,7 +150,9 @@ public final class AxonTools: ToolProvider {
         case "click_at":
             let name = try Self.string(args, "app_name")
             guard let app = Apps.find(name) else { throw ToolError("\"\(name)\" is not running.") }
-            guard let x = (args["x"] as? NSNumber)?.doubleValue, let y = (args["y"] as? NSNumber)?.doubleValue, 0...1000 ~= x, 0...1000 ~= y else { throw ToolError("\"x\" and \"y\" must be numbers from 0 to 1000.") }
+            guard let x = (args["x"] as? NSNumber)?.doubleValue, let y = (args["y"] as? NSNumber)?.doubleValue, 0...1000 ~= x, 0...1000 ~= y else {
+                throw ToolError("\"x\" and \"y\" must be numbers from 0 to 1000.")
+            }
             return .text(try locked { try ax.click(in: app, x: x / 1000, y: y / 1000) })
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }

@@ -31,7 +31,8 @@ final class Agent {
     static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "click_at"]
     /// Offered once a window turns out to say little about itself.
     static let clickSeen = Tool(
-        name: "click_seen", description: "Click something that only the picture of the window shows and that has no id. Describe it so that it cannot be mistaken, such as: the red round button at the top right.",
+        name: "click_seen",
+        description: "Click something that only the picture of the window shows and that has no id. Describe it so that it cannot be mistaken, such as: the red round button at the top right.",
         schema: ["type": "object", "properties": ["what": ["type": "string"]], "required": ["what"]])
 
     init(host: AgentHost, brain: Brain, finder: Finder? = nil) {
