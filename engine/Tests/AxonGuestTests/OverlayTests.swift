@@ -52,6 +52,17 @@ struct OverlayTests {
         try await cost("text field open")
         try await screen(["chord", "escape", "wait", "1000"])
     }
+    @Test func b2_opensAndClosesOftenAndThenRests() async throws {
+        let memory = "footprint -p Axon 2>/dev/null | grep -m1 -i footprint; true"
+        try await cost("before", seconds: 5)
+        print("MEMORY before:", try await g.sh(memory).trimmed)
+        async let toggles: Void = screen((0..<20).flatMap { _ in ["chord", "option+space", "wait", "450"] })
+        try await cost("opening and closing all the time", seconds: 8)
+        try await toggles
+        try await pause(3)
+        try await cost("after that", seconds: 5)
+        print("MEMORY after:", try await g.sh(memory).trimmed)
+    }
     @Test func c_typingGoesIntoTheFieldAndLeavesTheAppInFront() async throws {
         try await screen(["chord", "option+space", "wait", "900"] + shot("field.png") + ["keys", "hello axon", "wait", "300"] + shot("field-typed.png"))
         #expect(try await g.front() == "TextEdit")
