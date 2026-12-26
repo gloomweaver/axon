@@ -30,7 +30,7 @@ let peek: (NSWindow, PeekView) = {
     return (w, v)
 }()
 // The VM reads Alt as Command and Meta as Option.
-let names: [String: UInt32] = ["cmd": 0xFFE9, "option": 0xFFE7, "shift": 0xFFE1, "ctrl": 0xFFE3, "escape": 0xFF1B, "return": 0xFF0D, "space": 0x20]
+let names: [String: UInt32] = ["cmd": 0xFFE9, "option": 0xFFE7, "shift": 0xFFE1, "ctrl": 0xFFE3, "escape": 0xFF1B, "return": 0xFF0D, "space": 0x20, "delete": 0xFF08]
 var recorder: (process: Process, pipe: Pipe, timer: Timer)?
 func record(_ path: String) throws {
     let w = 1440, h = 900, p = Process(), pipe = Pipe()
