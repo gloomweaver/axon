@@ -44,6 +44,8 @@ final class ProgramRun: @unchecked Sendable {
           const points = (name, p) => { const n = at(...p.flatMap(o => o === null || o === undefined ? [NaN] : typeof o === "object" ? [o.x + (o.width ?? 0) / 2, o.y + (o.height ?? 0) / 2] : [o])); if (n.length < 2 || n.some(isNaN)) throw bad(`${name}(${p.map(o => typeof o === "object" ? big(o) : o).join(", ")}): a position is missing or not a number${p.some(o => o && typeof o === "object") ? ". Take the element itself from ui().elements, or what find() returned" : ""}`); return n; };
           const near = (d, i, c, t) => Math.abs(d[i] - c[0]) <= t && Math.abs(d[i + 1] - c[1]) <= t && Math.abs(d[i + 2] - c[2]) <= t;
           const whole = p => ({ x: p.x ?? 0, y: p.y ?? 0, width: p.width, height: p.height });
+          // Without this a wrong argument would look like a window with nothing in it.
+          const picture = (what, p) => { if (!(p?.width > 0 && p.height > 0 && p.data?.length === p.width * p.height * 4)) throw bad(`${what} needs what screen() returns, not only its data`); return p; };
           const api = {
             screen() { const r = ask("screen"); const data = unpack(r.data, r.width * r.height);
               return { width: r.width, height: r.height, data, at(x, y) { const i = (Math.round(y) * r.width + Math.round(x)) * 4; const c = [data[i], data[i + 1], data[i + 2]]; seen.push([x, y, ...c]); if (seen.length > 5) seen.shift(); return c; } }; },
@@ -63,7 +65,7 @@ final class ProgramRun: @unchecked Sendable {
             },
             // Connected pixels that are not background, each as its box, its number of pixels, and has(x, y).
             objects(p, { background, tolerance = 40, least = 50 } = {}) {
-              const { x: X, y: Y, width: w, height: h } = whole(p), d = p.data, id = new Int32Array(w * h), out = [], stack = new Int32Array(w * h);
+              const { x: X, y: Y, width: w, height: h } = whole(picture("objects(picture)", p)), d = p.data, id = new Int32Array(w * h), out = [], stack = new Int32Array(w * h);
               let back = background;
               if (back === undefined) { const n = new Map(); let best = 0; for (let i = 0; i < d.length; i += 4) { const k = (d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4, c = (n.get(k) ?? 0) + 1; n.set(k, c); if (c > best) { best = c; back = [d[i], d[i + 1], d[i + 2]]; } } }
               const empty = typeof back === "function" ? i => back(d[i], d[i + 1], d[i + 2]) : i => near(d, i, back, tolerance);
@@ -83,7 +85,7 @@ final class ProgramRun: @unchecked Sendable {
             },
             // Mean difference of color, 0 to 255, of two parts of pictures, which may differ in size. Only where a.has says so.
             compare(p, a, q, b, samples = 24) {
-              const P = whole(p), Q = whole(q); let sum = 0, n = 0;
+              const P = whole(picture("compare(pictureA, boxA, pictureB, boxB)", p)), Q = whole(picture("compare(pictureA, boxA, pictureB, boxB)", q)); for (const o of [a, b]) if (![o?.x, o?.y, o?.width, o?.height].every(Number.isFinite)) throw bad("compare(pictureA, boxA, pictureB, boxB): a box is {x, y, width, height} with numbers"); let sum = 0, n = 0;
               for (let v = 0; v < samples; v++) for (let u = 0; u < samples; u++) {
                 const x = a.x + (u + .5) * a.width / samples, y = a.y + (v + .5) * a.height / samples;
                 if (a.has && !a.has(x, y)) continue;

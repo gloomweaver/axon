@@ -70,6 +70,9 @@ struct ProgramTests {
             return [o.map(b => [b.x, b.y, b.width, b.height, b.size]), o[0].has(31, 6), o[0].has(3, 4), compare(p, o[0], p, o[0]), compare(p, o[0], p, o[1])];
             """)
         #expect(r.value == "[[[30,5,20,20,400],[2,3,10,10,100]],true,false,0,170]", "\(r)")
+        // An empty list would look like a window with nothing in it.
+        #expect(try await run("objects(new Uint8Array(400))").error?.contains("needs what screen() returns") == true)
+        #expect(try await run("const p = { width: 9, height: 9, data: new Uint8Array(324) }; compare(p, { x: 0 }, p, { x: 0 })").error?.contains("a box is") == true)
     }
     @Test func packedPicturesArriveUnchanged() async throws {
         let few: [UInt32] = (0..<600).map { _ in .random(in: 0...2) }, many: [UInt32] = (0..<300).map { _ in .random(in: 0 ... .max) }
