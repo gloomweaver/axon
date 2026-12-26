@@ -65,7 +65,7 @@ public struct Ollama: Brain {
         let name = ModelRecord.load().model(Config.visionModel, for: .seeing), asked = Date()
         let (m, _) = try await post(["model": name, "options": ["temperature": 0], "messages": [["role": "user", "content": question, "images": [image]] as JSON]])
         let seen = m["content"] as? String ?? ""
-        Trace.note(.model, "\(name), looking at a picture", seen, took: -asked.timeIntervalSinceNow)
+        Trace.note(.model, "\(name), looking at a picture", seen, took: -asked.timeIntervalSinceNow, picture: image)
         return seen
     }
 }

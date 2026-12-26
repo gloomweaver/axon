@@ -99,13 +99,17 @@ times. A request is written down when it ends. Recording is on until you switch 
 also not in memory, and switching it off during a request throws away what was recorded of it.
 
 - The records stay on this Mac in a SQLite database, `~/.axon/traces/requests.sqlite`. Other users cannot read it, but
-  programs you run can. It is left out of Time Machine. Records go after 14 days, or sooner above 200 MB. *Delete all* removes
+  programs you run can. It is left out of Time Machine. Records go after 14 days, or sooner above 1 GB, and the
+  page can change both. *Delete all* removes
   them at once. What is deleted is overwritten in the file.
 - What Axon types into a password field is taken out, and so is what looks like a password or a key. While a password manager is
   in the conversation, only the times and kinds of the steps are kept. Other text on the screen is recorded, so look through a
   request before you share it.
 - A spoken request is kept with the sound of your voice, so you can hear what you said next to what Axon understood. It is the
   same sound that Axon read the request from. When a password was in the request, or Axon typed one, the sound is not kept.
+- The pictures that a model got are kept too, and what a program watched becomes a short film. Axon takes no extra ones. None are
+  kept while a password field or a password manager is on the screen, nor for a request in which Axon typed a password. Pictures
+  can still show other private things.
 - Dictation and speech that was not meant for Axon are never recorded.
 
 The `axon` command uses the same choices. These environment variables count more than the window:
@@ -116,6 +120,8 @@ The `axon` command uses the same choices. These environment variables count more
 | `AXON_VISION_MODEL` | `qwen2.5vl:7b` | Looks at windows that describe nothing to screen readers |
 | `AXON_THINK` | `1` | `0` skips the reasoning before each step |
 | `AXON_TRACE` | `1` | `0` records no requests |
+| `AXON_TRACE_DAYS` | `14` | How long they are kept |
+| `AXON_TRACE_MB` | `1000` | How much space they may take |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
 

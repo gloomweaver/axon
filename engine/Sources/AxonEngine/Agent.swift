@@ -169,6 +169,7 @@ final class Agent {
         if let app, app.bundleID.has(Gates.passwordManagers) || app.name.has(Gates.passwordManagers) { passwords = history.count; Trace.cover() }
         elements = [:]
         for e in out.structured?["elements"] as? [JSON] ?? [] { elements[elementID(e["id"])] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") }
+        Trace.screen(hasPassword: elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
     }
     private static func app(_ s: JSON?) -> AppRef? { (s?["name"] as? String).map { AppRef(name: $0, bundleID: s?["bundle_id"] as? String ?? "") } }
 }
