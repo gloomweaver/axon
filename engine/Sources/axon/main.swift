@@ -52,25 +52,25 @@ func vm(_ command: String?, force: Bool, window: Bool, linux: Bool) async throws
 /// Shows how well the wake word hears the person. Nothing is stored.
 func listen() async throws {
     print("Starting...")
-    let ears = try ModelEars(), whisper = try await Whisper.start()
-    defer { whisper.stop() }
+    let ears = try ModelEars(), speech = try await Speech.start()
+    defer { Task { await speech.stop() } }
     print("Say \"Axon\" a few times, with a pause after each. Control-C ends this.\n\nlevel  voice  wake   heard as")
-    var speech: PCM = [], before: [PCM] = [], quiet = 0, loud = 0, voice: Float = 0, wake: Float = 0, silent = 0
+    var phrase: PCM = [], before: [PCM] = [], quiet = 0, loud = 0, voice: Float = 0, wake: Float = 0, silent = 0
     for try await c in Microphone().chunks() {
         let v = try ears.voice(c), w = try ears.wake(c), peak = c.map { abs(Int($0)) }.max() ?? 0
         silent = peak == 0 ? silent + 1 : 0
         if silent == 50 { print("The microphone gives only silence. Allow it for this terminal in System Settings, Privacy & Security, Microphone.") }
-        if speech.isEmpty, v <= 0.5 {
+        if phrase.isEmpty, v <= 0.5 {
             before = before.suffix(5) + [c]
             continue
         }
-        if speech.isEmpty { speech = before.flatMap { $0 } }
-        speech += c
+        if phrase.isEmpty { phrase = before.flatMap { $0 } }
+        phrase += c
         loud = max(loud, peak); voice = max(voice, v); wake = max(wake, w); quiet = v > 0.5 ? 0 : quiet + 1
-        guard quiet >= 9 || speech.count > 160_000 else { continue }
-        let text = try await whisper.transcribe(speech)
+        guard quiet >= 9 || phrase.count > 160_000 else { continue }
+        let text = try await speech.transcribe(phrase)
         print(String(format: "%4d%%  %4.2f   %4.2f   ", loud * 100 / 32768, voice, wake) + text)
-        speech = []; before = []; quiet = 0; loud = 0; voice = 0; wake = 0
+        phrase = []; before = []; quiet = 0; loud = 0; voice = 0; wake = 0
     }
 }
 

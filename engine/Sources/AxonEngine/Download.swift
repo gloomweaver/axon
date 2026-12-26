@@ -6,9 +6,13 @@ import Foundation
 final class Meter: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Int64 = 0
+    private let whole: Meter?, before: Int64
+    init() { whole = nil; before = 0 }
+    /// Counts one file of several, and passes the sum on.
+    init(after before: Int64, in whole: Meter) { self.whole = whole; self.before = before }
     var bytes: Int64 {
         get { lock.withLock { value } }
-        set { lock.withLock { value = newValue } }
+        set { lock.withLock { value = newValue }; whole?.bytes = before + newValue }
     }
 }
 

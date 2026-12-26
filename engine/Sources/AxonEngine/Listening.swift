@@ -179,24 +179,25 @@ public final class Whisper: @unchecked Sendable {
         let (data, _) = try await URLSession.shared.upload(for: r, from: body)
         let reply = try JSONSerialization.jsonObject(with: data) as? JSON
         guard let text = reply?["text"] as? String else { throw AxonError("whisper-server gave no text.") }
-        // Whisper marks non-speech as [BLANK_AUDIO], (music) and so on.
-        return (text.replacing(#"\[[^\]]*\]|\([^)]*\)"#, with: "").replacing(#"\s+"#, with: " ").trimmed, reply?["language"] as? String ?? "")
+        return (Self.words(text), reply?["language"] as? String ?? "")
     }
+    /// Whisper marks non-speech as [BLANK_AUDIO], (music) and so on.
+    static func words(_ text: String) -> String { text.replacing(#"\[[^\]]*\]|\([^)]*\)"#, with: "").replacing(#"\s+"#, with: " ").trimmed }
     public func stop() { helper.stop() }
 }
 
 extension Engine {
     /// Connects a source of audio, normally the microphone, to the engine. Runs until the audio ends.
     public func listen<S: AsyncSequence>(to source: S, chime: Bool = true, transcribe: (@Sendable (PCM) async throws -> String)? = nil) async throws where S.Element == PCM {
-        let whisper = transcribe == nil ? try await Whisper.start() : nil
-        defer { whisper?.stop(); hearing = nil }
+        let speech = transcribe == nil ? try await Speech.start() : nil
+        defer { if let speech { Task { await speech.stop() } }; hearing = nil }
         let listener = Listener(
             ears: try ModelEars(), onState: { s in Task { @MainActor [weak self] in self?.hearing = s } },
             onWake: { if chime { Task { @MainActor in NSSound(named: "Tink")?.play() } } },
             onText: { t, named in
                 Task { @MainActor [weak self] in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
             },
-            transcribe: transcribe ?? { try await whisper!.transcribe($0) })
+            transcribe: transcribe ?? { try await speech!.transcribe($0) })
         onPanic = { Task { await listener.sleep() } }
         onDictate = { Task { await listener.toggleDictation() } }
         for try await chunk in source {
