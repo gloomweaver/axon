@@ -7,7 +7,7 @@ import Testing
 
 /// A window of 40 x 20 points that is black until something is clicked or dragged.
 private final class Canvas: ToolClient {
-    var calls: [String] = [], label = "", front = "Paint", done = false, later: String?
+    var calls: [String] = [], label = "", front = "Paint", done = false, later: String?, login = false
     func listTools() async throws -> [Tool] { ["get_ui_tree", "pixels", "mouse", "hotkey", "type"].map { Tool(name: $0, description: "", schema: [:]) } }
     func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
         let app: JSON = ["name": front, "bundle_id": ""]
@@ -15,7 +15,7 @@ private final class Canvas: ToolClient {
         case "pixels": return ToolOutput("", structured: ["width": 40, "height": 20], images: [Data(repeating: done ? 255 : 0, count: 3200).base64EncodedString()])
         case "frontmost_app": return ToolOutput(front, structured: app)
         case "get_ui_tree":
-            return ToolOutput(done ? later ?? "canvas" : "canvas", structured: ["app": app, "texts": ["canvas"], "window": [100.0, 50.0, 40.0, 20.0], "elements": [["id": 1, "role": "Button", "label": "Go", "frame": [110, 60, 5, 5]] as JSON]])
+            return ToolOutput((done ? later ?? "canvas" : "canvas") + (login ? "\n[9] SecureTextField \"Password\"" : ""), structured: ["app": app, "texts": ["canvas"], "window": [100.0, 50.0, 40.0, 20.0], "elements": [["id": 1, "role": "Button", "label": "Go", "frame": [110, 60, 5, 5]] as JSON] + (login ? [["id": 9, "role": "SecureTextField", "label": "Password", "frame": [110, 65, 5, 5]] as JSON] : [])])
         case "mouse" where args["probe"] != nil: return ToolOutput("ok", structured: ["elements": [["role": "Button", "label": label]]])
         default: calls.append("\(name) \(json(args))"); done = done || args["text"] as? String != "by hand"; return ToolOutput("ok")
         }
@@ -352,5 +352,25 @@ struct ProgramTests {
         p.watch(["fps": 60, "area": [0.0, 0.0, 50.0, 40.0]])
         for t in [1.0, 2.0, 3.0] { p.frame(["age_ms": 4.0, "skipped": 1, "time": t]); p.act(at: t + t / 100) }
         #expect(p.report == "watch(): 50 x 40 pixels, 60 frames a second asked for, 3 changed pictures received, 3 skipped because the program was busy, each 4 ms old on arrival. From a change on the screen to the program's action: 20 ms in the middle, 30 ms at most.", "\(p.report ?? "")")
+    }
+
+    @Test func theRecordHasTheProgramsAndNoPassword() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("axon-traces-\(UUID().uuidString)"), traces = TraceStore(folder, isOn: { true })
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func record(_ replies: [String], _ login: Bool) async throws -> Trace {
+            let (p, canvas, _) = rig(replies)
+            canvas.login = login
+            _ = try await Trace.record("go", spoken: false, in: traces) { try await p.solve("draw \(login)").text }
+            await traces.flush()
+            return try #require(try traces.list().first.flatMap { try traces.load($0.id) })
+        }
+        let t = try await record(["```js\nboom()\n```", "```js\nscreen(); log('hello'); type('by hand'); const b = ui().elements[0]; click(b.x, b.y)\n```"], false)
+        #expect(t.steps.filter { $0.kind == .code }.map(\.title) == ["Program 1", "Program 2"])
+        #expect(t.steps.contains { $0.kind == .error && $0.text.contains("boom") })
+        #expect(t.steps.contains { $0.title == "The program ended" && $0.text.contains("hello") && $0.text.contains("by hand") && $0.text.contains("click(10, 10)") })
+        #expect(t.steps.contains { $0.title == "What the program watched" } && t.media.values.contains { $0.kind == .film })
+        // Where the window has a field for a password, what a program types may be one.
+        let s = try await record(["```js\nscreen(); type('by hand'); const b = ui().elements[0]; click(b.x, b.y)\n```"], true)
+        #expect(!s.plain.contains("by hand") && s.plain.contains("click(10, 10)") && s.media.isEmpty, "\(s.plain)")
     }
 }
