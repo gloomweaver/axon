@@ -6,7 +6,9 @@ public struct AppRef: Equatable {
 }
 public struct Element: Equatable {
     public var role: String, label: String
-    public init(role: String, label: String) { self.role = role; self.label = label }
+    /// What the row of the table says that it is in, so that the person can tell one "Delete" from another.
+    public var row: String
+    public init(role: String, label: String, row: String = "") { self.role = role; self.label = label; self.row = row }
 }
 public struct Action {
     public var mode: Mode, tool: String, args: JSON
@@ -47,7 +49,7 @@ public enum Gates {
         guard let app = a.app else { return "Use \(a.tool) without knowing which app it lands in" }
         let keys = "\(a.args["keys"] ?? "")"
         let what = a.tool == "hotkey" ? "Press \(keys)" : a.tool == "type" ? "Type" : "Click"
-        let place = a.element.map { "\($0.role) \"\($0.label)\" in \(app.name)" } ?? app.name
+        let place = a.element.map { "\($0.role) \"\($0.label)\"\($0.row.isEmpty || $0.row == $0.label ? "" : " in the row \"\($0.row.prefix(100))\"") in \(app.name)" } ?? app.name
         if isSensitive(app) { return "\(what): \(place)" }
         if a.element?.role == "SecureTextField" { return "Type into a password field in \(app.name)" }
         if a.tool == "click", let e = a.element, e.label.isEmpty || e.label.has(riskyLabel) { return "\(what) \(place)" }

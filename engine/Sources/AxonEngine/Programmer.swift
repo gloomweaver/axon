@@ -301,7 +301,7 @@ struct Programmer {
         case "ui":
             let t = try ok(try await call("get_ui_tree", ["app_name": app.name, "whole": true])), w = t.structured?["window"] as? [Double] ?? [0, 0, 0, 0]
             let all = Self.controls(t)
-            for e in all { if let id = e["id"] as? Int { named[id] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") } }
+            for e in all { if let id = e["id"] as? Int { named[id] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "", row: e["row"] as? String ?? "") } }
             return ["text": t.text, "texts": t.structured?["texts"] ?? [], "elements": all, "width": w[2], "height": w[3]]
         case "watch":
             let s = try ok(try await call("watch", args.merging(["app_name": app.name]) { a, _ in a })).structured

@@ -296,6 +296,7 @@ final class Agent {
         app = Self.app(out.structured?["app"] as? JSON)
         elements = [:]
         for e in out.structured?["elements"] as? [JSON] ?? [] { elements[elementID(e["id"])] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") }
+        for e in Programmer.controls(out) { elements[elementID(e["id"])]?.row = e["row"] as? String ?? "" }
     }
     private static func app(_ s: JSON?) -> AppRef? { (s?["name"] as? String).map { AppRef(name: $0, bundleID: s?["bundle_id"] as? String ?? "") } }
 }
