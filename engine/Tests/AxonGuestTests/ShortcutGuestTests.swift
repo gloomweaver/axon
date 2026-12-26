@@ -52,6 +52,21 @@ struct ShortcutGuestTests {
             try await until("\(kind) results", seconds: 20) { try await g.tree("Safari").text.has("WebArea \"[^\"]*\(query)") }
         }
     }
+    @Test func showsAVideoAndAWindowInFullScreen() async throws {
+        let online = await Online()
+        for _ in 0..<3 {
+            let start = Date(), out = try ok(try await online.open(["kind": "video", "query": "calm sea", "full_screen": true, "only_wish": true], on: g.client))
+            print("ONLINE \(String(format: "%.2f s", -start.timeIntervalSinceNow)) full screen: \(out.text)")
+            #expect(out.structured?["answer"] as? String == "The video is playing in full screen.")
+            #expect(try await g.tree("Safari").text.has("(?i)button \"exit full screen"))
+            #expect(try await say("exit full screen") == "The video is no longer in full screen.")
+        }
+        #expect(try await say("make it full screen") == "The video is in full screen.")
+        #expect(try await say("exit full screen") == "The video is no longer in full screen.")
+        try await g.sh("pkill -x Safari; echo hello > /tmp/a.txt; open -a TextEdit /tmp/a.txt; sleep 2")
+        #expect(try await say("full screen") == "TextEdit is in full screen.")
+        #expect(try await say("exit full screen") == "TextEdit is no longer in full screen.")
+    }
     @Test func changesTheVolume() async throws {
         #expect(try await say("set the volume to 40") == "The volume is at 40%.")
         #expect(try await volume().contains("output volume:40"))

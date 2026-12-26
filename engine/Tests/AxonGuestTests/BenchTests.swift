@@ -1,6 +1,7 @@
 // Compares models and settings on a fixed set of spoken tasks, in a VM of its own.
 // "+think" after a model name lets it think before every step.
 //   AXON_BENCH=tasks.json AXON_BENCH_MODELS="qwen3:8b+think,qwen3.5:9b" ./test.sh engine --filter BenchTests
+// loose.json has requests worded the way people talk. Those whose ids start with "apart" were not used to tune the prompt.
 // AXON_BENCH_RUNS sets the repeats, AXON_BENCH_ONLY picks task ids, and AXON_BENCH_OUT collects one JSON line per run.
 import Foundation
 import Testing
@@ -12,7 +13,7 @@ private func names(_ name: String) -> [String] { (setting(name) ?? "").split(sep
 
 private struct Task: Decodable {
     struct Check: Decodable { var front: String?, tree: String?, shell: String?, match: String?, answer: String? }
-    var id: String, say: String, before: String?, fresh: [String]?, testapp: Bool?, check: [Check]
+    var id: String, say: String, before: String?, prior: String?, fresh: [String]?, testapp: Bool?, check: [Check]
 }
 private struct TaskSet: Decodable { var tasks: [Task] }
 
@@ -44,10 +45,11 @@ struct BenchTests {
         try await prepare(t, g)
         let e = Engine(mode: .vmMacOS, sandbox: g.box, brain: brain) { _, _ in try await g.open() }
         _ = try await e.target() // so is connecting
+        if let p = t.prior { _ = try? await e.run(p) } // what was asked just before, which is not measured
         let start = Date()
         var first: Double?, steps: [String] = []
         e.onLog = {
-            steps.append($0)
+            steps.append(String(format: "%.1f ", -start.timeIntervalSinceNow) + $0)
             if first == nil, Self.acts.contains(String($0.prefix { $0 != " " })) { first = -start.timeIntervalSinceNow }
         }
         let limit = _Concurrency.Task {

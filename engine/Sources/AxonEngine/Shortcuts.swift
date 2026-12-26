@@ -7,6 +7,7 @@ extension Shortcut {
     static func call(for task: String) -> ToolCall? {
         if let page = pageToOpen(task) ?? search(task) { return ToolCall("open_app", page) }
         if let app = appToOpen(task) ?? appToSwitchTo(task) { return ToolCall("open_app", ["name": fullNames[app.lowercased()] ?? app]) }
+        if let on = fullScreen(task) { return ToolCall("full_screen", ["on": on]) }
         return sound(task).map { ToolCall("sound", $0) }
     }
 
@@ -78,6 +79,13 @@ extension Shortcut {
     static func isName(_ s: String) -> Bool {
         s.split(separator: " ").count <= 4
             && !s.has(#"(?i)(^| )(and|then|in|on|with|a|an|my|new|it|this|that|these|those|them|one|next|previous|last|other|tab|window|mode|и|затем|в|на|это|этот|эту|его|её|их)( |$)"#)
+    }
+
+    static func fullScreen(_ task: String) -> Bool? {
+        let what = "(?:it|this|(?:the |this )?(?:video|movie|window|player))", full = "full[ -]?screen"
+        if ask(task, "(?:exit|leave|close|turn off|stop) \(full)(?: mode)?|(?:выйди из|закрой) полноэкранн\\p{L}+(?: режима?)?") != nil { return false }
+        let on = "(?:make \(what)|put \(what) (?:in|on|into)|show \(what) (?:in|on)|go|turn on|open \(what) in)? ?\(full)(?: mode)?"
+        return ask(task, on + #"|(?:(?:сделай|открой|разверни|включи) )?(?:видео |это )?(?:на|во) весь экран"#) != nil ? true : nil
     }
 
     // MARK: Sound

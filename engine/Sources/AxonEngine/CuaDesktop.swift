@@ -104,7 +104,8 @@ public final class CuaDesktop: ToolClient {
         return r
     }
     public func listTools() async throws -> [Tool] {
-        let names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "run_shell", "frontmost_app"]
+        var names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "run_shell", "frontmost_app"]
+        if display != nil { names.insert("sound") }
         return try await own.listTools().filter { names.contains($0.name) }.map { t in
             if t.name == "open_app" { return Tool(name: t.name, description: "Open an app by name.", schema: ["type": "object", "properties": ["name": ["type": "string"]], "required": ["name"]]) }
             // Key presses without an element would need the real keyboard focus.

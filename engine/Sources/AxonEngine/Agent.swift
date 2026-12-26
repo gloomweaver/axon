@@ -26,7 +26,7 @@ final class Agent {
     private let brain: Brain
     private let maxSteps = 30
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "sound"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 
@@ -107,13 +107,16 @@ final class Agent {
         return "I stopped after \(maxSteps) steps without finishing."
     }
 
+    private func use(_ c: ToolCall) async throws -> ToolOutput {
+        host.ownTools().contains { $0.name == c.name } ? try await host.callOwn(c.name, c.args) : try await host.target().call(c.name, c.args)
+    }
     /// Runs one tool without asking the model. Returns nil when that fails, for example because there is no such app, so that the model can work out what was meant.
     private func direct(_ call: ToolCall, _ task: String) async throws -> String? {
         host.phase = .acting
         // "Open a waterfall video" also looks like the name of an app, so do not say that one opens before it did.
         let guess = call.name == "open_app" && call.args["url"] == nil, line = "\(call.name) \(json(call.args))"
         if !guess { host.log(line) }
-        guard let out = try? await host.target().call(call.name, call.args), !out.isError else { try Task.checkCancellation(); return nil }
+        guard let out = try? await use(call), !out.isError else { try Task.checkCancellation(); return nil }
         if guess { host.log(line) }
         history.append(Message(role: "user", content: task))
         // The model would try to call a tool it sees here, so one it does not have is left out.
@@ -161,7 +164,7 @@ final class Agent {
 
     /// Small models rarely check their work, so every action comes back with the screen it led to.
     private func after(_ name: String, _ out: ToolOutput) async throws -> String? {
-        guard !out.isError, ["click", "type", "hotkey", "open_app", "find_online"].contains(name) else { return nil }
+        guard !out.isError, ["click", "type", "hotkey", "open_app", "find_online", "full_screen"].contains(name) else { return nil }
         try await Task.sleep(for: .milliseconds(350))
         // A click stays in its app. Opening an app or pressing keys can change which one is in front.
         let stay = name == "click" || name == "type" ? app?.name : nil
