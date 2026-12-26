@@ -27,6 +27,25 @@ public enum Gates {
     static let riskyLabel =
         #"(?i)\b(send|reply|post|publish|submit|share|tweet|pay|buy|purchase|order|checkout|check out|transfer|withdraw|confirm|approve|authori[sz]e|delete|erase|remove|empty|install|sign|unsubscribe)\b"#
 
+    /// What a popup may want a yes for. The words in a line mean the same thing, so a request with one of them asked for it.
+    private static let offers = [
+        "install|download|установ|скача", "updat|upgrad|обнов", "restart|reboot|перезагр|перезапу", "allow|enabl|turn on|разреш|включ", "subscrib|sign up|подпи[сш]", "accept|agree|приня|прими|соглас",
+    ]
+    private static let declines = #"(?i)^(?:cancel|no|no,? thanks|skip|close|dismiss|decline|reject|deny|отмен\w*|нет|пропустить|закрыть|отклонить)\b|\b(?:later|not|don['’]?t|never|позже|не)\b"#
+
+    /// The button that says yes to an offer nobody asked for, such as Install next to Later. Nil when the action does not press one.
+    static func unasked(_ a: Action, _ request: String, on screen: [Element]) -> String? {
+        let buttons = screen.filter { $0.role == "Button" }
+        guard buttons.contains(where: { $0.label.has(declines) }) else { return nil }
+        func isUnasked(_ e: Element) -> Bool {
+            e.role == "Button" && !e.label.has(declines) && offers.contains { let words = "(?i)\\b(?:\($0))"; return e.label.has(words) && !request.has(words) }
+        }
+        if a.tool == "click" { return a.element.flatMap { isUnasked($0) ? $0.label : nil } }
+        // Return presses the main button, unless the cursor can be in a text field.
+        guard a.tool == "hotkey", "\(a.args["keys"] ?? "")".trimmed.has("(?i)^(return|enter|space)$"), !screen.contains(where: { $0.role.has("Text(Field|Area)|SearchField|ComboBox") }) else { return nil }
+        return buttons.first(where: isUnasked)?.label
+    }
+
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {
         if a.tool == "set_target" {

@@ -48,3 +48,17 @@ private func allowed(_ tool: String = "click", _ args: JSON = [:], mode: Mode = 
     #expect(!allowed("type", ["text": "hi", "enter": true], app: slack, e: field))
     #expect(!allowed("type", ["text": "hi", "enter": "true"], app: slack, e: field))
 }
+@Test(arguments: [
+    ("press Increment", "Install", "Later", true), ("открой заметки", "Установить", "Не сейчас", true), ("read the page", "Accept all", "Reject", true), ("open Notes", "Allow", "Don’t Allow", true),
+    // The request asked for it, it says no itself, it is an ordinary button, or there is nothing to choose.
+    ("install the update", "Install", "Later", false), ("Обнови приложение", "Обновить", "Позже", false), ("open Notes", "Don’t Allow", "Allow", false), ("save it", "Save", "Cancel", false), ("open Notes", "Install", "Help", false),
+])
+func seesWhatNobodyAskedFor(_ request: String, _ yes: String, _ no: String, _ unasked: Bool) {
+    let screen = [yes, no].map { Element(role: "Button", label: $0) }
+    func label(_ tool: String, _ args: JSON = [:], _ more: [Element] = []) -> String? { Gates.unasked(Action(mode: .vmMacOS, tool: tool, args: args, element: tool == "click" ? screen[0] : nil), request, on: screen + more) }
+    #expect(label("click") == (unasked ? yes : nil))
+    #expect(label("hotkey", ["keys": "cmd+c"]) == nil)
+    // Return in a window with a text field usually belongs to the field.
+    #expect(label("hotkey", ["keys": "return"], [Element(role: "TextField", label: "Search")]) == nil)
+    if unasked { #expect(label("hotkey", ["keys": "Return"]) == yes) }
+}

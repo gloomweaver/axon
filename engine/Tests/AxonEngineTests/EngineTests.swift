@@ -20,7 +20,7 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false, counts = false, shows = ""
+    var calls: [String] = [], closed = false, empty = false, counts = false, shows = "", buttons = ["Send", "Bold"]
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
@@ -33,7 +33,7 @@ final class FakeTarget: ToolClient {
         case "get_ui_tree":
             return ToolOutput(
                 "[1] Button \"Send\"" + (counts ? " \(calls.count)" : "") + shows,
-                structured: ["app": app, "elements": [["id": 1, "role": "Button", "label": "Send"], ["id": 2, "role": "Button", "label": "Bold"]] as [JSON], "empty": empty])
+                structured: ["app": app, "elements": buttons.enumerated().map { ["id": $0 + 1, "role": "Button", "label": $1] as JSON }, "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
         case "open_app": return args["name"] as? String == "Safari" ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
@@ -74,6 +74,17 @@ struct EngineTests {
         #expect(try await r.engine.run("go") == "done")
         #expect(asked == ["Click Button \"Send\" in Notes"])
         #expect(r.target.calls == ["get_ui_tree {}", "click {\"id\":2}", "get_ui_tree {\"app_name\":\"Notes\"}"])
+    }
+    @Test func asksBeforeItAgreesToAnOfferThatNobodyAskedFor() async throws {
+        let press = Step.call("click", ["id": 1]), r = rig([.call("get_ui_tree", [:]), press, press], .vmMacOS)
+        r.target.buttons = ["Install", "Later"]
+        var asked: [String] = []
+        r.engine.ask = {
+            asked.append($0); return false
+        }
+        #expect(try await r.engine.run("write a note") == "done")
+        #expect(asked == [#"Press "Install" in Notes, which you did not ask for"#] && r.target.calls == ["get_ui_tree {}"])
+        #expect(r.brain.seen[2].last!.content.contains("such as with Later"))
     }
     @Test func opensAnAppWithoutTheModel() async throws {
         let r = rig([.say("model")])

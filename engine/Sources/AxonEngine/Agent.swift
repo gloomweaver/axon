@@ -25,6 +25,8 @@ final class Agent {
     private unowned let host: AgentHost
     private let brain: Brain
     private let maxSteps = 30
+    /// The request, and the buttons it did not ask for that the model tried to press.
+    private var task = "", tried: Set<String> = []
     /// Tools for the engine, not for the model.
     static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window"]
 
@@ -52,6 +54,7 @@ final class Agent {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let args = Shortcut.pageToOpen(task) ?? Shortcut.appToOpen(task).map({ ["name": $0] }), let answer = try await open(args, task) { return answer }
         history.append(Message(role: "user", content: task))
+        self.task = task; tried = []
         var results: [String: Int] = [:], silent = 0, doubted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
@@ -170,7 +173,17 @@ final class Agent {
         var lands = app
         if name == "hotkey" || name == "type" && args["id"] == nil { lands = Self.app(try await target.call("frontmost_app", [:]).structured) }
 
-        if let q = Gates.question(Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])), try await !host.confirm(q) {
+        let action = Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])
+        var question = Gates.question(action)
+        if let label = Gates.unasked(action, task, on: Array(elements.values)) {
+            if tried.insert(label).inserted {
+                return ToolOutput(
+                    "Not pressed: the request does not ask for \"\(label)\". Close this without agreeing to anything, such as with Later, Not Now or Cancel, and go on. Only if the request cannot be done without it, do this again. The user is asked then.",
+                    isError: true)
+            }
+            question = question ?? "Press \"\(label)\" in \(lands?.name ?? "this window"), which you did not ask for"
+        }
+        if let question, try await !host.confirm(question) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }
         try Task.checkCancellation()
