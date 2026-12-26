@@ -13,6 +13,7 @@ struct ShortcutTests {
         ("search Google in Firefox for best restaurants in Paris", "Firefox", google + "best%20restaurants%20in%20Paris"),
         ("go to youtube.com in Safari and search for cats", "Safari", youtube + "cats"), ("Open YouTube and search for cats.", nil, youtube + "cats"),
         ("look for swift actors on GitHub", nil, "https://github.com/search?q=swift%20actors"),
+        ("Open en.wikipedia.org in Safari and search for Ada Lovelace.", "Safari", "https://en.wikipedia.org/w/index.php?search=Ada%20Lovelace"),
         ("search Wikipedia for Alan Turing", nil, "https://en.wikipedia.org/w/index.php?search=Alan%20Turing"),
         ("Найди на ютубе лофи", nil, youtube + "%D0%BB%D0%BE%D1%84%D0%B8"), ("найди котиков в гугле в сафари", "Safari", google + "%D0%BA%D0%BE%D1%82%D0%B8%D0%BA%D0%BE%D0%B2"),
     ]

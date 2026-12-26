@@ -11,7 +11,7 @@ final class Online {
     nonisolated static let tool = Tool(
         name: "find_online",
         description:
-            "Find something for the user on the web: a video, music, pictures, a place on a map, the weather, news, a product or any other information. Use it when the user wants a thing and names no app, site or file, or only a browser or YouTube. One call does everything: it opens the browser and the right site, searches, and starts the video or music. So never open the browser or YouTube first. The same video or music again gives another one.",
+            "Find something for the user on the web: a video, music, pictures, a place on a map, the weather, news, a product or any other information. Use it when the user wants a thing and names no app, site or file, or only a browser or YouTube. One call does everything: it opens the browser and the right site, searches, and starts the video or music. So never open the browser or YouTube first. The same video or music again gives another one. Never use it when the user names another site, such as example.com or Wikipedia: open that site.",
         schema: [
             "type": "object",
             "properties": [

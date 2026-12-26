@@ -110,6 +110,12 @@ struct EngineTests {
         #expect(try await r.engine.run("Open youtube.com in Safari") == "Safari is open and in front.")
         #expect(r.brain.seen.isEmpty && r.target.calls == [#"open_app {"name":"Safari","url":"youtube.com"}"#])
     }
+    @Test func goesOnWhenTheModelDoesNotSayThatAllIsDone() async throws {
+        let r = rig([.call("find_online", ["kind": "pictures", "query": "red pandas"]), .call("open_app", ["name": "Safari"]), .say("Done.")])
+        r.engine.ask = neverAsk
+        #expect(try await r.engine.run("Show me red pandas and then bring Safari to the front") == "Done.")
+        #expect(r.target.calls.contains(#"open_app {"name":"Safari"}"#))
+    }
     @Test func looksOnTheWebWhenNoAppHasThatName() async throws {
         let r = rig([.call("find_online", ["kind": "pictures", "query": "red pandas", "only_wish": false]), .say("Here they are.")])
         var steps: [String] = []
