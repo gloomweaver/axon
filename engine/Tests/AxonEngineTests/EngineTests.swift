@@ -24,7 +24,7 @@ final class FakeTarget: ToolClient {
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app"].map {
-            Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : [:])
+            Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : $0 == "open_app" ? ["required": ["name"]] : [:])
         }
     }
     func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
@@ -82,6 +82,12 @@ struct EngineTests {
         // The model still learns what happened, for a follow-up such as "close it".
         #expect(try await r.engine.run("close it") == "model")
         #expect(r.brain.seen[0].contains { $0.content == "Safari is open and in front." })
+    }
+    @Test(arguments: [("Open a.com in Safari and take the test", #"{"name":"Safari","url":"a.com"}"#), ("Take the test on a.com", #"{"url":"a.com"}"#)])
+    func aWebPageWithoutABrowserOpensInTheOneOfTheRequest(_ task: String, _ args: String) async throws {
+        let r = rig([.call("open_app", ["url": "a.com"]), .say("done")])
+        _ = try await r.engine.run(task)
+        #expect(r.target.calls.first == "open_app \(args)")
     }
     @Test func asksTheModelWhenThereIsNoSuchApp() async throws {
         let r = rig([.say("model")])

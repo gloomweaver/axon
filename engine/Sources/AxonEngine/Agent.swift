@@ -163,7 +163,13 @@ final class Agent {
     private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
         guard let tool = tools.first(where: { $0.name == name }) else { return ToolOutput("There is no tool named \(name).", isError: true) }
         // Checked before asking, so a question never shows an incomplete action.
-        let missing = (tool.schema["required"] as? [String] ?? []).filter { args[$0] == nil }
+        var missing = (tool.schema["required"] as? [String] ?? []).filter { args[$0] == nil }
+        // Small models leave out the browser of a web page. It is the one in the request, or the default one.
+        var args = args
+        if name == "open_app", missing == ["name"], args["url"] is String {
+            args["name"] = history.last { $0.role == "user" }.flatMap { Shortcut.browser(in: $0.content) }
+            missing = []
+        }
         if !missing.isEmpty { return ToolOutput("\(name) needs: \(missing.joined(separator: ", ")).", isError: true) }
         let target = try await host.target()
         // A hotkey goes wherever the keyboard focus is, not to the app read last.
