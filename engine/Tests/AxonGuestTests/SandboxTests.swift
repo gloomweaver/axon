@@ -151,6 +151,49 @@ struct SandboxTests {
         #expect(try await boxes(true).last?["value"] as? String == "on")
         try await g.sh("pkill -f serve.pl; pkill -x Safari; true")
     }
+    @Test func aProgramMeasuresAndDragsInsideOneWindow() async throws {
+        try await g.launch("--canvas")
+        try await pause(1) // a new window grows into place
+        let code = """
+            const s = screen(), blue = (x, y) => { const i = (y * s.width + x) * 4; return s.data[i + 2] > 200 && s.data[i] < 80; };
+            let top = 0; while (!blue(10, top)) top++;
+            drag(10, top + 5, s.width - 10, s.height - 10); click(30, top + 20);
+            let refused; try { click(s.width + 5, 50); } catch (e) { refused = String(e); }
+            return { top, height: s.height, width: s.width, refused };
+            """
+        let r = try await ProgramRun.run(code, goal: "") { name, args in
+            let o = try ok(try await g.call(name == "screen" ? "pixels" : name, args.merging(["app_name": "axon-testapp"]) { $1 }))
+            return (o.structured ?? [:]).merging(["data": ProgramRun.packed(o.images.first)]) { $1 }
+        }
+        let v = try #require(try JSONSerialization.jsonObject(with: Data(r.value.utf8)) as? JSON, "\(r)")
+        let top = v["top"] as! Int, w = v["width"] as! Int, h = v["height"] as! Int
+        #expect(top > 10 && w == 460, "\(r.value)")
+        #expect((v["refused"] as? String)?.contains("outside the window") == true)
+        #expect(try await g.events().suffix(4) == ["down 10 \(top + 5)", "up \(w - 10) \(h - 10)", "down 30 \(top + 20)", "up 30 \(top + 20)"])
+    }
+    /// A program reacts at once, with single pictures and with each kind of stream.
+    @Test func aProgramReactsToAStream() async throws {
+        var middle: [String: Int] = [:]
+        for (name, look) in [
+            ("pictures", "const first = screen(), next = () => screen();"), ("whole window", "const w = watch({ fps: 60 }), first = w.first, next = () => w.next();"),
+            ("small area", "const w = watch({ fps: 60, area: { x: 200, y: 150, width: 60, height: 60 } }), first = w.first, next = () => w.next();"),
+            ("only changes", "const w = watch({ fps: 60, area: [200, 150, 60, 60], form: 'changes' }), first = w.first, next = () => w.next();"),
+        ] {
+            try await g.launch("--flash")
+            try await pause(1)
+            let code = "\(look) let hits = 0, f = first; while (hits < 10) { if (f) { const [r, g] = f.at(230, 180); if (g > 150 && r < 120) { click(230, 180); hits++; sleep(150); } } f = next(); }"
+            let r = try await ProgramRun.run(code, goal: "", limits: .init(seconds: 40)) { name, args in
+                let o = try ok(try await g.call(name == "screen" ? "pixels" : name, args.merging(["app_name": "axon-testapp"]) { $1 }))
+                return (o.structured ?? [:]).merging(o.images.first.map { ["data": name == "screen" ? ProgramRun.packed($0) : $0] } ?? [:]) { $1 }
+            }
+            _ = try await g.call("watch", ["app_name": "axon-testapp", "fps": 0])
+            let ms = try await g.events().filter { $0.hasPrefix("flash") }.compactMap { Int($0.dropFirst(6)) }.sorted()
+            print("REACT \(name): \(ms) ms \(r.error ?? "")")
+            #expect(ms.count >= 10, "\(name): \(r)")
+            if !ms.isEmpty { middle[name] = ms[ms.count / 2] }
+        }
+        #expect(middle.values.allSatisfy { $0 < 200 }, "\(middle)")
+    }
     @Test func typesIntoTextEdit() async throws {
         try await g.fresh("TextEdit", "com.apple.TextEdit")
         _ = try ok(try await g.call("open_app", ["name": "TextEdit"]))
