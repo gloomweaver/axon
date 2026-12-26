@@ -35,6 +35,23 @@ struct ShortcutGuestTests {
         _ = try await say("switch to Safari")
         #expect(try await g.front() == "Safari")
     }
+    @Test func findsThingsOnTheWeb() async throws {
+        let online = await Online()
+        func find(_ kind: String, _ query: String) async throws -> String {
+            let start = Date(), out = try ok(try await online.open(["kind": kind, "query": query], on: g.client))
+            print("ONLINE \(String(format: "%.2f s", -start.timeIntervalSinceNow)) \(kind): \(out.text)")
+            return out.text
+        }
+        let first = try await find("video", "tall waterfall"), another = try await find("video", "tall waterfall")
+        #expect(first.hasSuffix("It is playing.") && another.hasSuffix("It is playing.") && first != another)
+        #expect(try await find("music", "спокойный джаз").hasSuffix("It is playing."))
+        try await g.sh("pkill -x Safari; sleep 1; true")
+        for (kind, query) in [("weather", "Lisbon"), ("map", "coffee in Lisbon"), ("pictures", "red panda"), ("news", "space telescope"), ("product", "desk lamp"), ("other", "highest mountain")] {
+            _ = try await find(kind, query)
+            // The title has the words that were looked for once the page is there. A check for robots has only the address.
+            try await until("\(kind) results", seconds: 20) { try await g.tree("Safari").text.has("WebArea \"[^\"]*\(query)") }
+        }
+    }
     @Test func changesTheVolume() async throws {
         #expect(try await say("set the volume to 40") == "The volume is at 40%.")
         #expect(try await volume().contains("output volume:40"))
@@ -46,6 +63,7 @@ struct ShortcutGuestTests {
         #expect(try await volume().contains("output muted:false"))
     }
     @Test func pausesAndPlaysAVideo() async throws {
+        try await g.sh("pkill -x Safari; sleep 2; true")
         // With nothing to play, the play key would open Music.
         for said in ["pause", "play", "turn it down"] { #expect(try await say(said) == "Error: asked the model") }
         #expect(try await g.sh("pgrep -x Music; true").trimmed.isEmpty)
