@@ -14,6 +14,22 @@ final class Canvas: NSView {
         ("CANVAS 42" as NSString).draw(at: NSPoint(x: 40, y: 60), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 48), .foregroundColor: NSColor.white])
     }
     override func isAccessibilityElement() -> Bool { false }
+    private func note(_ what: String, _ e: NSEvent) { let p = e.locationInWindow; record("\(what) \(Int(p.x.rounded())) \(Int((window!.frame.height - p.y).rounded()))") }
+    override func mouseDown(with e: NSEvent) { note("down", e) }
+    override func mouseUp(with e: NSEvent) { note("up", e) }
+}
+/// Turns green after a random time, and records how many ms later it was clicked.
+final class Flash: NSView {
+    var green: Date?
+    override func draw(_ r: NSRect) {
+        (green == nil ? NSColor.systemRed : .systemGreen).setFill(); bounds.fill()
+    }
+    override func viewDidMoveToWindow() { again() }
+    func again() { DispatchQueue.main.asyncAfter(deadline: .now() + .random(in: 0.4...0.9)) { [self] in green = Date(); needsDisplay = true } }
+    override func mouseDown(with e: NSEvent) {
+        guard let g = green else { return record("too soon") }
+        record("flash \(Int(-g.timeIntervalSinceNow * 1000))"); green = nil; needsDisplay = true; again()
+    }
 }
 /// Handles real mouse events only, and offers no press action.
 final class MouseOnly: NSTextField {
@@ -39,6 +55,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         window = NSWindow(contentRect: NSRect(x: 200, y: 300, width: 460, height: 360), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = canvasOnly ? "Axon Canvas" : "Axon Test"
         if canvasOnly { window.contentView = Canvas(frame: window.contentLayoutRect) } else { window.contentView = form() }
+        if CommandLine.arguments.contains("--flash") { window.contentView = Flash(frame: window.contentLayoutRect) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         record("ready")

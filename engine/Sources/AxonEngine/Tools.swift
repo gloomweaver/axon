@@ -164,7 +164,7 @@ public final class MCPClient: ToolClient, @unchecked Sendable {
         r.httpMethod = "POST"; r.httpBody = d
         r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+        r.setValue("application/json", forHTTPHeaderField: "Accept") // an event stream would only wrap the same answer, which may be a large picture
         if let id = lock.withLock({ session }) { r.setValue(id, forHTTPHeaderField: "Mcp-Session-Id") }
         let (data, reply) = try await s.data(for: r)
         let h = reply as! HTTPURLResponse

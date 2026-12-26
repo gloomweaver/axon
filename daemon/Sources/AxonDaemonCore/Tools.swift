@@ -75,6 +75,25 @@ public final class AxonTools: ToolProvider {
                 "pid": ["type": "integer"], "from": ["type": "array", "items": ["type": "number"], "description": "x, y, width, height"],
                 "to": ["type": "array", "items": ["type": "number"], "description": "x, y"],
             ], required: ["pid", "from", "to"]),
+        tool(
+            "pixels", "Return an app's window as base64 RGBA, one pixel for each point. Used by programs.",
+            ["app_name": ["type": "string"]], required: ["app_name"], readOnly: true),
+        tool(
+            "watch", "Start a stream of pictures of an app's window, or of an area in it. It replaces the one before. Used by programs.",
+            [
+                "app_name": ["type": "string"], "fps": ["type": "integer", "description": "Frames a second, 1 to \(FrameStream.topRate). 0 stops the stream."],
+                "area": ["type": "array", "items": ["type": "number"], "description": "x, y, width, height in the window"],
+            ], required: ["app_name", "fps"], readOnly: true),
+        tool(
+            "frame", "Wait for the next change in the stream and return the part that changed as base64 RGBA, packed in runs of equal pixels. Used by programs.",
+            ["wait_ms": ["type": "number"]], required: [], readOnly: true),
+        tool(
+            "mouse", "Click, drag or scroll at points counted from the top left corner of an app's window. Used by programs.",
+            [
+                "app_name": ["type": "string"], "points": ["type": "array", "items": ["type": "array", "items": ["type": "number"]]],
+                "ms": ["type": "number", "description": "How long a drag takes."], "scroll": ["type": "integer", "description": "Scroll down by this much instead of clicking."],
+                "probe": ["type": "boolean", "description": "Only return the elements at the first and the last point."],
+            ], required: ["app_name", "points"]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
     ]
 
@@ -89,12 +108,14 @@ public final class AxonTools: ToolProvider {
         throw ToolError("\"\(k)\" must be an integer.")
     }
 
+    private let streams = NSLock()
+    private var stream: FrameStream?
     private func locked<T>(_ body: () throws -> T) rethrows -> T { ui.lock(); defer { ui.unlock() }; return try body() }
 
     public func call(_ name: String, _ args: [String: Any], cancel: Cancellation) throws -> ToolResult? {
         switch name {
         case "get_ui_tree":
-            let r = try locked { try ax.tree(appName: args["app_name"] as? String) }
+            let r = try locked { try ax.tree(appName: args["app_name"] as? String, whole: args["whole"] as? Bool ?? false) }
             return .text(r.text, structured: r.structured)
         case "click":
             let id = try Self.int(args, "id")
@@ -146,6 +167,34 @@ public final class AxonTools: ToolProvider {
             let pid = try Self.int(args, "pid")
             guard let f = args["from"] as? [Double], f.count == 4, let t = args["to"] as? [Double], t.count == 2 else { throw ToolError("\"from\" needs 4 numbers and \"to\" needs 2.") }
             return .text(try locked { try ax.moveWindow(pid: pid_t(pid), from: CGRect(x: f[0], y: f[1], width: f[2], height: f[3]), to: CGPoint(x: t[0], y: t[1])) })
+        case "pixels":
+            let s = try Screen.pixels(try Self.running(args)) // without the lock: it must not hold up a click
+            return ToolResult(
+                content: [["type": "image", "data": s.rgba.base64EncodedString(), "mimeType": "image/x-rgba"]], structured: ["width": Int(s.frame.width), "height": Int(s.frame.height)])
+        case "watch":
+            let fps = try Self.int(args, "fps"), a = args["area"] as? [NSNumber] ?? []
+            streams.withLock {
+                stream?.stop(); stream = nil
+            }
+            guard fps > 0 else { return .text("ok") }
+            let s = try FrameStream(try Self.running(args), area: a.count == 4 ? CGRect(x: a[0].doubleValue, y: a[1].doubleValue, width: a[2].doubleValue, height: a[3].doubleValue) : nil, fps: fps)
+            streams.withLock { stream = s }
+            // A caller that is gone does not stop it.
+            Thread.detachNewThread { [streams] in
+                while -s.asked.timeIntervalSinceNow < 35 { sleep(5) }
+                streams.withLock { s.stop() }
+            }
+            return .text("ok", structured: ["area": [s.area.minX, s.area.minY, s.area.width, s.area.height].map(Double.init), "fps": min(fps, FrameStream.topRate)])
+        case "frame":
+            guard let s = streams.withLock({ stream }) else { throw ToolError("No stream was started.") }
+            guard let c = try s.next(wait: min(30, max(0, (args["wait_ms"] as? NSNumber)?.doubleValue ?? 5000) / 1000), cancel: cancel) else { return .text("no change") }
+            return ToolResult(
+                content: [["type": "image", "data": Runs.pack(c.rgba).base64EncodedString(), "mimeType": "image/x-rgba-runs"]],
+                structured: ["x": c.x, "y": c.y, "width": c.width, "height": c.height, "time": c.time, "age_ms": (FrameStream.now - c.time) * 1000, "skipped": c.skipped])
+        case "mouse":
+            let points = (args["points"] as? [[NSNumber]] ?? []).filter { $0.count == 2 }.map { CGPoint(x: $0[0].doubleValue, y: $0[1].doubleValue) }
+            let ms = min(5000, max(0, (args["ms"] as? NSNumber)?.doubleValue ?? 150)), scroll = try args["scroll"].map { _ in try Self.int(args, "scroll") }
+            return .text("ok", structured: try locked { try ax.mouse(try Self.running(args), points, ms: ms, scroll: scroll, probe: args["probe"] as? Bool ?? false, cancel: cancel) })
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             return .text(a.name, structured: a.json)
@@ -153,6 +202,11 @@ public final class AxonTools: ToolProvider {
         }
     }
 
+    private static func running(_ args: [String: Any]) throws -> AppInfo {
+        let name = try string(args, "app_name")
+        guard let a = Apps.find(name) else { throw ToolError("\"\(name)\" is not running.") }
+        return a
+    }
     /// Only web pages: other kinds of address can open files or make apps act.
     static func webAddress(_ s: String) throws -> URL {
         let s = s.trimmingCharacters(in: .whitespacesAndNewlines)

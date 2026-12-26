@@ -30,6 +30,8 @@ public struct TreeEntry {
     public let id: Int
     public let role: String
     public let label: String
+    public let value: String
+    public let enabled: Bool
     public let frame: CGRect?
     public let source: UIElementSource
 }
@@ -37,11 +39,17 @@ public struct TreeEntry {
 public struct PrunedTree {
     public var lines: [String] = []
     public var entries: [TreeEntry] = []
+    /// The visible texts as they are, without marks around them.
+    public var texts: [String] = []
     public var visited = 0
     public var truncated = false
 }
 
 public struct TreePruner {
+    /// Longer texts are cut.
+    var longest = 120
+    /// Leaves out what is scrolled out of view.
+    var clips = true
     public var maxEntries = 300
     public var maxVisited = 4000
     public var maxDepth = 60
@@ -84,7 +92,7 @@ public struct TreePruner {
         // group can still hold visible children, so only its own line is dropped.
         var visible = true
         if let f = a.frame {
-            if f.width < 1 || f.height < 1 { visible = false } else if let clip, !clip.intersects(f) { return }
+            if f.width < 1 || f.height < 1 { visible = false } else if clips, let clip, !clip.intersects(f) { return }
         }
 
         var childIndent = indent
@@ -119,7 +127,7 @@ public struct TreePruner {
         } else if Self.containers.contains(a.role) {
             let label = Self.firstNonEmpty(a.title, a.description)
             if visible {
-                out.lines.append(pad + Self.short(a.role) + (label.isEmpty ? ":" : " \(Self.quote(label)):"))
+                out.lines.append(pad + Self.short(a.role) + (label.isEmpty ? ":" : " \(Self.quote(label, max: longest)):"))
                 childIndent += 1
             }
         } else if visible && Self.maybePressable.contains(a.role) {
@@ -131,8 +139,9 @@ public struct TreePruner {
                 childIndent += 1
             } else if !text.isEmpty && !consumeText && a.role != "AXGroup" {
                 // Displays such as Calculator's carry a fixed label and keep the reading in the value.
-                let reading = a.role == "AXStaticText" && !a.value.isEmpty && a.value != text ? " value=\(Self.quote(a.value))" : ""
-                out.lines.append("\(pad)\(Self.short(a.role)) \(Self.quote(text))\(reading)")
+                let reading = a.role == "AXStaticText" && !a.value.isEmpty && a.value != text ? " value=\(Self.quote(a.value, max: longest))" : ""
+                out.lines.append("\(pad)\(Self.short(a.role)) \(Self.quote(text, max: longest))\(reading)")
+                if out.texts.last != text { out.texts.append(String(text.prefix(longest))) } // a heading contains its text once more
             }
         }
 
@@ -150,17 +159,17 @@ public struct TreePruner {
     ) {
         let id = assignID(node)
         var line = "\(pad)[\(id)] \(Self.roleName(a))"
-        if !label.isEmpty { line += " \(Self.quote(label))" }
+        if !label.isEmpty { line += " \(Self.quote(label, max: longest))" }
         if a.subrole == "AXSecureTextField" {
             line += " (secure)"
         } else if !a.value.isEmpty && a.value != label && !["AXButton", "AXRow", "AXLink"].contains(a.role) {
-            line += " value=\(Self.quote(a.value))"
+            line += " value=\(Self.quote(a.value, max: longest))"
         }
         if !a.enabled { line += " (disabled)" }
         if a.focused { line += " (focused)" }
         if a.selected { line += " (selected)" }
         out.lines.append(line)
-        out.entries.append(TreeEntry(id: id, role: Self.roleName(a), label: Self.clean(label), frame: a.frame, source: node))
+        out.entries.append(TreeEntry(id: id, role: Self.roleName(a), label: Self.clean(label), value: a.subrole == "AXSecureTextField" ? "" : a.value, enabled: a.enabled, frame: a.frame, source: node))
     }
 
     static func gatherText(_ node: UIElementSource, limit: Int) -> String {
@@ -211,5 +220,5 @@ public struct TreePruner {
         return one.count > max ? String(one.prefix(max)) + "…" : one
     }
 
-    static func quote(_ s: String) -> String { "\"" + clean(s).replacingOccurrences(of: "\"", with: "'") + "\"" }
+    static func quote(_ s: String, max: Int = 120) -> String { "\"" + clean(s, max: max).replacingOccurrences(of: "\"", with: "'") + "\"" }
 }
