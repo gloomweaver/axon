@@ -56,6 +56,15 @@ import Testing
     #expect(drag(4) == NSRect(x: 200, y: 220, width: 260, height: 180)) // the bottom right corner
     #expect(drag(8, ago: 5) == start) // too late to be this drag
 }
+/// Linux repeats the frames it is told. An old one arrives while the window is still being dragged.
+@MainActor @Test func anOldFrameFromLinuxDoesNotPullTheWindowBack() {
+    let w = LinuxWindow(id: 1, owner: LinuxWindows(), popup: false, framed: false)
+    w.settled = true
+    let frames = [300, 260, 220].map { x in w.setFrame(NSRect(x: x, y: 200, width: x + 100, height: 200), display: false); return w.linuxFrame }
+    #expect(w.isLate { $0 == frames[1] } && w.isLate { $0.size == frames[1].size })
+    #expect(!w.isLate { $0 == frames[2] } && !w.isLate { $0.size == frames[2].size }) // the newest
+    #expect(!w.isLate { $0 == frames[1].offsetBy(dx: 2, dy: 0) }) // Linux chose this one itself
+}
 /// GTK apps draw their own title bar and buttons, and the Mac does the rest.
 @MainActor @Test func linuxWindowsCanBeResizedAndFillTheScreen() {
     let w = LinuxWindow(id: 1, owner: LinuxWindows(), popup: false, framed: false)

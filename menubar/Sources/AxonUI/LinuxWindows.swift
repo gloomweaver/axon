@@ -65,10 +65,13 @@ public final class LinuxWindows: XpraWindows {
         if w.settled { w.follow(info) }
     }
     public func draw(_ id: Int, _ picture: CGImage, _ at: CGRect) { open[id]?.surface.draw(picture, at) }
-    public func move(_ id: Int, _ frame: CGRect) { open[id].map { w in w.quietly { w.setFrame(w.frameRect(forContentRect: Self.toMac(frame)), display: true) } } }
+    public func move(_ id: Int, _ frame: CGRect) {
+        guard let w = open[id], !w.isLate({ $0 == frame }) else { return }
+        w.quietly { w.setFrame(w.frameRect(forContentRect: Self.toMac(frame)), display: true) }
+    }
     /// The Linux app chose another size, so the top left corner stays.
     public func resize(_ id: Int, _ size: CGSize) {
-        guard let w = open[id] else { return }
+        guard let w = open[id], !w.isLate({ $0.size == size }) else { return }
         w.quietly {
             var c = w.contentRect(forFrameRect: w.frame)
             let top = c.maxY
@@ -120,6 +123,8 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
     private var linux = ["maximized": false, "fullscreen": false]
     /// Linux repeats every change it is told. A late repeat must not undo a newer change.
     private var echoes: [(key: String, on: Bool, at: TimeInterval)] = []
+    /// The frames Linux was told lately. It repeats those too, and an old one must not pull back a window that is being dragged.
+    private var sent: [(frame: CGRect, at: TimeInterval)] = []
     /// The frame to return to, and the one that fills the screen.
     private var filling: (from: NSRect, to: NSRect)?
     private var wantsFull = false, changing = false
@@ -153,7 +158,15 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
         let f = linuxFrame, news = ["maximized": maximized, "fullscreen": fullscreen].filter { linux[$0.key] != $0.value }
         for (k, on) in news { linux[k] = on; echoes.append((k, on, ProcessInfo.processInfo.systemUptime)) }
         let state = minimized ? news.merging(["iconified": false]) { $1 } : news
+        let now = ProcessInfo.processInfo.systemUptime
+        sent.removeAll { now - $0.at > 2 }
+        sent.append((f, now))
         owner?.send { $0.configure(id, f, state) }
+    }
+    /// Whether this only repeats a frame that a newer one has replaced.
+    func isLate(_ same: (CGRect) -> Bool) -> Bool {
+        guard let last = sent.last, !same(last.frame) else { return false }
+        return sent.contains { same($0.frame) && ProcessInfo.processInfo.systemUptime - $0.at < 2 }
     }
     func windowDidMove(_: Notification) { report() }
     func windowDidResize(_: Notification) { report() }

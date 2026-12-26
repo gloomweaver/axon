@@ -66,7 +66,6 @@ while !steps.isEmpty {
         client.pointer(a, buttons: 0); pause(0.1)
         client.pointer(a, buttons: 1); pause(0.1)
         for i in 1...20 { let t = Double(i) / 20; client.pointer(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), buttons: 1); pause(0.03) }
-        pause(0.3) // a busy guest moves the window late, and drops what is left when the button goes up
         client.pointer(b, buttons: 0); pause(0.1)
     case "peekclick":
         let (w, v) = peek, s = client.size, x = Double(next())!, y = Double(next())!
