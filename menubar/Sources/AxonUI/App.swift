@@ -53,7 +53,7 @@ public final class Model: ObservableObject {
             }
         }
         Task.detached { [store = traces.store] in
-            while true { try? store.prune(); try? await Task.sleep(for: .seconds(3600)) } // the old ones go, also when no new one comes
+            while true { try? store.prune(); try? store.settle(); try? await Task.sleep(for: .seconds(3600)) } // the old ones go, also when no new one comes
         }
         models.working = { [engine] in engine.busy }
         Task { await prepareModels() }
@@ -82,6 +82,7 @@ public final class Model: ObservableObject {
         case .visionModel: Task { await models.follow() }
         case .idleMinutes: engine.idleSuspend = Config.idleSuspend
         case .traceDays, .traceSize: Task.detached { [store = traces.store] in try? store.prune() }
+        case .traceEncrypt: Task.detached { [store = traces.store] in try? store.settle() }
         case .think, .trace: break
         }
     }
