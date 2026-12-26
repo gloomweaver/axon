@@ -98,6 +98,10 @@ Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.
 **Memories** are short notes that help Axon with later requests, such as "When I say calendar, I mean the work calendar". You can
 search, change and delete them, tie one to an app or site, and switch all of it off.
 
+- Axon also learns from the requests it does itself: which controls it used in an app or site, and whether a search opens directly
+  by address. It keeps only words that interfaces use, such as "Search" or "New note", and never what was typed, who somebody is or
+  what a page said. It learns nothing from password managers, banks, private windows, pages with a password field, or shell commands,
+  and it does not watch what you do yourself. What did not help twice in a row, or was corrected, is dropped.
 - For each request, Axon looks for the few that fit, by app or site and then by words, also between English and Russian. The model
   gets at most three, with 600 characters in all, and none when nothing fits.
 - They stay on this Mac in `~/.axon/memories/memories.sqlite`, always encrypted with a key in your Keychain, and out of Time
