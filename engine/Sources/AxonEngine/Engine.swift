@@ -254,6 +254,7 @@ public final class Engine: AgentHost {
         idle?.cancel()
         running?.cancel()
         await disconnect()
+        await traces?.flush()
         Shell.killAll()
     }
 }

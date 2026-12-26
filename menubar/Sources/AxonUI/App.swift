@@ -81,6 +81,7 @@ public final class Model: ObservableObject {
             Task { await models.follow() }
         case .visionModel: Task { await models.follow() }
         case .idleMinutes: engine.idleSuspend = Config.idleSuspend
+        case .traceDays, .traceSize: Task.detached { [store = traces.store] in try? store.prune() }
         case .think, .trace: break
         }
     }
