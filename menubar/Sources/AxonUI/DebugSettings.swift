@@ -1,0 +1,155 @@
+import AppKit
+import AxonEngine
+import SwiftUI
+
+/// The recorded requests. The list is read again while the page is open.
+@MainActor
+public final class Traces: ObservableObject {
+    let store: TraceStore
+    @Published private(set) var list: [Trace] = []
+    /// The request that is shown in full.
+    @Published private(set) var open: Trace?
+    /// The steps whose long text is shown whole.
+    @Published var whole: Set<Int> = []
+    init(_ store: TraceStore = .shared) { self.store = store }
+
+    /// Why the records could not be read or deleted.
+    @Published private(set) var problem: String?
+
+    func refresh() async {
+        let store = store, now = await Task.detached { Result { try store.list() } }.value
+        attempt {
+            let l = try now.get(); if l != list { list = l }
+        }
+    }
+    func show(_ id: String?) { whole = []; attempt { open = try id.flatMap(store.load) } }
+    func delete(_ id: String) {
+        attempt {
+            try store.delete(id); open = nil; list.removeAll { $0.id == id }
+        }
+    }
+    func deleteAll() {
+        attempt {
+            try store.deleteAll(); open = nil; list = []
+        }
+    }
+    private func attempt(_ work: () throws -> Void) {
+        var p: String?
+        do { try work() } catch { p = error.localizedDescription }
+        if p != problem { problem = p }
+    }
+}
+
+struct DebugSettings: View {
+    @ObservedObject var model: Model
+    @ObservedObject var traces: Traces
+
+    var body: some View {
+        Group { if let t = traces.open { request(t) } else { requests } }
+            .task {
+                while !Task.isCancelled {
+                    await traces.refresh()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+    }
+
+    @ViewBuilder private var requests: some View {
+        Section {
+            Toggle(isOn: Binding(get: { Preference.trace.value != "0" }, set: { model.choose(.trace, $0 ? nil : "0") })) {
+                Text("Record every request")
+                Text(Preference.trace.fixedBy.map { "\($0) decides this." } ?? "While this is off, nothing is recorded at all.")
+            }.disabled(Preference.trace.fixedBy != nil)
+        } footer: {
+            note("The records stay on this Mac for 14 days. Passwords that Axon types are left out, but other text on the screen is not.")
+        }
+        Section {
+            if let p = traces.problem { Text(p).foregroundStyle(.red) }
+            if traces.list.isEmpty { Text("Nothing is recorded.").foregroundStyle(.secondary) }
+            ForEach(traces.list.prefix(200)) { t in
+                Button {
+                    traces.show(t.id)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.steps.first?.text ?? "").lineLimit(1)
+                            Text(t.started.formatted(date: .abbreviated, time: .standard)).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(t.end.map { "\($0.title), \(String(format: "%.1f", $0.at)) s" } ?? "").foregroundStyle(t.end?.title == "Failed" ? .red : .secondary)
+                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        } header: {
+            HStack {
+                Text("Requests"); Spacer()
+                Button("Delete all") { deleteAll() }.disabled(traces.list.isEmpty && traces.problem == nil)
+            }
+        }
+    }
+    private func deleteAll() {
+        let a = NSAlert()
+        a.messageText = "Delete all recorded requests?"
+        a.informativeText = "This cannot be undone."
+        a.addButton(withTitle: "Delete all"); a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn { traces.deleteAll() }
+    }
+
+    @ViewBuilder private func request(_ t: Trace) -> some View {
+        Section {
+            HStack {
+                Button {
+                    traces.show(nil)
+                } label: {
+                    Label("All requests", systemImage: "chevron.left")
+                }
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(t.plain, forType: .string)
+                }
+                Button("Export…") { export(t) }
+                Button("Delete") { traces.delete(t.id) }
+            }
+        }
+        Section(t.started.formatted(date: .abbreviated, time: .standard)) {
+            ForEach(Array(t.steps.enumerated()), id: \.offset) { i, s in StepRow(step: s, whole: traces.whole.contains(i)) { traces.whole.formSymmetricDifference([i]) } }
+        }
+    }
+    private func export(_ t: Trace) {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = "Axon request.txt"
+        guard p.runModal() == .OK, let u = p.url else { return }
+        do { try t.plain.write(to: u, atomically: true, encoding: .utf8) } catch { NSAlert(error: error).runModal() }
+    }
+}
+
+struct StepRow: View {
+    let step: Trace.Step, whole: Bool
+    let toggle: () -> Void
+    private static let looks: [Trace.Kind: (name: String, symbol: String)] = [
+        .request: ("Request", "person"), .route: ("Route", "arrow.triangle.branch"), .thinking: ("Thinking", "brain"), .model: ("Model", "text.bubble"), .code: ("Code", "curlybraces"),
+        .action: ("Action", "cursorarrow.click"), .result: ("Result", "arrow.turn.down.right"), .screen: ("Screen", "macwindow"), .question: ("Question", "questionmark.circle"),
+        .error: ("Error", "exclamationmark.triangle"), .end: ("End", "flag.checkered"),
+    ]
+    private var long: Bool { step.text.count > 400 || step.text.filter(\.isNewline).count > 5 }
+    var body: some View {
+        let look = Self.looks[step.kind] ?? ("", "circle")
+        HStack(alignment: .top, spacing: 10) {
+            Text(String(format: "+%.1f s", step.at)).font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
+            Image(systemName: look.symbol).frame(width: 18).foregroundStyle(step.kind == .error || step.title == "Failed" ? .red : .accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(look.name).bold(); Text(step.title).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    if let t = step.took { Text(String(format: "%.1f s", t)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+                }
+                if !step.text.isEmpty {
+                    Text(step.text).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(whole ? nil : 6).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if long { Button(whole ? "Show less" : "Show all", action: toggle).buttonStyle(.link).font(.caption) }
+            }
+        }
+    }
+}
