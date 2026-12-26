@@ -22,6 +22,27 @@ import Testing
         #expect(seen.count == Mood.allCases.count)
     }
 }
+/// The two ways to draw the glass have to look the same, in every state and halfway between.
+@Test(.enabled(if: GlassGPU.shared != nil)) func theGPUDrawsTheSameGlass() async throws {
+    let gpu = try #require(GlassGPU.shared), field = Scene.holding([CGRect(x: -110, y: 50, width: 220, height: 42), CGRect(x: -150, y: 105, width: 300, height: 60)])
+    for look in [GlassLook(), GlassLook(tint: 0.6, dark: false), GlassLook(solid: true, contrast: true)] {
+        for (a, b) in [(Scene.resting, field), (field, .spread)] {
+            for x in [0, 0.2, 0.5, 1] {
+                let form = a.form.toward(b.form, x), (layers, box, _) = form.layers(look: look)
+                let new = try #require(await gpu.draw(layers, box, 1, last: x == 1)), old = try #require(form.picture(1, look: look)?.image), w = old.width, h = old.height
+                var want = [UInt8](repeating: 0, count: w * h * 4)
+                let c = try #require(CGContext(data: &want, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                c.draw(old, in: CGRect(x: 0, y: 0, width: w, height: h))
+                new.surface.lock(options: .readOnly, seed: nil)
+                defer { new.surface.unlock(options: .readOnly, seed: nil) }
+                let p = new.surface.baseAddress.assumingMemoryBound(to: UInt8.self), row = new.surface.bytesPerRow
+                var sum = 0, off = 0
+                for y in 0..<h { for i in 0..<w { for (k, m) in [2, 1, 0, 3].enumerated() { let d = abs(Int(p[y * row + i * 4 + m]) - Int(want[(y * w + i) * 4 + k])); sum += d; off += d > 8 ? 1 : 0 } } }
+                #expect(Double(sum) / Double(w * h * 4) < 0.1 && Double(off) / Double(w * h * 4) < 0.0005, "\(sum) and \(off) of \(w * h * 4)")
+            }
+        }
+    }
+}
 @Test func listeningDrawsLightsInAndActingSendsThemOut() {
     let threads = Scene.spread.form.glass.body.threads
     func way(_ m: Mood) -> Double {
