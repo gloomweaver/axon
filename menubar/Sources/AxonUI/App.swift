@@ -240,12 +240,19 @@ public final class Panels {
             .sink { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
         )
         for (center, name) in [
-            (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification), (NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
+            (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
         ] {
             watch.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } })
         }
+        watch.append(
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.refresh()
+                    if self?.model.typing == true { self?.field.spaceChanged() }
+                }
+            })
         // The slider for Liquid Glass and the switch between light and dark, while Axon runs.
         looks = LookWatch { [weak self] in self?.refresh() }
         refresh()

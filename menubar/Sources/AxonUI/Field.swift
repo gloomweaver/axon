@@ -150,10 +150,33 @@ final class Field: NSPanel, NSTextViewDelegate {
         orderOut(nil) // the app in front gets its keyboard focus back
         closed()
     }
+    /// When it lost the keyboard without a click, and until when it takes it back.
+    private var lost = -1e9, holds = -1e9
     /// A click elsewhere closes an empty field. A half-written request stays.
     override func resignKey() {
         super.resignKey()
-        if input.string.isEmpty { close() }
+        guard isVisible else { return }
+        if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown) < 0.5 {
+            if input.string.isEmpty { close() }
+            return
+        }
+        lost = CACurrentMediaTime()
+        if lost < holds { return DispatchQueue.main.async { [weak self] in self?.take() } }
+        // It may be a switch to another desktop, which is only announced a moment later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if let self, isVisible, !isKeyWindow, input.string.isEmpty { close() }
+        }
+    }
+    private func take() { if isVisible, !isKeyWindow { makeKeyAndOrderFront(nil) } }
+    /// Comes along to the desktop that is now in view. macOS gives the keyboard to an app there, so the field takes it back,
+    /// unless the person had left the field before.
+    func spaceChanged() {
+        guard isVisible else { return }
+        orderFrontRegardless()
+        let now = CACurrentMediaTime()
+        guard isKeyWindow || now - lost < 1.5 else { return }
+        holds = now + 0.7
+        take()
     }
     override func cancelOperation(_: Any?) { close() }
     func textView(_: NSTextView, doCommandBy s: Selector) -> Bool {
