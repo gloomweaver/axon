@@ -11,6 +11,7 @@ public final class Model: ObservableObject {
     var previous: Mood
     @Published public var logoVisible = true
     public let engine: Engine
+    public let gaze = GazeTracker()
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
     private var control: ControlServer?
@@ -68,6 +69,7 @@ public struct MenuView: View {
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the logo", isOn: $model.logoVisible)
+        GazeMenu(gaze: model.gaze)
         Divider()
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
         Button("Quit Axon") { model.quit() }
@@ -102,6 +104,7 @@ public final class Panels {
     private let model: Model
     private let logo: NSPanel
     private let ask: NSPanel
+    private let gaze: GazePanels
     private var asked: String?
     private var peek: NSPanel?
     private var client: VNCClient?
@@ -122,6 +125,7 @@ public final class Panels {
         self.model = model
         logo = Self.panel(.statusBar, clickThrough: true)
         ask = Self.panel(.statusBar, clickThrough: false)
+        gaze = GazePanels(model.gaze)
         logo.contentView = NSHostingView(rootView: Overlay(model: model))
         logo.setContentSize(logo.contentView!.fittingSize)
         place()
