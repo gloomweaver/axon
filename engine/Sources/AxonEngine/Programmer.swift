@@ -1,4 +1,5 @@
 import AxonDaemonCore
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
@@ -122,6 +123,7 @@ struct Programmer {
             }
             ran[bare, default: 0] += 1
             started = true; refused = false
+            Trace.note(.code, from?.code == program ? "Saved program \(from!.id)" : "Program \(round)", program)
             let start = Date(), pause = -ended.timeIntervalSinceNow
             var shown: [CGRect] = [], places: [[CGPoint]] = [], named: [Int: Element] = [:], acts: [String] = [], film = Film(), pace = Pace(), given: String?, finds = 0
             let run = Task {
@@ -148,6 +150,7 @@ struct Programmer {
             let r: ProgramRun.Result
             do { r = try await withTaskCancellationHandler { try await run.value } onCancel: { run.cancel() } } catch {
                 guard reached, !Task.isCancelled else {
+                    Trace.note(.error, "The program was stopped", acts.joined(separator: "\n"), took: -start.timeIntervalSinceNow)
                     log("Stopped it after \(Int(-start.timeIntervalSinceNow)) s, \(acts.count) actions and \(finds) looks")
                     throw error
                 }
@@ -156,6 +159,10 @@ struct Programmer {
             watch.cancel()
             ended = Date()
             log("Ran it for \(String(format: "%.1f", -start.timeIntervalSinceNow)) s: \(r.error ?? (r.value.isEmpty ? "ended" : r.value).prefix(200).description)\(r.slowest.isEmpty ? "" : " [\(r.slowest)]")")
+            Trace.note(
+                r.error == nil ? .result : .error, r.error == nil ? "The program ended" : "The program failed",
+                [r.error ?? "", r.value.isEmpty ? "" : "It returned: \(r.value)", r.log.isEmpty ? "" : "It logged:\n\(r.log)", acts.isEmpty ? "It did nothing in the window." : "It did:\n\(acts.joined(separator: "\n"))"].filter { !$0.isEmpty }.joined(separator: "\n"),
+                took: ended.timeIntervalSince(start))
             let after = try await picture(), parts = shown.compactMap { after.png($0) }, strip = await film.strip()
             if pace.report != nil { _ = try? await call("watch", ["app_name": app.name, "fps": 0]) }
             if r.error == nil { last = r.value }
@@ -168,6 +175,7 @@ struct Programmer {
             // A click on the wrong thing can lead anywhere, and the model then tries to get in.
             if !login, now.contains(where: { $0.hasPrefix("SecureTextField") }) {
                 log("Stopped, because the window asks for a password now")
+                Trace.secret("") // the program may have watched that page, so its pictures go
                 return Outcome(text: "The program was stopped: it led to a page that asks for a password, which the task did not. Do not sign in or sign up. Go back to where the task started, or tell the user.", done: false)
             }
             let facts = after.same(as: first) ? "Nothing in the window changed." : WindowPicture.effect(touched, first, after, read, now)
@@ -299,10 +307,13 @@ struct Programmer {
         case "screen":
             let s = try ok(try await call("pixels", ["app_name": app.name]))
             film.newest = Task { s }
+            let size = CGSize(width: s.structured?["width"] as? Int ?? 0, height: s.structured?["height"] as? Int ?? 0)
+            Trace.frame(s.images.first ?? "", .rgba, box: CGRect(origin: .zero, size: size), area: size, time: ProcessInfo.processInfo.systemUptime)
             return ["width": s.structured?["width"] ?? 0, "height": s.structured?["height"] ?? 0, "data": ProgramRun.packed(s.images.first)]
         case "ui":
             let t = try ok(try await call("get_ui_tree", ["app_name": app.name, "whole": true])), w = t.structured?["window"] as? [Double] ?? [0, 0, 0, 0]
             let all = Self.controls(t)
+            notePassword(all.contains { $0["role"] as? String == "SecureTextField" })
             for e in all { if let id = e["id"] as? Int { named[id] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") } }
             return ["text": t.text, "texts": t.structured?["texts"] ?? [], "elements": all, "width": w[2], "height": w[3]]
         case "watch":
@@ -313,6 +324,8 @@ struct Programmer {
             let f = try ok(try await call("frame", args))
             guard let s = f.structured else { return [:] }
             pace.frame(s)
+            func n(_ k: String) -> Int { s[k] as? Int ?? 0 }
+            Trace.frame(f.images.first ?? "", .runs, box: CGRect(x: n("x"), y: n("y"), width: n("width"), height: n("height")), area: pace.size, time: ProcessInfo.processInfo.systemUptime)
             return s.merging(["data": f.images.first ?? ""]) { a, _ in a }
         case "find":
             let r = args["rect"] as? [Double] ?? [], what = args["what"] as? String ?? ""
@@ -357,6 +370,7 @@ struct Programmer {
             let front = try ok(try await call("frontmost_app", [:])).text
             guard front == app.name else { throw AxonError("\(front) is in front now, not \(app.name).") }
             let tool = name == "press" ? "hotkey" : "type"
+            if tool == "type" { Trace.typed("\(args["text"] ?? "")") }
             // Spotlight and other shortcuts of the system reach beyond the window.
             if !mode.isVM, tool == "hotkey", "\(args["keys"] ?? "")".has(#"(?i)cmd|command|meta|super|ctrl|control|⌘|⌃"#) { throw AxonError("Programs may not press shortcuts with cmd or ctrl on this Mac.") }
             try await allow(Action(mode: mode, tool: tool, args: args, app: app))
@@ -368,8 +382,11 @@ struct Programmer {
 
     private func text(whole: Bool = false) async throws -> String {
         let t = try await call("get_ui_tree", ["app_name": app.name, "whole": whole]).text
+        notePassword(WindowPicture.lines(t).contains { $0.hasPrefix("SecureTextField") })
         return whole ? t : String(t.prefix(6000))
     }
+
+    private func notePassword(_ field: Bool) { Trace.screen(hasPassword: field || !mode.isVM && IsSecureEventInputEnabled()) }
 
     private func picture() async throws -> WindowPicture {
         let s = try await call("pixels", ["app_name": app.name])

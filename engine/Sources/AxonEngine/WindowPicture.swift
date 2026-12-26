@@ -127,10 +127,11 @@ final class Film {
 /// How closely a program followed the window. The model needs this to choose a better rate or area.
 struct Pace {
     private var fps = 0, area = "", from = Date(), frames = 0, skipped = 0, ages: [Double] = [], delays: [Double] = [], shown: Double?
+    private(set) var size = CGSize.zero
 
     mutating func watch(_ o: JSON?) {
         guard let o, let a = o["area"] as? [Double], a.count == 4 else { return }
-        self = Pace(); fps = o["fps"] as? Int ?? 0; area = "\(Int(a[2])) x \(Int(a[3]))"
+        self = Pace(); fps = o["fps"] as? Int ?? 0; area = "\(Int(a[2])) x \(Int(a[3]))"; size = CGSize(width: a[2], height: a[3])
     }
     mutating func frame(_ o: JSON) {
         frames += 1; skipped += o["skipped"] as? Int ?? 0
