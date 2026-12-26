@@ -11,6 +11,7 @@ public struct ToolError: Error, CustomStringConvertible {
 public final class LiveElement: UIElementSource {
     public let element: AXUIElement
     private var cached: UIAttributes?
+    private var hidden = (above: 0, below: 0)
     private var cachedChildren: [UIElementSource]?
     private var titleElement: AXUIElement?
 
@@ -63,7 +64,13 @@ public final class LiveElement: UIElementSource {
             // The columns have the same cells once more.
             cachedChildren = kids.filter { Self.role($0) != kAXColumnRole }.map { LiveElement($0, whole: true) }
         } else {
-            cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map { LiveElement($0) }
+            cachedChildren = (rows + kids.filter { ![kAXRowRole, kAXColumnRole].contains(Self.role($0)) }.prefix(20)).map { LiveElement($0) }
+            let all = Self.elements(Self.copy(element, kAXRowsAttribute))
+            if all.count > rows.count, all.count <= TreePruner.shortTable {
+                cachedChildren = all.map { LiveElement($0) } + (cachedChildren ?? []).dropFirst(rows.count)
+            } else if all.count > rows.count, let first = all.firstIndex(where: { CFEqual($0, rows[0]) }) {
+                hidden = (first, max(0, all.count - first - rows.count))
+            }
         }
         if a.subrole == kAXSecureTextFieldSubrole { cachedChildren = [] } // some apps repeat the contents there
         if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
@@ -73,6 +80,7 @@ public final class LiveElement: UIElementSource {
         return a
     }
 
+    public func hiddenRows() -> (above: Int, below: Int) { _ = attributes(); return hidden }
     public func children() -> [UIElementSource] { _ = attributes(); return cachedChildren ?? [] }
     public func actions() -> [String] {
         var names: CFArray?
