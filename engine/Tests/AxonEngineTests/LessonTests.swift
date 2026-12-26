@@ -45,6 +45,23 @@ struct LessonTests {
         "https://u:p@example.com/search?q=cats", "https://example.com/u123/s?q=cats",
     ])
     func otherAddressesAreNot(_ page: String) { #expect(Trail.search(URL(string: page) ?? URL(string: "https://x.y")!, ["cats"]) == nil) }
+    @Test func theWordsCanAlsoBeInTheRequestOrThePath() {
+        func learn(_ task: String, _ pages: String...) -> String? {
+            var t = Trail(task)
+            for p in pages { t.saw(Self.safari, [], "", page: URL(string: p)) }
+            return t.lesson(task)?.text
+        }
+        #expect(
+            learn("Search for Alan Turing on example.com", "https://find.example.org/search?q=alan+turing+example.com", "https://en.example.com/wiki/Alan_Turing")?.contains(
+                "https://en.example.com/wiki/WORDS opens") == true)
+        #expect(learn("search example for cats", "https://example.com/results?q=cats")?.contains("/results?q=WORDS") == true)
+        #expect(learn("search example for cats", "https://example.com/wiki/Anna_Smith") == nil)
+        #expect(learn("search example for cats", "https://example.com/anna/cats") == nil)
+        #expect(learn("open cats on example", "https://example.com/results?q=cats") == nil)
+    }
+    @Test func whatIsPlainToSeeIsNotKept() {
+        #expect(trail(inNotes, [(ToolCall("type", ["id": 1, "text": "x"]), Element(role: "TextArea", label: ""))]).lesson("write a note") == nil)
+    }
     @Test func sitesThatNameSomebodyAreLeftOut() {
         for s in ["example.com", "mail.example.com", "example.co.uk", "news.example.co.uk", "en.example.org"] { #expect(Trail.isPlain(site: s), "\(s)") }
         for s in ["anna.example.com", "anna.github.io", "localhost", "192.168.1.4", "example"] { #expect(!Trail.isPlain(site: s), "\(s)") }

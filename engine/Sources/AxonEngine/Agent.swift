@@ -112,7 +112,7 @@ final class Agent {
         for i in history.indices { history[i].notes = nil }
         skillPressed = skillButtons.filter { $0.label.has(Gates.riskyLabel) }
         if let initialScreen, !initialScreen.isError { self.screen = Screen(initialScreen) }
-        self.task = task; given = []; asked = nil; trail = Trail(); tried = []; feed.forget(); pressed = [:]
+        self.task = task; given = []; asked = nil; trail = Trail(task); tried = []; feed.forget(); pressed = [:]
         if !host.remembers { trail.close() }
         history.append(Message(role: "user", content: task, tree: initialScreen?.isError == false ? initialScreen?.text : nil))
         history[history.count - 1].note = note
