@@ -33,8 +33,14 @@ public struct Ollama: Brain {
             where e.code == .cannotConnectToHost
         { throw AxonError("Ollama is not running. Start it with: ollama serve") }
         let j = try? JSONSerialization.jsonObject(with: data) as? JSON
-        guard (reply as? HTTPURLResponse)?.statusCode == 200, let m = j?["message"] as? JSON else { throw AxonError("Ollama: \(j?["error"] as? String ?? "no answer")") }
-        return m
+        return try Self.message(j, (reply as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+    /// Now and then a model writes a tool call that Ollama cannot read. That counts as no answer, so the model is asked again and the task goes on.
+    static func message(_ j: JSON?, _ status: Int) throws -> JSON {
+        if status == 200, let m = j?["message"] as? JSON { return m }
+        let error = j?["error"] as? String ?? "no answer"
+        if error.has("(?i)^XML syntax error") { return [:] }
+        throw AxonError("Ollama: \(error)")
     }
     static func encode(_ m: Message) -> JSON {
         var j: JSON = ["role": m.role, "content": m.content]

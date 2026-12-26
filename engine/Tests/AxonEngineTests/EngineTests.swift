@@ -211,3 +211,8 @@ struct EngineTests {
         }
     }
 }
+@Test func aToolCallThatOllamaCannotReadIsNoAnswer() throws {
+    #expect(try Ollama.message(["message": ["content": "hi"]], 200)["content"] as? String == "hi")
+    #expect(try Ollama.message(["error": "XML syntax error on line 4: element <function> closed by </parameter>"], 500).isEmpty)
+    #expect(throws: AxonError.self) { try Ollama.message(["error": "model not found"], 404) }
+}
