@@ -1,22 +1,18 @@
 import AxonEngine
 import SwiftUI
 
-/// The lines about models in the menu. There are none once everything is here.
-struct ModelsMenu: View {
+/// The line about models in the menu, which opens their settings. There is none once everything is here.
+struct ModelsLine: View {
     @ObservedObject var store: ModelStore
-    let model: Model
-    private var speech: Bool { store.specs.contains { $0.name == store.current && $0.uses.contains(.hearing) } }
-    var body: some View {
-        if let p = store.problem { Text(p) }
-        if store.busy, store.current == nil {
-            Text("Trying the new models")
-        } else if store.busy {
-            Text("Downloading \(speech ? "the speech models" : store.current ?? "models"), \(ModelStore.amount(store.done)) of \(ModelStore.amount(store.total))")
-            Button("Pause the download") { model.pauseDownload() }
-        } else if store.total > 0 {
-            Button("\(store.done > 0 ? "Continue the download" : "Download the models") (\(ModelStore.amount(store.total - store.done)))") { model.download() }
-        }
+    let open: () -> Void
+    var body: some View { if let t = Self.text(store) { Button(t, action: open) } }
+
+    static func text(_ store: ModelStore) -> String? {
+        if store.busy { return store.current == nil ? "Trying the new models…" : "Downloading models, \(percent(store))%…" }
+        if let p = store.problem { return p }
+        return store.total > 0 ? "\(store.done > 0 ? "Continue the download" : "Download the models") (\(ModelStore.amount(store.total - store.done)))…" : nil
     }
+    static func percent(_ store: ModelStore) -> Int64 { store.done * 100 / max(1, store.total) }
 }
 
 extension ModelSpec.Use {
@@ -36,7 +32,7 @@ public struct MenuLabel: View {
     public init(store: ModelStore, symbol: String) { self.store = store; self.symbol = symbol }
     public var body: some View {
         Image(systemName: symbol)
-        if store.busy, store.current != nil { Text("\(store.done * 100 / max(1, store.total))%") }
+        if store.busy, store.current != nil { Text("\(ModelsLine.percent(store))%") }
     }
 }
 
