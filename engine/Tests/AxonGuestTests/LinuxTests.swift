@@ -118,6 +118,20 @@ struct LinuxTests {
         seen.client.requestClose(try #require(seen.find("Calculator")).id)
         try await until("the window closing") { seen.find("Calculator") == nil }
     }
+    @Test func aBrowserOpensUnderAnyName() async throws {
+        let start = Date(), apps = try await call("list_apps").text
+        print("linux apps in \(Int(-start.timeIntervalSinceNow * 1000)) ms:\n\(apps)")
+        let browser = try #require(apps.match("Default browser: (.+)")?[1])
+        #expect(apps.contains("Calculator") && !apps.contains("Portal"))
+        for said in ["browser", "Firefox", browser] {
+            let t = Date(), answer = try await call("open_app", ["name": said]).text
+            print("linux: \(said) in \(Int(-t.timeIntervalSinceNow * 1000)) ms: \(answer)")
+            #expect(answer.contains("\(browser) is open"))
+        }
+        #expect(try await call("open_app", ["name": "the browser", "url": "example.com"]).text.contains("It is opening https://example.com"))
+        try await until("the page", seconds: 40) { try await call("get_ui_tree").text.contains("example.com") }
+        #expect(try await tools.call("open_app", ["name": "No Such App 123"]).isError)
+    }
     @Test func aRealModelUsesTheLinuxDesktop() async throws {
         let e = Engine(mode: .vmLinux, sandbox: box, linux: box)
         e.onLog = { print("  linux: \($0)") }

@@ -1,3 +1,4 @@
+import AxonDaemonCore
 import Foundation
 
 /// Works in apps through cua-driver, on a hidden display of this Mac or on the desktop of a Linux VM.
@@ -9,6 +10,7 @@ public final class CuaDesktop: ToolClient {
 
     private let cua: ToolClient, session: String, own: ToolClient, display: (id: Int, area: CGRect)?
     private var apps: [App] = [], current: App?
+    private var linux: LinuxApps?
     private var items: [Int: Item] = [:]
     private var nextID = 1
 
@@ -104,9 +106,14 @@ public final class CuaDesktop: ToolClient {
         return r
     }
     public func listTools() async throws -> [Tool] {
-        let names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "run_shell", "frontmost_app"]
+        let names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "list_apps", "run_shell", "frontmost_app"]
+        let browser = display == nil ? try? await linuxApps().browser : nil
         return try await own.listTools().filter { names.contains($0.name) }.map { t in
-            if t.name == "open_app" { return Tool(name: t.name, description: "Open an app by name.", schema: ["type": "object", "properties": ["name": ["type": "string"]], "required": ["name"]]) }
+            if t.name == "open_app", display == nil {
+                return Tool(
+                    name: t.name, description: "Open an app by name. A short name is enough. With url, a browser opens that web page.\(browser.map { " The browser here is \($0.name)." } ?? "")", schema: t.schema)
+            }
+            if t.name == "open_app" { return Tool(name: t.name, description: "Open an app by name. A short name is enough.", schema: ["type": "object", "properties": ["name": ["type": "string"]], "required": ["name"]]) }
             // Key presses without an element would need the real keyboard focus.
             guard t.name == "type" else { return t }
             return Tool(
@@ -116,7 +123,7 @@ public final class CuaDesktop: ToolClient {
     public func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
         do { return try await perform(name, args) } catch {
             try Task.checkCancellation()
-            return ToolOutput(error.localizedDescription, isError: true)
+            return ToolOutput((error as? ToolError)?.description ?? error.localizedDescription, isError: true)
         }
     }
 
@@ -125,6 +132,11 @@ public final class CuaDesktop: ToolClient {
         switch name {
         case "run_shell": return try await own.call(name, args)
         case "sound" where display != nil: return try await own.call(name, args) // the hidden display has the sound of this Mac
+        case "list_apps":
+            guard display == nil else { return try await own.call(name, args) }
+            let all = try await linuxApps(fresh: true)
+            return ToolOutput(AxonTools.describe(all.apps, browser: all.browser?.name))
+        case "open_app" where display == nil: return try await openLinuxApp(args["name"] as? String ?? "browser", url: try (args["url"] as? String).map { try AxonTools.webAddress($0) })
         case "open_app" where args["url"] != nil: throw AxonError("Open the browser without url, then type the address into its address field.")
         case "open_app": return try await openApp("\(args["name"] ?? "")")
         case "frontmost_app": let a = try app(nil); return ToolOutput(a.name, structured: ["name": a.name, "bundle_id": a.bundleID])
@@ -165,7 +177,11 @@ public final class CuaDesktop: ToolClient {
         }
     }
 
-    private func known(_ name: String) -> App? { apps.first { $0.name.lowercased() == name.lowercased() || $0.bundleID == name } }
+    private func known(_ name: String) -> App? {
+        if let a = apps.first(where: { $0.name.lowercased() == name.lowercased() || $0.bundleID == name }) { return a }
+        guard case .one(let app) = AppNames.match(name, in: apps.map { InstalledApp($0.name) }) else { return nil }
+        return apps.first { $0.name == app.name }
+    }
     private func app(_ name: String?) throws -> App {
         guard let name else { if let current { return current }; throw AxonError("No app is open \(place). Use open_app first.") }
         guard let a = known(name) else { throw AxonError("\(name) is not open \(place). Use open_app first.") }
@@ -176,31 +192,62 @@ public final class CuaDesktop: ToolClient {
         return e
     }
 
+    private func linuxApps(fresh: Bool = false) async throws -> LinuxApps {
+        if let linux, !fresh { return linux }
+        let r = try await own.call("run_shell", ["cmd": LinuxApps.command])
+        if r.isError { throw AxonError(r.text) }
+        let found = LinuxApps(r.structured?["stdout"] as? String ?? r.text)
+        linux = found
+        return found
+    }
+    /// The app that is meant. Without the browser that was named, the one that is there has to do.
+    private func linuxApp(_ said: String, forPage: Bool) async throws -> (app: InstalledApp, instead: Bool) {
+        var all = try await linuxApps(), match = AppNames.match(said, in: all.apps, browser: all.browser, forPage: forPage)
+        if case .none = match { // it may be new
+            all = try await linuxApps(fresh: true)
+            match = AppNames.match(said, in: all.apps, browser: all.browser, forPage: forPage)
+        }
+        switch match {
+        case .one(let app): return (app, false)
+        case .several(let names): throw ToolError.several(said, names)
+        case .none:
+            if AppNames.isBrowser(said), let browser = all.browser { return (browser, true) }
+            throw ToolError.noApp(said, in: all.apps, browser: nil)
+        }
+    }
+
     /// In the sandbox every window is the agent's, so an open app is simply used.
-    private func openLinuxApp(_ name: String) async throws -> ToolOutput {
+    private func openLinuxApp(_ said: String, url: URL?) async throws -> ToolOutput {
+        let (app, instead) = try await linuxApp(said, forPage: url != nil), name = app.name
+        let program = app.opens.split(separator: " ").first.map { ($0 as NSString).lastPathComponent.lowercased() } ?? "", want = name.lowercased()
         func named(_ w: JSON) -> Bool {
-            let want = name.lowercased(), n = (w["app_name"] as? String ?? "").lowercased(), t = (w["title"] as? String ?? "").lowercased()
-            return n == want || n == "gnome-" + want.replacingOccurrences(of: " ", with: "-") || t == want || t.hasSuffix("- " + want)
+            let n = (w["app_name"] as? String ?? "").lowercased(), t = (w["title"] as? String ?? "").lowercased()
+            return n == want || n == program || t == want || t.hasSuffix("- " + want)
         }
         func windows() async throws -> [JSON] { try await drive("list_windows", [:]).structured?["windows"] as? [JSON] ?? [] }
         func use(_ w: JSON) -> ToolOutput {
             let a = App(pid: w["pid"] as? Int ?? 0, name: name, bundleID: w["app_name"] as? String ?? "")
             apps.removeAll { $0.pid == a.pid || $0.name == name }; apps.append(a); current = a
-            return ToolOutput("\(name) is open \(place).")
+            return ToolOutput((instead ? "\(said) is not installed, so \(name)" : name) + " is open \(place)." + (url.map { " It is opening \($0.absoluteString)" } ?? ""))
         }
-        if let w = try await windows().last(where: named) { return use(w) }
-        let before = Set(try await windows().compactMap { $0["window_id"] as? Int })
-        let r = try await cua.call("launch_app", ["name": name, "session": session])
+        let open = try await windows()
+        if url == nil, let w = open.last(where: named) { return use(w) }
+        let before = Set(open.compactMap { $0["window_id"] as? Int })
+        let r = try await cua.call("launch_app", ["launch_path": app.opens, "additional_arguments": url.map { [$0.absoluteString] } ?? [], "session": session])
         if r.isError, r.structured?["code"] as? String != "launch_handoff_timeout" { throw AxonError(String(r.text.prefix(300))) }
-        let end = Date(timeIntervalSinceNow: 15)
+        let end = Date(timeIntervalSinceNow: 15), soon = Date(timeIntervalSinceNow: 2)
         while Date() < end {
-            if let w = try await windows().last(where: { !before.contains($0["window_id"] as? Int ?? 0) }) { return use(w) }
+            let now = try await windows()
+            if let w = now.last(where: { !before.contains($0["window_id"] as? Int ?? 0) }) { return use(w) }
+            // A browser that runs may open the page in a tab.
+            if Date() > soon, let w = now.last(where: named) { return use(w) }
             try await Task.sleep(for: .milliseconds(200))
         }
         throw AxonError("\(name) did not open a window.")
     }
     private func openApp(_ name: String) async throws -> ToolOutput {
-        if display == nil { return try await openLinuxApp(name) }
+        let isBundle = name.has(#"^[\w-]+(\.[\w-]+){2,}$"#)
+        let name = isBundle ? name : try Apps.resolve(name)?.name ?? name
         if let k = known(name) {
             if (try? await window(k)) != nil { current = k; return ToolOutput("\(k.name) is open \(place).") }
             apps.removeAll { $0.pid == k.pid }
@@ -208,7 +255,6 @@ public final class CuaDesktop: ToolClient {
         let before = Set((try await drive("list_apps", [:]).structured?["apps"] as? [JSON] ?? []).compactMap { $0["pid"] as? Int })
         // Always a separate copy, so a window the person has open is never taken away. It starts without their
         // unsaved documents, which macOS would otherwise reopen in it.
-        let isBundle = name.has(#"^[\w-]+(\.[\w-]+){2,}$"#)
         let s =
             try await drive("launch_app", [isBundle ? "bundle_id" : "name": name, "creates_new_application_instance": true, "additional_arguments": ["-ApplePersistenceIgnoreState", "YES"]]).structured
             ?? [:]

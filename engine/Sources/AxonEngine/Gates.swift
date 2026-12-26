@@ -36,7 +36,7 @@ public enum Gates {
         }
         if a.mode.isVM { return nil }
         switch a.tool {
-        case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
+        case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "list_apps", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
         case "click", "type", "hotkey": break
         default: return "Use \(a.tool)"
