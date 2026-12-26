@@ -44,6 +44,7 @@ public final class Engine: AgentHost {
     private var sandbox: SandboxControl { mode == .vmLinux ? linux : mac }
     private let open: Connect
     private var agent: Agent!
+    private let online = Online()
     private var client: Task<ToolClient, Error>?
     private var running: Task<String, Error>?
     private var question: (id: String, text: String, reply: CheckedContinuation<Bool, Error>)?
@@ -216,13 +217,14 @@ public final class Engine: AgentHost {
         let target = tool(
             "set_target", "Switch where actions run: host_current (this screen), host_virtual (hidden display on this Mac), vm_macos or vm_linux (sandbox). Use it only when the user asks.",
             ["mode": ["type": "string", "enum": Mode.allCases.map(\.rawValue)] as JSON], ["mode"])
-        guard mode.isVM else { return [target] }
+        let web = Online.works(in: mode) ? [Online.tool] : []
+        guard mode.isVM else { return [target] + web }
         // Linux windows are on the Mac's screen already, so there is nothing to peek at.
         return [
             target, tool("sandbox_reset", "Delete the sandbox VM and start a clean one. Use it only when the user asks."),
             tool("sandbox_list_shared_files", "List the files shared between this Mac and the sandbox."),
         ]
-            + (mode == .vmMacOS ? [tool("sandbox_peek", "Show or hide the sandbox screen for the user.", ["visible": ["type": "boolean"]], ["visible"])] : [])
+            + web + (mode == .vmMacOS ? [tool("sandbox_peek", "Show or hide the sandbox screen for the user.", ["visible": ["type": "boolean"]], ["visible"])] : [])
     }
     func callOwn(_ name: String, _ args: JSON) async throws -> ToolOutput {
         switch name {
@@ -230,6 +232,7 @@ public final class Engine: AgentHost {
             guard let m = (args["mode"] as? String).flatMap(Mode.init) else { return ToolOutput("Unknown mode. Use one of \(Mode.allCases.map(\.rawValue).joined(separator: ", ")).", isError: true) }
             await setTarget(m)
             return ToolOutput("Target is now \(m.rawValue).")
+        case "find_online": return try await online.open(args, on: try await target())
         case "sandbox_reset": try await reset(); return ToolOutput("The sandbox is clean.")
         case "sandbox_peek": let v = args["visible"] as? Bool == true; onPeek(v); return ToolOutput(v ? "Peek is open." : "Peek is closed.")
         case "sandbox_list_shared_files": return ToolOutput(try await sandbox.sharedFiles())

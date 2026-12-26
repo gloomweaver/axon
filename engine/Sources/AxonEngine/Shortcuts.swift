@@ -38,7 +38,7 @@ extension Shortcut {
 
     /// The arguments of open_app for "search YouTube for lofi in Safari". Without a browser the default one is used.
     static func search(_ task: String) -> [String: String]? {
-        let site = "(?:www\\.)?(" + sites.map(\.name).joined(separator: "|") + #")(?:\.com|\.org)?"#
+        let site = "(?:www\\.|en\\.)?(" + sites.map(\.name).joined(separator: "|") + #")(?:\.com|\.org)?"#
         let inBrowser = "(?: (?:in|using|with|в) \(browser))?"
         // Groups: site, query and browsers, in the order they are said.
         let forms: [(pattern: String, site: Int, query: Int)] = [
