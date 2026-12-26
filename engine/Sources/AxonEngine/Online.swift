@@ -11,7 +11,7 @@ final class Online {
     nonisolated static let tool = Tool(
         name: "find_online",
         description:
-            "Find something for the user on the web: a video, music, pictures, a place on a map, the weather, news, a product or any other information. Use it when the user wants a thing and names no app, site or file, or only a browser or YouTube. One call does everything: it opens the browser and the right site, searches, and starts the video or music. So never open the browser or YouTube first. The same video or music again gives another one.",
+            "Find something for the user on the web: a video, music, pictures, a place on a map, the weather, news, a product or any other information. Use it when the user wants a thing and names no app, site or file, or only a browser or YouTube. One call does everything: it opens the browser and the right site, searches, and starts the video or music. So never open the browser or YouTube first. The same video or music again gives another one. Never use it when the user names another site, such as example.com or Wikipedia: open that site.",
         schema: [
             "type": "object",
             "properties": [
@@ -29,10 +29,26 @@ final class Online {
         ("weather", "https://www.google.com/search?q="), ("news", "https://www.google.com/search?tbm=nws&q="), ("product", "https://www.google.com/search?udm=28&q="),
     ]
     nonisolated private static let elsewhere = "https://www.google.com/search?q="
+    nonisolated private static let weatherWords: String = {
+        let w = LanguageConfig.all.flatMap(\.online_weather).map { NSRegularExpression.escapedPattern(for: $0) }
+        return w.isEmpty ? "(?!)" : "(?i)" + w.joined(separator: "|")
+    }()
+    nonisolated private static let genericBrowser: String = {
+        let w = LanguageConfig.all.flatMap(\.online_generic_browser).map { NSRegularExpression.escapedPattern(for: $0) }
+        return "(?i)youtube" + (w.isEmpty ? "" : "|^(?:" + w.joined(separator: "|") + ")$")
+    }()
+    nonisolated private static let pauseButton: String = {
+        let w = LanguageConfig.all.flatMap(\.online_pause_button).map { NSRegularExpression.escapedPattern(for: $0) }
+        return w.isEmpty ? "(?!)" : #"(?i)^(?:"# + w.joined(separator: "|") + #")\b.*\bk\b"#
+    }()
+    nonisolated private static let playButton: String = {
+        let w = LanguageConfig.all.flatMap(\.online_play_button).map { NSRegularExpression.escapedPattern(for: $0) }
+        return w.isEmpty ? "(?!)" : #"(?i)^(?:"# + w.joined(separator: "|") + #")\b.*\bk\b"#
+    }()
     /// An unknown kind is searched like any other information.
     nonisolated static func address(_ kind: String, _ query: String) -> String {
         var q = query.trimmed
-        if kind == "weather", !q.has(#"(?i)weather|forecast|погод|прогноз"#) { q = (q.has(#"\p{Cyrillic}"#) ? "погода " : "weather ") + q }
+        if kind == "weather", !q.has(weatherWords) { q = (q.has(#"\p{Cyrillic}"#) ? "погода " : "weather ") + q }
         let ascii = CharacterSet(charactersIn: "\0"..."\u{7F}").intersection(.alphanumerics).union(CharacterSet(charactersIn: "-._~"))
         return (places.first { $0.kind == kind }?.address ?? elsewhere) + (q.trimmed.addingPercentEncoding(withAllowedCharacters: ascii) ?? "")
     }
@@ -52,7 +68,7 @@ final class Online {
         let video = found.first { !shown.contains($0) } ?? found.first
         let page = video.map { "https://www.youtube.com/watch?v=\($0)" } ?? search
         var open: JSON = ["url": page]
-        if !named.isEmpty, !named.has(#"(?i)youtube|^((the|my|default) )*browser$|^браузере?$"#) {
+        if !named.isEmpty, !named.has(Self.genericBrowser) {
             open["name"] = named
         } else if let front = try? await target.call("frontmost_app", [:]).structured, (front["bundle_id"] as? String ?? "").has(Self.browsers) {
             open["name"] = front["name"] // the one in use, otherwise the default one opens
@@ -99,8 +115,8 @@ final class Online {
             let screen = try await target.call("get_ui_tree", ["app_name": browser])
             let buttons = (screen.structured?["elements"] as? [JSON] ?? []).filter { $0["role"] as? String == "Button" }
             func button(_ pattern: String) -> JSON? { buttons.first { ($0["label"] as? String ?? "").has(pattern) } }
-            if button(#"(?i)^(pause|пауза|приостановить)\b.*\bk\b"#) != nil { return true }
-            if pressed < 3, let b = button(#"(?i)^(play|смотреть|воспроизвести)\b.*\bk\b"#) {
+            if button(pauseButton) != nil { return true }
+            if pressed < 3, let b = button(playButton) {
                 pressed += 1
                 _ = try await target.call("click", ["id": elementID(b["id"])])
             }

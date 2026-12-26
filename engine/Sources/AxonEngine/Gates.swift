@@ -160,6 +160,7 @@ struct LanguageConfig: Decodable {
     var sound_numbers: [String: Int] = [:]
     var popup_offers: [String: [String]] = [:]
     var popup_declines_prefix: [String] = [], popup_declines_word: [String] = []
+    var online_weather: [String] = [], online_play_button: [String] = [], online_pause_button: [String] = [], online_generic_browser: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 
