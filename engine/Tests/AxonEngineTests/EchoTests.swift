@@ -51,6 +51,21 @@ func music(_ seconds: Int) -> [Float] {
         #expect(change < 60, "changed by \(change)")
     }
 
+    /// Nothing is worked out while the speakers are silent. What was learned has to be there when they play again.
+    @Test func picksUpWhereItWasAfterSilence() {
+        let sound = music(8), quiet = [Float](repeating: 0, count: 2 * 16_000), far = sound + quiet + sound.prefix(16_000)
+        var mic = Room().play(far), rng = Seeded(s: 7), voice = [Float](repeating: 0, count: mic.count)
+        for i in 144_000..<152_000 { voice[i] = 800 * sin(Float(i) * 0.09) }
+        for i in mic.indices { mic[i] += voice[i] + Float.random(in: -20...20, using: &rng) }
+        let c = EchoCanceller(), out = cancel(mic, far, c)
+        let said = zip(out[144_512..<152_000], voice[144_256...]).map { $0 - $1 }
+        #expect(loudness(said) < 40, "the voice changed by \(loudness(said))")
+        let again = 161_600..<175_000 // the first second of the music, which would be loud without the filter
+        let left = 20 * log10(loudness(Array(mic[again])) / loudness(Array(out[again])))
+        print("music after silence: \(left) dB quieter")
+        #expect(left > 20)
+    }
+
     /// The wake word and the command after it, with a Russian video and with music playing three times as loud as the person.
     @Test(.enabled(if: FileManager.default.fileExists(atPath: Config.modelFile("ggml-large-v3-turbo-q5_0.bin").path)))
     func hearsCommandsWhileTheMacPlays() async throws {
