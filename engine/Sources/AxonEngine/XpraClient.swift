@@ -70,7 +70,7 @@ public final class XpraClient: @unchecked Sendable {
                 "setting": "auto", "transparency": true, "min-quality": 80, "min-speed": 60,
             ] as [String: Any],
             "metadata.supported": [
-                "title", "has-alpha", "override-redirect", "decorations", "size-constraints", "class-instance", "transient-for", "window-type", "modal", "maximized", "fullscreen", "pid",
+                "title", "has-alpha", "override-redirect", "decorations", "size-constraints", "class-instance", "transient-for", "window-type", "modal", "maximized", "fullscreen", "iconic", "pid",
             ],
             "keyboard": ["enabled": true] as [String: Any], "keymap": ["layout": "us"] as [String: Any],
             "pointer": ["enabled": true] as [String: Any],
@@ -82,7 +82,8 @@ public final class XpraClient: @unchecked Sendable {
     // Input. All of it may be called from any thread.
     public func focus(_ id: Int) { post("window-focus", id, [Any]()) }
     public func requestClose(_ id: Int) { post("window-close", id) }
-    public func configure(_ id: Int, _ f: CGRect) { post("window-configure", id, ["geometry": Self.ints(f)] as [String: Any]) }
+    /// The state holds what changed: whether the window is maximized, fullscreen or iconified.
+    public func configure(_ id: Int, _ f: CGRect, _ state: [String: Bool] = [:]) { post("window-configure", id, ["geometry": Self.ints(f), "state": state] as [String: Any]) }
     public func pointer(_ id: Int, at p: CGPoint, in local: CGPoint) { post("pointer-motion", -1, 0, id, [Int(p.x), Int(p.y)], place(local)) }
     public func button(_ id: Int, _ n: Int, down: Bool, at p: CGPoint, in local: CGPoint, modifiers: [String]) {
         post("pointer-button", -1, 0, id, n, down, [Int(p.x), Int(p.y)], place(local).merging(["modifiers": modifiers]) { $1 })

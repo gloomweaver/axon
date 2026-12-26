@@ -56,3 +56,19 @@ import Testing
     #expect(drag(4) == NSRect(x: 200, y: 220, width: 260, height: 180)) // the bottom right corner
     #expect(drag(8, ago: 5) == start) // too late to be this drag
 }
+/// GTK apps draw their own title bar and buttons, and the Mac does the rest.
+@MainActor @Test func linuxWindowsCanBeResizedAndFillTheScreen() {
+    let w = LinuxWindow(id: 1, owner: LinuxWindows(), popup: false, framed: false)
+    #expect(w.styleMask.contains([.titled, .resizable, .miniaturizable, .fullSizeContentView]) && w.collectionBehavior.contains(.fullScreenPrimary))
+    #expect(w.standardWindowButton(.zoomButton)?.isHidden == true) // the app draws its own
+    let start = NSRect(x: 100, y: 100, width: 500, height: 300)
+    w.setFrame(start, display: false); w.settled = true
+    #expect(w.linuxFrame.size == CGSize(width: 1000, height: 600)) // no room lost to a title bar
+    for state in ["maximized", "fullscreen"] {
+        w.follow([state: true])
+        #expect(w.frame.width > 500 && w.frame.height > 300)
+        #expect(!w.styleMask.contains(.fullScreen)) // nobody clicked in it, so it must not take the whole screen
+        w.follow([state: false])
+        #expect(w.frame == start)
+    }
+}

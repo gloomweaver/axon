@@ -35,6 +35,8 @@ public final class LinuxWindows: XpraWindows {
         update(id, info)
         var content = Self.toMac(frame)
         if !popup, let s = NSScreen.main?.visibleFrame {
+            // Linux keeps no size to return to for an app that starts maximized.
+            if info["maximized"] as? Bool == true { content.size = CGSize(width: s.width * 0.7, height: s.height * 0.7) }
             content.size = CGSize(width: min(content.width, s.width), height: min(content.height, s.height - 28))
             content.origin = CGPoint(x: s.midX - content.width / 2 + cascade, y: max(s.minY, s.midY - content.height / 2 - cascade))
             cascade = cascade >= 120 ? 0 : cascade + 24
@@ -43,6 +45,7 @@ public final class LinuxWindows: XpraWindows {
         // A window that the agent opens must not take the keyboard from the person.
         w.orderFrontRegardless()
         w.settled = true
+        w.follow(info)
         return popup ? nil : w.linuxFrame
     }
     public func update(_ id: Int, _ info: [String: Any]) {
@@ -55,7 +58,11 @@ public final class LinuxWindows: XpraWindows {
             if let m = size("minimum-size") { w.contentMinSize = m }
             if let m = size("maximum-size"), m.width > 0, m.height > 0 { w.contentMaxSize = m }
         }
-        if let p = info["transient-for"] as? Int, let parent = open[p], parent !== w, w.parent == nil { parent.addChildWindow(w, ordered: .above) }
+        if let p = info["transient-for"] as? Int, let parent = open[p], parent !== w, w.parent == nil {
+            parent.addChildWindow(w, ordered: .above)
+            w.collectionBehavior = .fullScreenAuxiliary // a dialog stays with its window
+        }
+        if w.settled { w.follow(info) }
     }
     public func draw(_ id: Int, _ picture: CGImage, _ at: CGRect) { open[id]?.surface.draw(picture, at) }
     public func move(_ id: Int, _ frame: CGRect) { open[id].map { w in w.quietly { w.setFrame(w.frameRect(forContentRect: Self.toMac(frame)), display: true) } } }
@@ -105,16 +112,27 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
     let surface: LinuxSurface
     fileprivate weak var owner: LinuxWindows?
     private let popup: Bool
+    private var ownTitleBar = false
     /// Off while Linux itself changes the frame, so the change is not sent back.
     var settled = false
+    /// What the Mac shows, and what Linux believes. They must match, or a Linux window that thinks it is maximized cannot be resized.
+    private var maximized = false, fullscreen = false
+    private var linux = ["maximized": false, "fullscreen": false]
+    /// Linux repeats every change it is told. A late repeat must not undo a newer change.
+    private var echoes: [(key: String, on: Bool, at: TimeInterval)] = []
+    /// The frame to return to, and the one that fills the screen.
+    private var filling: (from: NSRect, to: NSRect)?
+    private var wantsFull = false, changing = false
 
     init(id: Int, owner: LinuxWindows, popup: Bool, framed: Bool) {
         self.id = id; self.owner = owner; self.popup = popup
         surface = LinuxSurface(frame: .zero)
-        // GTK apps draw their own title bar. The others get one from the Mac.
-        super.init(
-            contentRect: .zero, styleMask: popup ? .borderless : framed ? [.titled, .closable, .miniaturizable, .resizable] : [.borderless, .resizable, .miniaturizable], backing: .buffered,
-            defer: false)
+        // GTK apps draw their own title bar, over the Mac's invisible one. The Mac's edges still resize the window.
+        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+        super.init(contentRect: .zero, styleMask: popup ? .borderless : framed ? style : style.union(.fullSizeContentView), backing: .buffered, defer: false)
+        ownTitleBar = !popup && !framed
+        if ownTitleBar { showTitleBar(false) }
+        collectionBehavior = popup ? .fullScreenAuxiliary : .fullScreenPrimary // said out loud, because Axon has no Dock icon
         isReleasedWhenClosed = false
         isOpaque = framed; backgroundColor = framed ? .windowBackgroundColor : .clear
         hasShadow = true
@@ -128,9 +146,82 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
     override var canBecomeMain: Bool { !popup }
     var linuxFrame: CGRect { LinuxWindows.toLinux(contentRect(forFrameRect: frame)) }
     func quietly(_ change: () -> Void) { settled = false; change(); settled = true }
-    private func report() { if settled, !popup { let f = linuxFrame; owner?.send { $0.configure(id, f) } } }
+    private func report(minimized: Bool = false) {
+        guard settled, !popup else { return }
+        // The person moved or resized a window that filled the screen.
+        if let z = filling, frame != z.to, !isFull, !changing { filling = nil; maximized = false; fullscreen = false }
+        let f = linuxFrame, news = ["maximized": maximized, "fullscreen": fullscreen].filter { linux[$0.key] != $0.value }
+        for (k, on) in news { linux[k] = on; echoes.append((k, on, ProcessInfo.processInfo.systemUptime)) }
+        let state = minimized ? news.merging(["iconified": false]) { $1 } : news
+        owner?.send { $0.configure(id, f, state) }
+    }
     func windowDidMove(_: Notification) { report() }
     func windowDidResize(_: Notification) { report() }
+
+    // Full screen, zoom and minimize
+    private var isFull: Bool { styleMask.contains(.fullScreen) }
+    private func showTitleBar(_ on: Bool) {
+        titlebarAppearsTransparent = !on
+        titleVisibility = on ? .visible : .hidden
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(b)?.isHidden = !on }
+    }
+    /// Linux wants the window maximized, full screen or minimized, or no longer so.
+    func follow(_ info: [String: Any]) {
+        guard !popup else { return }
+        if info["iconic"] as? Bool == true { miniaturize(nil); report(minimized: true) } // still open in Linux, or the agent could not see it
+        func asked(_ key: String) -> Bool? {
+            guard let on = info[key] as? Bool else { return nil }
+            echoes.removeAll { ProcessInfo.processInfo.systemUptime - $0.at > 10 }
+            if let i = echoes.firstIndex(where: { $0.key == key && $0.on == on }) { echoes.remove(at: i); return nil }
+            linux[key] = on
+            return on
+        }
+        if let on = asked("fullscreen"), on != fullscreen {
+            fullscreen = on
+            // What the agent does must not take over the person's screen, so its window only grows.
+            if on ? isKeyWindow : wantsFull { full(on || maximized && filling == nil) } else if on || !maximized { zoom(on) }
+        }
+        if let on = asked("maximized"), on != maximized {
+            maximized = on
+            if !on { if wantsFull { full(false) } else { zoom(false) } } else if surface.clickedOnce { full(true) } else { zoom(true) }
+        }
+    }
+    private func full(_ on: Bool) {
+        wantsFull = on
+        if on != isFull, !changing { toggleFullScreen(nil) } else { report() }
+    }
+    /// Not animated: Linux may send its own size meanwhile, and the window would end up in the wrong place.
+    private func zoom(_ on: Bool) {
+        if on, let s = (screen ?? .main)?.visibleFrame {
+            let small = CGSize(width: min(s.width, contentMaxSize.width), height: min(s.height, contentMaxSize.height))
+            let to = NSRect(x: s.midX - small.width / 2, y: s.maxY - small.height, width: small.width, height: small.height)
+            filling = (filling?.from ?? frame, to)
+            quietly { setFrame(to, display: true) }
+        } else if let z = filling {
+            filling = nil
+            quietly { setFrame(z.from, display: true) }
+        }
+        report()
+    }
+    func windowWillEnterFullScreen(_: Notification) {
+        changing = true; wantsFull = true
+        if ownTitleBar { showTitleBar(true) } // it appears with the menu bar, at the top edge
+    }
+    func windowWillExitFullScreen(_: Notification) { changing = true; wantsFull = false }
+    /// The Mac may have started this, so tell Linux too.
+    func windowDidEnterFullScreen(_: Notification) { if !fullscreen { maximized = true }; settle() }
+    func windowDidExitFullScreen(_: Notification) {
+        if ownTitleBar { showTitleBar(false) }
+        fullscreen = false; maximized = filling != nil
+        if let f = filling?.to { quietly { setFrame(f, display: true) } }
+        settle()
+    }
+    func windowDidFailToEnterFullScreen(_: NSWindow) { wantsFull = false; windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification)) }
+    private func settle() {
+        changing = false
+        report()
+        if wantsFull != isFull { full(wantsFull) } // asked for while the change was under way
+    }
     func windowDidBecomeKey(_: Notification) { owner?.send { $0.focus(id) }; owner?.offerClipboard() }
     /// Linux decides: the app may ask to save first.
     func windowShouldClose(_: NSWindow) -> Bool { owner?.send { $0.requestClose(id) }; return false }
@@ -157,6 +248,9 @@ final class LinuxSurface: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false } // Linux says what moves the window
+    /// Tells a click on the maximize button, which means full screen, from a double-click on the title bar.
+    var clickedOnce: Bool { pressed.map { $0.event.clickCount == 1 && ProcessInfo.processInfo.systemUptime - $0.event.timestamp < 2 } ?? false }
 
     func draw(_ picture: CGImage, _ at: CGRect) {
         let need = CGSize(width: bounds.width * LinuxWindows.scale, height: bounds.height * LinuxWindows.scale)
@@ -231,7 +325,8 @@ final class LinuxSurface: NSView {
         guard let p = pressed, let w = window else { return }
         if let up = p.up {
             pressed = nil
-            guard ProcessInfo.processInfo.systemUptime - up.at < 2 else { return }
+            // A click on the title bar drags nothing, and a double-click may have changed the frame since.
+            guard ProcessInfo.processInfo.systemUptime - up.at < 2, hypot(up.mouse.x - p.mouse.x, up.mouse.y - p.mouse.y) > 2, w.frame.size == p.frame.size else { return }
             if direction == 8 {
                 w.setFrameOrigin(NSPoint(x: p.frame.minX + up.mouse.x - p.mouse.x, y: p.frame.minY + up.mouse.y - p.mouse.y))
             } else {
@@ -296,6 +391,7 @@ final class LinuxSurface: NSView {
     override func keyUp(with e: NSEvent) { if held.contains(e.keyCode) { key(e, false) } }
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
         guard window?.firstResponder === self, window?.isKeyWindow == true, e.type == .keyDown, e.modifierFlags.contains(.command) else { return false }
+        if e.modifierFlags.contains(.control), e.characters(byApplyingModifiers: .command) == "f" { window?.toggleFullScreen(nil); return true }
         // Command-Q quits the Linux app, and the Mac keeps Command-Tab and the like for itself.
         key(e, true); key(e, false)
         return true
