@@ -34,6 +34,7 @@ cat > "$app/Contents/Info.plist" <<P
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Axon listens for its name and for dictation. Audio stays on this Mac.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Axon removes what your Mac is playing from the microphone, so it hears you over videos and music. Audio stays on this Mac.</string>
+<key>NSCameraUsageDescription</key><string>With eye tracking on, Axon uses the camera to see where on the screen you are looking. Pictures are never saved and never leave this Mac.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Axon talks to its sandbox VM, which macOS treats as a device on your local network.</string>
 <key>NSAppTransportSecurity</key><dict>
 <key>NSAllowsLocalNetworking</key><true/>
