@@ -19,7 +19,7 @@ public final class TraceStore: @unchecked Sendable {
     }
 
     /// Goes up when a table is added.
-    private static let version = 1
+    private static let version = 2
 
     /// Opens the database for one piece of work, so the app and the command line tool can share it. Nil when there is none yet.
     private func open<T>(create: Bool = false, _ work: (Database) throws -> T) throws -> T? {
@@ -40,6 +40,12 @@ public final class TraceStore: @unchecked Sendable {
                     CREATE TABLE IF NOT EXISTS step (request TEXT NOT NULL REFERENCES request ON DELETE CASCADE, n INTEGER NOT NULL,
                     kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL, took REAL, PRIMARY KEY (request, n))
                     """)
+                // What belongs to a step but is no text. The person's voice belongs to the first one.
+                try db.run(
+                    """
+                    CREATE TABLE IF NOT EXISTS media (request TEXT NOT NULL REFERENCES request ON DELETE CASCADE, n INTEGER NOT NULL,
+                    type TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY (request, n))
+                    """)
                 try db.run("PRAGMA user_version = \(Self.version)")
                 try db.run("COMMIT")
             }
@@ -54,13 +60,14 @@ public final class TraceStore: @unchecked Sendable {
         try f.setResourceValues(out)
     }
 
-    func save(_ steps: [Trace.Step], _ start: Date) throws {
+    func save(_ steps: [Trace.Step], _ start: Date, _ voice: Data? = nil) throws {
         guard !steps.isEmpty else { return }
         let id = "\(Int(start.timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))"
         try open(create: true) { db in
             try db.run("BEGIN IMMEDIATE")
-            try db.run("INSERT INTO request (id, bytes) VALUES (?, ?)", id, steps.reduce(0) { $0 + $1.title.utf8.count + $1.text.utf8.count })
+            try db.run("INSERT INTO request (id, bytes) VALUES (?, ?)", id, steps.reduce(voice?.count ?? 0) { $0 + $1.title.utf8.count + $1.text.utf8.count })
             for (n, s) in steps.enumerated() { try db.run("INSERT INTO step VALUES (?, ?, ?, ?, ?, ?, ?)", id, n, s.kind.rawValue, s.title, s.text, s.at, s.took) }
+            if let voice { try db.run("INSERT INTO media VALUES (?, 0, 'audio/aac', ?)", id, voice) }
             try prune(db)
             try db.run("COMMIT")
         }
@@ -90,7 +97,9 @@ public final class TraceStore: @unchecked Sendable {
         try open { db in
             var steps: [Trace.Step] = []
             try db.run("SELECT \(Self.columns) FROM step WHERE request = ? ORDER BY n", id) { steps.append(Self.step($0)) }
-            return steps.isEmpty ? nil : Trace(id: id, steps: steps)
+            var voice: Data?
+            try db.run("SELECT data FROM media WHERE request = ? AND n = 0", id) { voice = $0.data(0) }
+            return steps.isEmpty ? nil : Trace(id: id, steps: steps, voice: voice)
         } ?? nil
     }
     public func delete(_ id: String) throws { _ = try open { try $0.run("DELETE FROM request WHERE id = ?", id) } }
@@ -117,6 +126,7 @@ final class Database {
     struct Row {
         fileprivate let s: OpaquePointer
         func text(_ i: Int32) -> String { sqlite3_column_text(s, i).map { String(decoding: UnsafeBufferPointer(start: $0, count: Int(sqlite3_column_bytes(s, i))), as: UTF8.self) } ?? "" }
+        func data(_ i: Int32) -> Data { sqlite3_column_blob(s, i).map { Data(bytes: $0, count: Int(sqlite3_column_bytes(s, i))) } ?? Data() }
         func number(_ i: Int32) -> Double? { sqlite3_column_type(s, i) == SQLITE_NULL ? nil : sqlite3_column_double(s, i) }
     }
     private var db: OpaquePointer?
@@ -139,6 +149,7 @@ final class Database {
         for (i, v) in zip(Int32(1)..., values) {
             switch v {
             case let v as String: try check(sqlite3_bind_text(s, i, v, Int32(v.utf8.count), copy))
+            case let v as Data: try check(v.withUnsafeBytes { sqlite3_bind_blob(s, i, $0.baseAddress, Int32(v.count), copy) })
             case let v as Int: try check(sqlite3_bind_int64(s, i, Int64(v)))
             case let v as Double: try check(sqlite3_bind_double(s, i, v))
             default: try check(sqlite3_bind_null(s, i))

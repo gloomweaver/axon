@@ -1,3 +1,4 @@
+import AVFoundation
 import AxonDaemonCore
 import Foundation
 import Testing
@@ -153,6 +154,74 @@ struct TraceTests {
             try await g.waitForAll()
         }
         #expect(try store.list().count == 20)
+    }
+    /// Two seconds of a tone that slides up.
+    let tone: PCM = (0..<32_000).map { Int16(9000 * sin(Double($0) * (0.05 + Double($0) / 400_000))) }
+
+    @Test func aVoiceSurvivesPacking() throws {
+        let d = try #require(AAC.encode(tone))
+        #expect(d.count < tone.count * 2 / 6)
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).aac")
+        defer { try? FileManager.default.removeItem(at: f) }
+        try d.write(to: f)
+        let file = try AVAudioFile(forReading: f), b = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 40_000))
+        try file.read(into: b)
+        let out = (0..<Int(b.frameLength)).map { Double(b.floatChannelData![0][$0]) }, x = tone.map { Double($0) / 32768 }
+        func fit(_ late: Int) -> Double {
+            var xy = 0.0, xx = 0.0, yy = 0.0
+            for i in stride(from: 4000, to: min(x.count, out.count - late) - 4000, by: 7) { xy += x[i] * out[i + late]; xx += x[i] * x[i]; yy += out[i + late] * out[i + late] }
+            return xy / (xx * yy).squareRoot()
+        }
+        #expect(abs(out.count - x.count) < 5000)
+        #expect((0..<4000).map(fit).max()! > 0.95) // the codec starts a little late
+    }
+    @Test func theVoiceIsKeptUnlessAPasswordWasInvolved() async throws {
+        defer { clean() }
+        func voice(_ text: String, _ steps: [Step]) async throws -> Data? {
+            let e = Engine(sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Script(steps)) { _, _ in Form() }
+            e.ask = { _ in true }
+            e.traces = store
+            _ = try await e.run(text, spoken: true, sound: tone)
+            return try store.list().first.flatMap { try store.load($0.id) }?.voice
+        }
+        let kept = try #require(try await voice("make it bold", [.say("ok")])), size = { try Data(contentsOf: store.file).range(of: kept.dropFirst(100).prefix(200)) != nil }
+        #expect(abs((AAC.encode(tone)?.count ?? 0) - kept.count) < 50)
+        #expect(try size())
+        #expect(try await voice("my password is swordfish9", [.say("ok")]) == nil)
+        #expect(try await voice("sign in", [.call("get_ui_tree", [:]), .call("type", ["id": 3, "text": "hunter22"]), .say("ok")]) == nil)
+        #expect(try store.list().count == 3)
+        try store.delete(try #require(try store.list().last?.id))
+        #expect(try !size())
+        power.on = false
+        try await run("quiet", [.say("ok")])
+        #expect(try store.list().count == 2)
+    }
+    /// The real wake word and voice detection on a synthetic voice, with a stand-in for whisper.
+    @Test(.enabled(if: ["melspectrogram", "embedding_model", "silero_vad"].allSatisfy { FileManager.default.fileExists(atPath: Config.modelFile("\($0).onnx").path) }))
+    func onlyTheRequestItselfIsHeard() async throws {
+        defer { clean() }
+        let e = Engine(sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Script([.say("ok"), .say("ok"), .say("ok")])) { _, _ in Form() }
+        e.traces = store
+        let request = try await speak("Axon, open Notes and make a list"), other = try await speak("Lovely weather")
+        func listen(_ pcm: PCM) async throws -> Int {
+            let before = try store.list().count
+            try await e.listen(
+                to: AsyncStream { k in
+                    for c in chunks(pcm) { k.yield(c) }; k.finish()
+                }, chime: false
+            ) { $0.count > request.count * 8 / 10 ? "Axon, open Notes" : "Lovely weather" }
+            for _ in 0..<20 where try store.list().count == before { try await Task.sleep(for: .milliseconds(25)) }
+            return try store.list().count - before
+        }
+        #expect(try await listen(gap + other + gap + request + gap) == 1)
+        let kept = try #require(try store.load(store.list()[0].id)?.voice), seconds = try AVAudioPlayer(data: kept, fileTypeHint: "public.aac-audio").duration
+        // With the pause that ends it and a little before the name, but not the sentence before.
+        #expect(abs(seconds - Double(request.count) / 16_000) < 1.5)
+        print("TRACE voice \(kept.count) bytes for \(seconds) s, the request alone \(Double(request.count) / 16_000) s")
+        e.deaf = true
+        #expect(try await listen(request + gap) == 0)
+        e.deaf = false; power.on = false
+        #expect(try await listen(request + gap) == 0)
     }
     @Test func recordingCostsNextToNothing() async throws {
         defer { clean() }

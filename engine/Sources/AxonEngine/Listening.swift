@@ -16,7 +16,8 @@ public final class ModelEars: Ears {
 }
 
 public enum Heard: Equatable, Sendable {
-    case command(String)
+    /// With the sound it was read from, when that is wanted.
+    case command(String, PCM = [])
     case dictation(String)
     /// A phrase said while a question was open. The name is cut off, and named says whether it was there. Short means it was hardly longer than one word.
     case answer(String, named: Bool, short: Bool)
@@ -51,7 +52,7 @@ public actor Listener {
     public private(set) var overheard = false
     public var awake: Bool { state != .asleep }
     private let onState: @Sendable (Status?) -> Void, onWake: @Sendable () -> Void, onTalk: @Sendable () -> Void
-    private let onText: @Sendable (String, Bool) -> Void
+    private let onText: @Sendable (String, Bool) -> Void, keepsSound: @Sendable () -> Bool
     private let look: @Sendable () async -> Pointed?
     private var seen: Task<Pointed?, Never>?
     private var reported: Status?
@@ -64,10 +65,11 @@ public actor Listener {
         ears: Ears, phrase: WakePhrase = .axon, onLive: (@Sendable (String) -> Void)? = nil,
         onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onTalk: @escaping @Sendable () -> Void = {},
         onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
+        keepsSound: @escaping @Sendable () -> Bool = { false },
         look: @escaping @Sendable () async -> Pointed? = { nil },
         transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.phrase = phrase; self.onLive = onLive; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.look = look; self.transcribe = transcribe
+        self.ears = ears; self.phrase = phrase; self.onLive = onLive; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.keepsSound = keepsSound; self.look = look; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -202,9 +204,13 @@ public actor Listener {
         quiet = voice ? 0 : quiet + 1
         if quiet < silence, speech.count < longest { return nil }
         let text = try await transcribe(speech.flatMap { $0 }).trimmed
+<<<<<<< HEAD
         speech = []; quiet = 0
         guard called(text) != nil else { return nil }
         glance() // late, but the selection is usually still there
+=======
+        guard afterName(text) != nil else { speech = []; quiet = 0; return nil }
+>>>>>>> b20a2f9 (feat: keep the sound of a spoken request)
         onWake()
         named = true
         return try await finish(text)
@@ -217,7 +223,7 @@ public actor Listener {
 
     static let dictate = #"(?i)^(?:start )?dictat(?:e|ion)\b[\s,.:!]*"#
     private func finish(_ known: String? = nil) async throws -> Heard? {
-        let wasNamed = named, text = if let known { known } else { try await transcribe(speech.flatMap { $0 }).trimmed }
+        let sound = speech, wasNamed = named, text = if let known { known } else { try await transcribe(speech.flatMap { $0 }).trimmed }
         let rest = wasNamed ? called(text) : phrase.after(text)
         onText(text, !wasNamed || rest != nil)
         if wasNamed, rest == nil {
@@ -243,7 +249,7 @@ public actor Listener {
         let now = seen
         sleep()
         seen = now
-        return .command(said)
+        return .command(said, keepsSound() ? sound.flatMap { $0 } : [])
     }
 }
 
@@ -359,6 +365,7 @@ extension Engine {
                 onText: { [weak self] t, named in
                     Task { @MainActor in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"\(v.phrase.text)\" in: \(t)" }
                 },
+                keepsSound: { [traces] in traces?.isOn() == true },
                 look: look, transcribe: recognize)
             onPanic = { Task { await l.sleep() } }
             onMute = { off in
@@ -387,7 +394,7 @@ extension Engine {
         for try await sound in sounds {
             if sound.playing { played = sound.at }
             defer { reached = sound.at }
-            if muted { if hearing != nil { await ears.sleep() }; voice.resume(); continue }
+            if muted || deaf { if hearing != nil { await ears.sleep() }; voice.resume(); continue }
             if let tap {
                 if hearing != nil { await ears.sleep() }
                 await tap(sound.pcm)
@@ -408,21 +415,21 @@ extension Engine {
             case .answer(let text, let named, let short):
                 if named, steer(text, ears) { continue }
                 if let open { heardAnswer(open, text, named: named, short: short, at: sound.at) }
-            case .command(let said):
+            case .command(let said, let audio):
                 let text = apps.fix(said)
                 let seen = await ears.takeSeen()
-                await command(text, ears, overheard: ears.overheard, seen: seen)
+                await command(text, ears, overheard: ears.overheard, sound: audio, seen: seen)
             }
         }
     }
 
-    private func command(_ text: String, _ listener: Listener, overheard: Bool, seen: Task<Pointed?, Never>?) async {
+    private func command(_ text: String, _ listener: Listener, overheard: Bool, sound: PCM = [], seen: Task<Pointed?, Never>?) async {
         if Steer.parse(text) == .stop || (voice.active || overheard) && Settings.plain(text).has("^(?:\(Self.quiet))$") { return cancel(whole: Steer.parse(text) == .stop) }
         if overheard, voice.echoes(text) { return voice.resume() }
         if text.has(Listener.dictate) { return toggleDictation() }
         if !busy, Intent.wantsToType(text) { voice.stop(); onType(); return }
         if settings.hear(text) != nil {
-            _ = try? await run(text, aloud: true)
+            _ = try? await run(text, spoken: true, aloud: true, sound: sound)
             return voice.resume()
         }
         let reading = voice.active
@@ -432,7 +439,7 @@ extension Engine {
         cancel()
         work(listener) {
             while self.busy { try await Task.sleep(for: .milliseconds(10)) }
-            return try await self.run(text, aloud: true, seen: seen)
+            return try await self.run(text, spoken: true, aloud: true, sound: sound, seen: seen)
         }
     }
 
