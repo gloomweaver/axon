@@ -32,6 +32,25 @@ The logo at the top of the screen shows what Axon is doing. It never takes the f
 change. Speech is turned into text on your Mac, also when it is not meant for Axon, and dropped unless it starts with
 "Axon". Run `axon listen` to see what it hears.
 
+## Programs
+
+Some tasks take hundreds of quick, exact moves. For those Axon writes a program while it works: it looks at the window, writes
+JavaScript, runs it, looks again, and corrects it until the goal is reached. Nothing is prepared for single tasks.
+
+- **Acts or plans.** A program clicks, drags and types itself, or returns data such as a plan, which Axon then carries out step by step.
+- **Reacts quickly.** It can follow a window, or a small area of it, as a stream of up to 60 pictures a second. Axon tells the
+  model how fast the program really was, so that the next version can choose better.
+- **Kept for a while.** A program that worked is used again for the same kind of task, and corrected when it no longer fits.
+  It is a file in `~/.axon/programs` that you can read or delete. Axon deletes it after 7 days without use. When several programs
+  did a part of the task, the model joins them, and the joined program first runs at the next task.
+- **Locked in.** A program runs in a process of its own without access to files, the network or other apps. It is stopped after
+  10 minutes, after a minute without a click or key, or when it uses too much memory. It can only ask Axon for pictures, clicks
+  and keys in the one window it works on.
+- **Confirmations stay.** On your own screen Axon asks before it starts a program, and again before a button that sends,
+  buys or deletes something.
+
+Programs work on this Mac's screen and in the macOS sandbox.
+
 ## Install
 
 You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory. The sandboxes need more memory and
@@ -83,6 +102,9 @@ Environment variables, all optional:
 | `AXON_MODEL` | `qwen3.5:9b` | Any Ollama model that can call tools |
 | `AXON_THINK` | `0` | `1` lets the model think before each step, which is much slower and did not get more tasks right |
 | `AXON_VISION_MODEL` | `qwen2.5vl:7b` | Looks at windows that describe nothing to screen readers |
+| `AXON_CODE_MODEL` | the same as `AXON_MODEL` | Writes programs. It must understand pictures |
+| `AXON_CODE_THINK` | `0` | `1` lets that model think before it writes |
+| `AXON_PROGRAM_DAYS` | `7` | A program is deleted when it was not used for this long |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
 

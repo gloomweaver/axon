@@ -37,6 +37,11 @@ public enum Config {
     /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
     public static let think = env("AXON_THINK", "0") == "1"
     public static let visionModel = env("AXON_VISION_MODEL", "qwen2.5vl:7b")
+    /// Writes the programs for tasks where single steps are too slow.
+    public static let codeModel = env("AXON_CODE_MODEL", model)
+    public static let codeThink = env("AXON_CODE_THINK", "0") == "1"
+    /// A saved program is deleted when it was not used for this long.
+    public static let programDays = Double(env("AXON_PROGRAM_DAYS", "7")) ?? 7
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// The VM is suspended after this long without a call. 0 turns that off.
     public static let idleSuspend = (Double(env("AXON_IDLE_MINUTES", "10")) ?? 10) * 60

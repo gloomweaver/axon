@@ -5,6 +5,8 @@ public struct Message {
     public var role: String, content: String, calls: [ToolCall] = [], toolName: String?
     /// Screen contents after the call. Only the newest one is sent to the model.
     public var tree: String?
+    /// Base64 pictures the model sees with the text.
+    public var images: [String] = []
     public init(role: String, content: String, calls: [ToolCall] = [], toolName: String? = nil, tree: String? = nil) {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }
@@ -16,21 +18,39 @@ public protocol Brain {
     func chat(_ messages: [Message], tools: [Tool]) async throws -> Message
     /// Describes a base64 image.
     func look(_ image: String, _ question: String) async throws -> String
+    /// The same model for a question with a one-line answer.
+    func brief() -> Brain
 }
+extension Brain { public func brief() -> Brain { self } }
 
 /// The runtime for a model name. AXON_MODEL picks it.
 public func makeBrain(_ model: String = Config.model) -> Brain {
     Ollama(model: model)
 }
 
+/// The model that writes programs. They are longer than a step, and need room for pictures.
+public func makeCoder(_ model: String = Config.codeModel) -> Brain {
+    var o = Ollama(model: model)
+    o.think = Config.codeThink; o.context = 65_536; o.limit = o.think ? 30_000 : 6000
+    // Without thinking a model tends to go on after its program with the next one. It should see what the first one did instead.
+    // With thinking the model's own settings stay, because others make it think in circles.
+    o.options = o.think ? ["temperature": NSNull()] : ["temperature": 0.6, "stop": ["\n```\n"]]
+    return o
+}
+
 public struct Ollama: Brain {
-    var url = Config.ollama, model: String, vision = Config.visionModel, think = Config.think
+    var url = Config.ollama, model: String, vision = Config.visionModel, think = Config.think, context = 16_384, limit = 4096, options: JSON = [:]
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
+        c.timeoutIntervalForRequest = 1200; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
     public init(model: String = Config.model) { self.model = model }
+    public func brief() -> Brain {
+        var o = self
+        o.think = false; o.limit = 200; o.options = [:]
+        return o
+    }
 
     private func post(_ body: JSON) async throws -> JSON {
         var r = URLRequest(url: url.appendingPathComponent("api/chat"))
@@ -48,11 +68,12 @@ public struct Ollama: Brain {
         var j: JSON = ["role": m.role, "content": m.content]
         if !m.calls.isEmpty { j["tool_calls"] = m.calls.map { ["function": ["name": $0.name, "arguments": $0.args] as JSON] } }
         if let t = m.toolName { j["tool_name"] = t }
+        if !m.images.isEmpty { j["images"] = m.images }
         return j
     }
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message {
         let m = try await post([
-            "model": model, "messages": messages.map(Self.encode), "think": think, "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] as JSON,
+            "model": model, "messages": messages.map(Self.encode), "think": think, "options": (["temperature": 0, "num_ctx": context, "num_predict": limit].merging(options) { $1 }.filter { !($0.value is NSNull) }) as JSON,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ])
         let calls = (m["tool_calls"] as? [JSON] ?? []).compactMap { $0["function"] as? JSON }.map { ToolCall($0["name"] as? String ?? "", $0["arguments"] as? JSON ?? [:]) }
