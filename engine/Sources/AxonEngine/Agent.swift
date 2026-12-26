@@ -67,7 +67,7 @@ final class Agent {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let p = passwords, history.count - p <= 40 { Trace.cover() } // the model still sees it
         for i in history.indices { history[i].notes = nil }
-        self.task = task; given = []; asked = nil; trail = Trail()
+        self.task = task; given = []; asked = nil; trail = Trail(task)
         if !host.remembers { trail.close() }
         history.append(Message(role: "user", content: task))
         if host.remembers { history[history.count - 1].notes = await recall((try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { Self.app($0) }.map { place($0, nil) }) }

@@ -6,6 +6,9 @@ import Foundation
 /// address of a search. So nothing that somebody typed, wrote or is called can be in it, and a page cannot put sentences into it. It is
 /// only given out again for the app or site it came from.
 struct Trail {
+    /// The words of the request.
+    private let asked: Set<String>
+    init(_ task: String = "") { asked = Set(Words.split(task)) }
     private var steps: [(place: Memory.Place, text: String?)] = [], typed: [(place: Memory.Place, text: String)] = []
     /// The address that opens a search on a site.
     private var direct: (site: String, address: String)?
@@ -21,7 +24,8 @@ struct Trail {
         let secret = elements.contains { $0.role == "SecureTextField" }
         if secret || Self.isPrivate(app, page?.host) || text.has(#"(?i)\b(?:incognito|private browsing|inprivate|инкогнито|частный доступ)\b"#) { return close() }
         labels.formUnion(elements.map(\.label))
-        if let page, let site = page.host.map(Memory.Place.host), direct == nil { direct = Self.search(page, typed.filter { $0.place.site == site }.map(\.text)).map { (site, $0) } }
+        // The last one counts, because the way there can lead through a search engine.
+        if let page, let site = page.host.map(Memory.Place.host), let a = Self.search(page, typed.filter { $0.place.site == site }.map(\.text), asked) { direct = (site, a) }
     }
     /// An action that worked, in the place where it began.
     mutating func did(_ c: ToolCall, _ e: Element?, at place: Memory.Place?) {
@@ -46,7 +50,7 @@ struct Trail {
         // Where a step names something of the person's own, the way ends.
         var way: [String] = []
         for s in steps.map(\.text).prefix(while: { $0 != nil }).compactMap({ $0 }) where s != way.last { way.append(s) }
-        guard !way.isEmpty else { return nil }
+        guard way.contains(where: { $0.contains("\"") || $0.contains("+") }) else { return nil } // the rest is plain to see
         let here = Words.Bag("\(way.joined(separator: " ")) \(place.name)").meanings
         let about = does.union(wanted.intersection(here)).sorted().joined(separator: " ")
         let p =
@@ -91,14 +95,21 @@ struct Trail {
         return parts.allSatisfy { Words.isPlain($0) || ["m", "en", "ru", "docs", "drive", "app", "web"].contains($0) }
     }
     /// The address of a search with the words taken out. Everything else in the address must be plain, and other parts of the query go.
-    static func search(_ page: URL, _ typed: [String]) -> String? {
-        guard page.scheme == "https", let host = page.host, page.user == nil, page.port == nil, let q = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+    static func search(_ page: URL, _ typed: [String], _ asked: Set<String> = []) -> String? {
+        guard page.scheme == "https", let host = page.host, page.user == nil, page.port == nil else { return nil }
         let words = Set(typed.map { $0.trimmed.lowercased() }.filter { !$0.isEmpty })
-        guard let key = q.first(where: { $0.value.map { words.contains($0.replacingOccurrences(of: "+", with: " ").trimmed.lowercased()) } == true })?.name, key.has("^[A-Za-z_]{1,20}$") else {
-            return nil
+        /// Whether it is what was typed, or made of words of the request that are not just the name of the site.
+        func isWanted(_ v: String) -> Bool {
+            let v = v.replacingOccurrences(of: "+", with: " ").trimmed.lowercased(), parts = Set(Words.split(v))
+            return words.contains(v) || !parts.isEmpty && parts.isSubset(of: asked) && !parts.isSubset(of: Set(Words.split(host)))
         }
-        let path = page.path.split(separator: "/").map(String.init)
-        guard path.count <= 3, path.allSatisfy({ $0.has("^[a-z]$") || Words.isPlain($0) && $0.has("^[A-Za-z_-]+$") }) else { return nil }
-        return "https://\(host)/\(path.joined(separator: "/"))?\(key)=WORDS"
+        func isPlain(_ path: [String]) -> Bool { path.count <= 3 && path.allSatisfy { $0.has("^[a-z]$") || $0 == "wiki" || Words.isPlain($0) && $0.has("^[A-Za-z_-]+$") } }
+        var path = page.path.split(separator: "/").map(String.init)
+        if let key = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.value.map(isWanted) == true })?.name, key.has("^[A-Za-z_]{1,20}$"), isPlain(path) {
+            return "https://\(host)/\(path.joined(separator: "/"))?\(key)=WORDS"
+        }
+        // Some sites have the words in the path, such as /wiki/Red_bicycle.
+        guard path.count > 1, let last = path.popLast(), isWanted(last), isPlain(path) else { return nil }
+        return "https://\(host)/\(path.joined(separator: "/"))/WORDS"
     }
 }
