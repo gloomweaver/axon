@@ -73,6 +73,7 @@ struct Trail {
             return "press \(k)"
         }
         guard let e else { return c.name == "type" ? "type with the keyboard, without an id" : nil }
+        if e.label.isEmpty, c.name == "type", e.role.has("^[A-Za-z]{1,30}$") { return "type into the \(e.role)" }
         // What sends, buys or deletes something is never part of a way.
         guard Words.isPlain(e.label), !e.label.has(Gates.riskyLabel), e.role.has("^[A-Za-z]{1,30}$") else { return nil }
         return "\(c.name == "type" ? "type into" : "click") \(e.role) \"\(e.label)\""
