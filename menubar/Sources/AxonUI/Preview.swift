@@ -47,6 +47,19 @@ public enum Preview {
         return b.cgImage
     }
 
+    /// The settings window with its frame, on every page.
+    static func settings(dark: Bool) -> [(page: SettingsPage, image: CGImage)] {
+        let model = Model(), place = SettingsWindow.Place(), w = SettingsWindow.make(model, place)
+        w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return SettingsPage.allCases.compactMap { p in
+            place.page = p
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5)) // the page looks for models and programs
+            guard let v = w.contentView?.superview, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+            v.cacheDisplay(in: v.bounds, to: b)
+            return b.cgImage.map { (p, $0) }
+        }
+    }
+
     /// `papers` are wallpaper files, light first and then dark.
     public static func write(to dir: URL, papers: [String]) {
         let p: [(NSImage?, Bool)] = [false, true].enumerated().map { i, dark in (i < papers.count ? NSImage(contentsOfFile: papers[i]) : nil, dark) }
@@ -59,6 +72,7 @@ public enum Preview {
         save([1.42].compactMap { image(Sheet(papers: p, t: $0), scale: 2) }, "states.png", .png)
         let store = ModelStore(ModelSpec.list, missing: true)
         save([drawn(ModelsCard(store: store) { _ in }.padding(20))].compactMap { $0 }, "models.png", .png)
+        for dark in [false, true] { for (p, i) in settings(dark: dark) { save([i], "settings-\(p.rawValue.lowercased())\(dark ? "-dark" : "").png", .png) } }
         save((0..<112).compactMap { image(Sheet(papers: p, t: 0.5 + Double($0) * 0.04), scale: 1) }, "states.gif", .gif)
     }
 }

@@ -147,17 +147,24 @@ struct OllamaLibrary: Sendable {
         c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
+    static var isInstalled: Bool { FileManager.default.fileExists(atPath: "/Applications/Ollama.app") || (try? Programs.path("ollama")) != nil }
     static var problem: String {
-        let there = FileManager.default.fileExists(atPath: "/Applications/Ollama.app") || (try? Programs.path("ollama")) != nil
-        return there ? "Ollama is not running. Open it, and Axon goes on." : "Ollama is not installed. Get it from ollama.com and open it."
+        isInstalled ? "Ollama is not running. Open it, and Axon goes on." : "Ollama is not installed. Get it from ollama.com and open it."
     }
 
     /// Names and digests, or nil when Ollama does not answer.
     func installed() async -> [String: String]? {
+        await tags().map { Dictionary($0.map { ($0.name, $0.digest) }, uniquingKeysWith: { a, _ in a }) }
+    }
+    /// What each model can do, such as "tools" and "vision". Nil for a model when an older Ollama does not say.
+    func abilities() async -> [String: Set<String>?]? {
+        await tags().map { Dictionary($0.map { ($0.name, $0.abilities) }, uniquingKeysWith: { a, _ in a }) }
+    }
+    private func tags() async -> [(name: String, digest: String, abilities: Set<String>?)]? {
         guard let (data, _) = try? await Self.session.data(for: URLRequest(url: url.appendingPathComponent("api/tags"), timeoutInterval: 5)),
             let models = (try? JSONSerialization.jsonObject(with: data) as? JSON)?["models"] as? [JSON]
         else { return nil }
-        return Dictionary(models.compactMap { m in (m["name"] as? String).map { ($0, m["digest"] as? String ?? "") } }, uniquingKeysWith: { a, _ in a })
+        return models.compactMap { m in (m["name"] as? String).map { ($0, m["digest"] as? String ?? "", (m["capabilities"] as? [String]).map(Set.init)) } }
     }
 
     private func ask(_ method: String, _ path: String, _ body: JSON) async throws -> JSON {

@@ -9,9 +9,17 @@ public final class Model: ObservableObject {
     @Published public var mood: Mood
     @Published public var since = Date.now
     var previous: Mood
-    @Published public var logoVisible = true
+    @Published public var logoVisible = UserDefaults.standard.object(forKey: "Logo") as? Bool != false { didSet { UserDefaults.standard.set(logoVisible, forKey: "Logo") } }
+    /// Off keeps the microphone closed.
+    @Published var listens = UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
+        didSet {
+            UserDefaults.standard.set(listens, forKey: "Listen")
+            listen()
+        }
+    }
+    private var ears: Task<Void, Never>?
     public let engine: Engine
-    public let models = ModelStore()
+    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow()
     /// Shows what has to be downloaded, and asks.
     var onModels: () -> Void = {}
     /// Shows or hides the Peek window when the agent asks for it.
@@ -44,10 +52,31 @@ public final class Model: ObservableObject {
         }
         models.working = { [engine] in engine.busy }
         Task { await prepareModels() }
-        // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
-        if UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
-            while !models.has(.hearing) { try? await Task.sleep(for: .milliseconds(500)) }
-            do { try await engine.listen(to: Microphone().chunks()) } catch { engine.fail(error) }
+        listen()
+    }
+    /// Opens the microphone, or closes it when the person does not want Axon to listen.
+    private func listen() {
+        ears?.cancel()
+        guard listens else { return }
+        ears = Task {
+            do {
+                while !models.has(.hearing) { try await Task.sleep(for: .milliseconds(500)) }
+                try await engine.listen(to: Microphone().chunks())
+            } catch { if !Task.isCancelled { engine.fail(error) } }
+        }
+    }
+    /// Takes over a choice from the settings window at once. Nil goes back to Axon's own default.
+    func choose(_ p: Preference, _ value: String?) {
+        objectWillChange.send()
+        p.value = value
+        switch p {
+        case .model:
+            // Ollama refuses to let a model think that cannot.
+            Preference.think.value = models.thinks(Config.model) ? nil : "0"
+            Task { await models.follow() }
+        case .visionModel: Task { await models.follow() }
+        case .idleMinutes: engine.idleSuspend = Config.idleSuspend
+        case .think: break
         }
     }
     /// Downloads what is missing once the person has agreed. Everything that does not need a missing model works meanwhile.
@@ -98,6 +127,7 @@ public struct MenuView: View {
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command])
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }
         Toggle("Show the logo", isOn: $model.logoVisible)
+        Button("Settings…") { model.settings.open(model) }.keyboardShortcut(",")
         Divider()
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
         Button("Quit Axon") { model.quit() }

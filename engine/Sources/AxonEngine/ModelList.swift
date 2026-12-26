@@ -40,7 +40,7 @@ public struct ModelSpec: Sendable {
     private static let wake = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
 
     /// The Ollama model that the list names for a use.
-    static func ollama(_ use: Use) -> String {
+    public static func ollama(_ use: Use) -> String {
         list.first { if case .ollama = $0.source { $0.uses.contains(use) } else { false } }?.name ?? ""
     }
     /// The list without the models that a setting such as AXON_MODEL replaces.

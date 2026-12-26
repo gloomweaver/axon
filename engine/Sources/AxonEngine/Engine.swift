@@ -48,7 +48,7 @@ public final class Engine: AgentHost {
     private var running: Task<String, Error>?
     private var question: (id: String, text: String, reply: CheckedContinuation<Bool, Error>)?
     /// Seconds without work before a VM is suspended. 0 never suspends.
-    var idleSuspend = Config.idleSuspend
+    public var idleSuspend = Config.idleSuspend { didSet { if !awake.isEmpty { touch() } } }
     private var awake: Set<Mode> = []
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
