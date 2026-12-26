@@ -256,5 +256,6 @@
   "lesson_private_browsing": ["инкогнито", "частный доступ"],
   "lesson_address_bar": [],
   "lesson_address_bar_prefixes": ["адрес"],
-  "lesson_private_hosts": ["банк"]
+  "lesson_private_hosts": ["банк"],
+  "counter_of": ["из"]
 }

@@ -301,5 +301,6 @@
   "lesson_private_browsing": ["incognito", "private browsing", "inprivate"],
   "lesson_address_bar": ["address", "smart search"],
   "lesson_address_bar_prefixes": [],
-  "lesson_private_hosts": ["bank"]
+  "lesson_private_hosts": ["bank"],
+  "counter_of": ["out of", "of", "von"]
 }
