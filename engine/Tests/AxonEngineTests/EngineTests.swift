@@ -136,6 +136,24 @@ struct EngineTests {
         let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)
         #expect(try await id.engine.run("what does it show") == "It shows nothing.")
     }
+    @Test func aNumberThatNobodyGaveIsNotTyped() async throws {
+        let r = rig([.call("type", ["id": 1, "text": "+49 151 23456789"]), .say("NO"), .call("get_ui_tree", [:]), .call("type", ["id": 1, "text": "+49 152 8122250"]), .say("done")], .vmMacOS)
+        r.target.shows = "\nCell \"+49 (152) 812-2250\""
+        _ = try await r.engine.run("type in the phone number from the list")
+        #expect(r.target.calls.filter { $0.hasPrefix("type ") }.count == 1 && r.target.calls.contains { $0.contains("8122250") })
+        #expect(r.brain.seen[2].last!.content.contains("Nothing was typed. 4915123456789"))
+        // What the user gave needs no question, and what they want made up is typed.
+        let given = rig([.call("type", ["id": 1, "text": "Call 0151 234567"]), .say("done")], .vmMacOS)
+        _ = try await given.engine.run("write that they should call 0151-234567")
+        let new = rig([.call("type", ["id": 1, "text": "anna@example.org"]), .say("YES"), .say("done")], .vmMacOS)
+        _ = try await new.engine.run("type an example address")
+        #expect(Agent.madeUp(in: "\(Date.now.addingTimeInterval(86400).formatted(.iso8601.year().month().day())), order 20991231", known: "") == "20991231")
+        // Several numbers from the screen are not one long number.
+        let known = "Row 2026-103 Unpaid\nRow 2026-104 Unpaid"
+        for text in ["2026-103, 2026-104", "2026-103\n2026-104", "2026-103 2026-104"] { #expect(Agent.madeUp(in: text, known: known) == nil) }
+        #expect(Agent.madeUp(in: "2026-103, 2026-999", known: known) == "2026999" && Agent.madeUp(in: "030 12 34 56", known: known) == "030123456")
+        #expect(given.brain.seen.count == 2 && [given, new].allSatisfy { $0.target.calls.contains { $0.hasPrefix("type ") } })
+    }
     @Test func aModelGoingInCirclesIsToldAndThenStopped() async throws {
         let circle = (1...9).flatMap { _ in [Step.call("click", ["id": 2]), .call("get_ui_tree", [:])] }
         let r = rig(circle, .vmMacOS)
