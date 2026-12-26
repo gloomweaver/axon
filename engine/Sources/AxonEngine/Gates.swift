@@ -178,6 +178,10 @@ enum Shortcut {
         guard let p = patterns, let name = task.trimmed.match(p.openApp)?[1], name.split(separator: " ").count <= 4, !name.has(p.stopApp) else { return nil }
         return name
     }
+    /// The browser that a request names, as in "in Safari".
+    static func browser(in task: String) -> String? {
+        task.match(#"(?i)\b(?:in|with|using|в|через) (Safari|Google Chrome|Chrome|Firefox|Microsoft Edge|Edge|Arc|Brave|Opera|Vivaldi|Orion)\b"#)?[1]
+    }
     /// The arguments of open_app for "open example.com in Safari" and nothing longer. Without a browser the default one is used.
     static func pageToOpen(_ task: String) -> [String: String]? {
         guard let p = patterns, let m = task.trimmed.match(p.openPage), let url = m[1], let end = m[2] else { return nil }
