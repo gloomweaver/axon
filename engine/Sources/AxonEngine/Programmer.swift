@@ -74,7 +74,7 @@ struct Programmer {
         let login = texts.contains { $0.hasPrefix("SecureTextField") }
         talk.append(Message(role: "user", content: "The goal: \(goal)\nThe app: \(app.name). The picture shows its window, \(first.width) x \(first.height) pixels.\nWhat ui().text says now\(whole > texts.count ? ", but only the part in view: the program itself gets all \(whole) lines from ui(), so there is more of the same kind than you see here" : ""):\n\(try await text())\(kinds.isEmpty ? "" : "\n\nWhat ui().elements has now:\n\(kinds)")"))
         talk[0].images = [first.png()]
-        if let from { log("Uses the saved program \(from.file.lastPathComponent)") }
+        if let from { log("Uses the saved program \(from.id)") }
 
         for round in 1...rounds {
             try Task.checkCancellation()
@@ -189,20 +189,22 @@ struct Programmer {
             report.images = [after.png()] + parts + (strip.map { [$0] } ?? [])
             talk.append(report)
         }
-        if let from { store.remove(from) } // it did not work any more
+        if let from { store.note(from, worked: false) }
         return Outcome(text: "\(rounds) programs did not reach the goal.", done: false)
     }
 
     /// Saves the program that reached the goal. When several did a part of it, the model puts them together, and the next task shows whether that works.
     private func keep(_ done: [(code: String, acts: Int)], _ talk: [Message], _ goal: String, _ from: SavedProgram?, endless: Bool = false) async throws {
-        if done.count == 1, !endless, let from { return store.used(from) }
+        if done.count == 1, !endless, let from { return store.note(from, worked: true) }
         var code = done.last!.code
         if done.count > 1 || endless {
             let ask = "The goal is reached. Write the one program to keep for the next task of this kind. It starts where this task started, does everything that turned out to be needed, and leaves out what failed. Change as little as possible of what worked. The next task has another text, picture, order and other positions, so nothing that belongs to the content of this one may be written in it. These programs did something, in this order:\n\(done.filter { $0.acts > 0 }.suffix(6).map { "```js\n\($0.code)\n```" }.joined(separator: "\n"))\(endless ? "\nThe last one did not end by itself when the goal was reached, and had to be stopped. The program to keep must notice that." : "")"
             let reply = try await brain.chat([Message(role: "system", content: Self.manual), Message(role: "user", content: talk[0].content), Message(role: "user", content: ask)], tools: [])
             if let whole = Self.program(in: reply.content), Self.guess(in: whole) == nil, Self.copied(in: whole, goal) == nil { code = whole } else { code = done.max { $0.acts < $1.acts }!.code }
         }
-        try store.save(code, goal: goal, app: app.name, instead: from)
+        // The task is done either way.
+        do { try store.save(code, goal: goal, app: app.name, instead: from) } catch { return log("Did not keep the program: \(error.localizedDescription)") }
+        if let from { store.note(from, worked: true) }
     }
 
     /// The task, then the last programs. Only the newest report keeps its pictures.
