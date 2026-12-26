@@ -124,6 +124,38 @@ public enum Input {
         try flush()
     }
 
+    /// Holds the button from the first point to the last. With one point it is a click.
+    public static func drag(_ path: [CGPoint], ms: Double, cancel: Cancellation) throws {
+        try requirePost()
+        func post(_ t: CGEventType, _ p: CGPoint) throws {
+            guard let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: t, mouseCursorPosition: p, mouseButton: .left) else {
+                throw ToolError("Could not create a mouse event.")
+            }
+            e.post(tap: .cghidEventTap)
+        }
+        guard var at = path.first else { return }
+        try post(.mouseMoved, at); usleep(10_000)
+        try post(.leftMouseDown, at); usleep(15_000)
+        let steps = max(1, Int(ms / 8 / Double(max(1, path.count - 1))))
+        for p in path.dropFirst() {
+            for i in 1...steps where !cancel.isCancelled {
+                let k = Double(i) / Double(steps)
+                try post(.leftMouseDragged, CGPoint(x: at.x + (p.x - at.x) * k, y: at.y + (p.y - at.y) * k)); usleep(8_000)
+            }
+            at = p
+        }
+        if path.count > 1 { usleep(15_000) }
+        try post(.leftMouseUp, at) // also after a cancel: the button must never stay down
+        usleep(5_000)
+    }
+    public static func scroll(at p: CGPoint, by dy: Int) throws {
+        try requirePost()
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(10_000)
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(clamping: -dy), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        usleep(20_000)
+    }
+
     public static func click(at p: CGPoint) throws {
         try requirePost()
         for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {

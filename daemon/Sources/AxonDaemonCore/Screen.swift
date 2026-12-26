@@ -18,6 +18,48 @@ public enum Screen {
 
     public struct Shot { public let png: Data; public let width: Int; public let height: Int; public let subject: String }
 
+    /// The window that captures and the mouse of a program refer to: the frontmost normal one of the app.
+    /// In full screen a toolbar can be a window of its own, so a low strip only counts when there is nothing else.
+    static func window(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
+        var strip: (id: CGWindowID, frame: CGRect)?
+        for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] {
+            guard w[kCGWindowOwnerPID as String] as? pid_t == pid, w[kCGWindowLayer as String] as? Int == 0, let id = w[kCGWindowNumber as String] as? CGWindowID,
+                let b = w[kCGWindowBounds as String] as? NSDictionary, let f = CGRect(dictionaryRepresentation: b), f.width > 40, f.height > 40
+            else { continue }
+            if f.height > 100 { return (id, f) }
+            strip = strip ?? (id, f)
+        }
+        return strip
+    }
+
+    /// Finding a window takes longer than capturing it, and a program captures the same one many times a second.
+    private final class Known: @unchecked Sendable { var window: SCWindow? }
+    private static let known = Known()
+
+    /// The window of an app as RGBA, one pixel for each point, so that a position in it is also a position for the mouse.
+    public static func pixels(_ app: AppInfo) throws -> (rgba: Data, frame: CGRect) {
+        guard CGPreflightScreenCaptureAccess() else { throw ToolError("Screen Recording permission is not granted.") }
+        guard let w = window(of: app.pid) else { throw ToolError("\(app.name) has no window to capture.") }
+        let width = Int(w.frame.width), height = Int(w.frame.height)
+        let image: CGImage = try wait(15) {
+            if known.window?.windowID != w.id || known.window?.frame != w.frame {
+                known.window = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true).windows.first { $0.windowID == w.id }
+            }
+            guard let s = known.window else { throw ToolError("The window is gone.") }
+            let config = SCStreamConfiguration()
+            config.width = width; config.height = height; config.showsCursor = false; config.ignoreShadowsSingleWindow = true
+            return try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: s), configuration: config)
+        }
+        var data = Data(count: width * height * 4)
+        let drawn = data.withUnsafeMutableBytes { raw in
+            CGContext(
+                data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height)) != nil
+        }
+        guard drawn else { throw ToolError("The picture could not be read.") }
+        return (data, w.frame)
+    }
+
     public static func capture(windowOnly: Bool, appName: String? = nil, maxSide: Int = 1568) throws -> Shot {
         guard CGPreflightScreenCaptureAccess() else {
             throw ToolError("Screen Recording permission is not granted to axon-daemon. Grant it in System Settings > Privacy & Security.")

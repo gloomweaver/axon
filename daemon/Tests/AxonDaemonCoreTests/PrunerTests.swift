@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 
 @testable import AxonDaemonCore
@@ -38,6 +39,16 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     @Test func dropsElementsScrolledOutOfView() {
         let t = prune(Fake("AXScrollArea", frame: big, [Fake("AXButton", "In"), Fake("AXButton", "Out", frame: CGRect(x: 0, y: 900, width: 10, height: 10))]))
         #expect(t.entries.map(\.label) == ["In"])
+    }
+    @Test func theWholeTreeHasWhatIsOutOfViewAndLongTexts() {
+        var p = TreePruner()
+        p.clips = false; p.longest = 1000
+        let long = String(repeating: "word ", count: 60) + "end"
+        let t = prune(Fake("AXScrollArea", frame: big, [
+            Fake("AXCheckBox", "Out", value: "1", frame: CGRect(x: 0, y: 900, width: 10, height: 10)) { $0.enabled = false }, Fake("AXStaticText", value: long),
+        ]), p)
+        #expect(t.entries.map(\.label) == ["Out"] && t.entries[0].value == "1" && !t.entries[0].enabled)
+        #expect(t.texts == [long] && t.lines.last?.contains("end") == true)
     }
     @Test func onlyOpenMenusAreExpanded() {
         func bar(_ open: Bool) -> Fake { Fake("AXMenuBar", [Fake("AXMenuBarItem", "File", [Fake("AXMenu", [Fake("AXMenuItem", "New"), Fake("AXMenuItem")])]) { $0.selected = open }]) }
@@ -98,4 +109,10 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     for heard in ["Gosty", "Gostie", "Ghosting", "ghost tea"] { #expect(Apps.closest(heard, in: all).first == "Ghostty", "\(heard)") }
     #expect(Apps.closest("Calculater", in: all).first == "Calculator")
     #expect(Apps.closest("Photoshop", in: all).isEmpty)
+}
+
+@Test func packsRunsOfEqualPixels() {
+    func bytes(_ p: [UInt32]) -> Data { p.withUnsafeBytes { Data($0) } }
+    #expect(Runs.pack(bytes([7, 7, 7, 7, 1, 2, 2, 9, 9, 9])) == bytes([4, 7, 3 | 1 << 31, 1, 2, 2, 3, 9]))
+    #expect(Runs.pack(Data()).isEmpty)
 }

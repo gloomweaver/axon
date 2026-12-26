@@ -100,6 +100,57 @@ struct SandboxTests {
         let image = try #require(shot.images.first)
         #expect(Data(base64Encoded: image)?.dropFirst().prefix(3) == Data("PNG".utf8))
     }
+    /// What a picture shows at a place is what the mouse then hits.
+    @Test func measuresAndDragsInsideOneWindow() async throws {
+        try await g.launch("--canvas")
+        try await pause(1) // a new window grows into place
+        let app: JSON = ["app_name": "axon-testapp"]
+        let shot = try ok(try await g.call("pixels", app)), w = try #require(shot.structured?["width"] as? Int), h = try #require(shot.structured?["height"] as? Int)
+        let rgba = [UInt8](try #require(Data(base64Encoded: shot.images.first ?? "")))
+        #expect(w == 460 && rgba.count == w * h * 4)
+        let top = try #require((0..<h).first { let i = ($0 * w + 10) * 4; return rgba[i + 2] > 200 && rgba[i] < 80 }) // the blue canvas
+        _ = try ok(try await g.call("mouse", app.merging(["points": [[10, top + 5], [w - 10, h - 10]]]) { $1 }))
+        _ = try ok(try await g.call("mouse", app.merging(["points": [[30, top + 20]]]) { $1 }))
+        let outside = try await g.call("mouse", app.merging(["points": [[w + 5, 50]]]) { $1 })
+        #expect(outside.isError && outside.text.contains("outside the window"))
+        #expect(try await g.events().suffix(4) == ["down 10 \(top + 5)", "up \(w - 10) \(h - 10)", "down 30 \(top + 20)", "up 30 \(top + 20)"])
+        // A drag at the edge would change the size of the window.
+        let edge = try await g.call("mouse", app.merging(["points": [[w - 1, h / 2], [w / 2, h / 2]], "ms": 400]) { $1 })
+        let after = try ok(try await g.call("pixels", app)).structured
+        #expect(after?["width"] as? Int == w && after?["height"] as? Int == h, "\(edge.text)")
+    }
+    @Test func aStreamHandsOutWhatChanged() async throws {
+        try await g.launch("--flash") // turns from red to green
+        try await pause(1.5)
+        let app: JSON = ["app_name": "axon-testapp"]
+        _ = try ok(try await g.call("watch", app.merging(["fps": 60, "area": [200, 150, 60, 60]]) { $1 }))
+        let first = try ok(try await g.call("frame", ["wait_ms": 3000]))
+        #expect(first.structured?["width"] as? Int == 60 && first.images.first != nil)
+        #expect(try await g.call("frame", ["wait_ms": 300]).text == "no change")
+        _ = try ok(try await g.call("mouse", app.merging(["points": [[230, 180]]]) { $1 })) // red again, and green a little later
+        for _ in 1...2 { #expect(try await g.call("frame", ["wait_ms": 3000]).structured?["width"] as? Int == 60) }
+        _ = try ok(try await g.call("watch", app.merging(["fps": 0]) { $1 }))
+        #expect(try await g.call("frame", [:]).isError)
+    }
+    /// The whole tree has all of a long page, also what was never on the screen.
+    @Test func readsAWholePageInSafari() async throws {
+        let rows = (1...80).map { "<tr><td><input type=checkbox aria-label='Pick \($0)' onclick='n.textContent++'><td>Item \($0)" }.joined()
+        let page = "<title>List</title><b id=n>0</b><table>\(rows)</table>"
+        let serve = #"use IO::Socket; local $/; my $p = <STDIN>; my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 8123, Listen => 9, ReuseAddr => 1) or die; exit if fork; close STDOUT; close STDERR; while (my $c = $s->accept) { { local $/ = "\r\n\r\n"; <$c> } print $c "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nContent-Length: " . length($p) . "\r\n\r\n$p"; close $c }"#
+        try await g.sh("cat > /tmp/page.html", page)
+        try await g.sh("cat > /tmp/serve.pl; perl /tmp/serve.pl < /tmp/page.html", serve)
+        _ = try ok(try await g.call("open_app", ["name": "Safari", "url": "http://localhost:8123/"]))
+        func boxes(_ whole: Bool) async throws -> [JSON] {
+            (try ok(try await g.call("get_ui_tree", ["app_name": "Safari", "whole": whole])).structured?["elements"] as? [JSON] ?? []).filter { $0["role"] as? String == "CheckBox" }
+        }
+        try await until("the page") { try await !boxes(false).isEmpty }
+        let seen = Set(try await boxes(false).compactMap { $0["label"] as? String }), all = try await boxes(true)
+        print("PAGE: \(all.count) boxes, \(seen.count) in view")
+        #expect(all.count == 80 && seen.count < 80)
+        _ = try ok(try await g.call("click", ["id": elementID(all.last?["id"])]))
+        #expect(try await boxes(true).last?["value"] as? String == "on")
+        try await g.sh("pkill -f serve.pl; pkill -x Safari; true")
+    }
     @Test func typesIntoTextEdit() async throws {
         try await g.fresh("TextEdit", "com.apple.TextEdit")
         _ = try ok(try await g.call("open_app", ["name": "TextEdit"]))
