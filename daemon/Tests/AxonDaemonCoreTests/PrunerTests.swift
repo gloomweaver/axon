@@ -39,6 +39,19 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     @Test func dropsElementsScrolledOutOfView() {
         let t = prune(Fake("AXScrollArea", frame: big, [Fake("AXButton", "In"), Fake("AXButton", "Out", frame: CGRect(x: 0, y: 900, width: 10, height: 10))]))
         #expect(t.entries.map(\.label) == ["In"])
+        #expect(t.lines.last == "(More is below, out of view. The key pagedown shows more.)")
+    }
+    @Test func aListSaysHowManyRowsAreOutOfView() {
+        func list(_ n: Int) -> PrunedTree {
+        let rows = (0..<n).map { i in Fake("AXRow", "Row \(i)", frame: CGRect(x: 0, y: i * 50 - 100, width: 300, height: 50)) }
+        return prune(Fake("AXWindow", "Doc", frame: big, [Fake("AXScrollArea", frame: big, [Fake("AXTable", "", frame: CGRect(x: 0, y: -100, width: 300, height: 50 * n), rows)])]))
+        }
+        let t = list(100)
+        #expect(t.entries.map(\.label) == (2..<8).map { "Row \($0)" })
+        #expect(list(30).entries.count == 30 && list(30).lines.count == 32) // short enough to be read as a whole
+        #expect(t.lines.suffix(2) == ["  (Rows above, out of view: 2)", "  (Rows below, out of view: 92. The key pagedown shows more.)"], "\(t.lines)")
+        // What is beside the window is no part of a list that goes on.
+        #expect(prune(Fake("AXScrollArea", frame: big, [Fake("AXButton", "Skip", frame: CGRect(x: -900, y: 900, width: 10, height: 10))])).lines.isEmpty)
     }
     @Test func theWholeTreeHasWhatIsOutOfViewAndLongTexts() {
         var p = TreePruner()

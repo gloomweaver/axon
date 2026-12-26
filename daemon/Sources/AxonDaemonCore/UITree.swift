@@ -24,7 +24,10 @@ public protocol UIElementSource: AnyObject {
     func actions() -> [String]
     /// Text of the separate element that labels this one, if any.
     func externalLabel() -> String
+    /// How many rows of a table come before and after its children, because they are scrolled out of view.
+    func hiddenRows() -> (above: Int, below: Int)
 }
+extension UIElementSource { public func hiddenRows() -> (above: Int, below: Int) { (0, 0) } }
 
 public struct TreeEntry {
     public let id: Int
@@ -43,6 +46,9 @@ public struct PrunedTree {
     public var texts: [String] = []
     public var visited = 0
     public var truncated = false
+    /// What the part of the window that is being read has out of view.
+    var above = Hidden(), below = Hidden()
+    struct Hidden { var rows = 0, other = false }
 }
 
 public struct TreePruner {
@@ -50,6 +56,9 @@ public struct TreePruner {
     var longest = 120
     /// Leaves out what is scrolled out of view.
     var clips = true
+    /// A table with at most so many rows is read as a whole, also what is scrolled out of view: a click scrolls to it.
+    /// A small model that has to scroll loses track of what it has done.
+    static let shortTable = 60
     public var maxEntries = 300
     public var maxVisited = 4000
     public var maxDepth = 60
@@ -77,7 +86,7 @@ public struct TreePruner {
     }
 
     private func walk(
-        _ node: UIElementSource, depth: Int, indent: Int, clip: CGRect?, inRow: Bool,
+        _ node: UIElementSource, depth: Int, indent: Int, clip: CGRect?, inRow: Bool, table: Int? = nil,
         out: inout PrunedTree, assignID: (UIElementSource) -> Int
     ) {
         guard depth < maxDepth, out.visited < maxVisited, out.entries.count < maxEntries else {
@@ -90,9 +99,22 @@ public struct TreePruner {
 
         // Elements scrolled out of view or collapsed cannot be acted on. A zero-size
         // group can still hold visible children, so only its own line is dropped.
-        var visible = true
+        var visible = true, clip = clip
         if let f = a.frame {
-            if f.width < 1 || f.height < 1 { visible = false } else if clips, let clip, !clip.intersects(f) { return }
+            if f.width < 1 || f.height < 1 {
+                visible = false
+            } else if clips, let c = clip, !c.intersects(f) {
+                if a.role == "AXRow", let n = table, n <= Self.shortTable {
+                    clip = nil
+                } else {
+                    if f.minX < c.maxX, f.maxX > c.minX, c.height > 1 {
+                        let row = a.role == "AXRow"
+                        if f.minY >= c.maxY { out.below.rows += row ? 1 : 0; out.below.other = out.below.other || !row }
+                        if f.maxY <= c.minY { out.above.rows += row ? 1 : 0 }
+                    }
+                    return
+                }
+            }
         }
 
         var childIndent = indent
@@ -100,6 +122,9 @@ public struct TreePruner {
         if ["AXWindow", "AXSheet", "AXScrollArea", "AXWebArea"].contains(a.role), let f = a.frame, visible {
             childClip = clip.map { $0.intersection(f) } ?? f
         }
+        // Only what scrolls says so: a window as a whole does not.
+        let scrolls = clips && visible && (a.role == "AXScrollArea" || a.role == "AXWebArea"), before = (out.above, out.below)
+        if scrolls { out.above = .init(); out.below = .init() }
         let pad = String(repeating: "  ", count: indent)
         let isRow = a.role == "AXRow"
         var consumeText = inRow
@@ -146,10 +171,20 @@ public struct TreePruner {
         }
 
         guard descend else { return }
-        for child in node.children() {
+        let children = node.children(), h = node.hiddenRows(), rows = a.role == "AXTable" || a.role == "AXOutline" ? children.count + h.above + h.below : nil
+        for child in children {
             walk(
-                child, depth: depth + 1, indent: childIndent, clip: childClip, inRow: consumeText,
+                child, depth: depth + 1, indent: childIndent, clip: childClip, inRow: consumeText, table: rows ?? table,
                 out: &out, assignID: assignID)
+        }
+        if clips { out.above.rows += h.above; out.below.rows += h.below }
+        if scrolls {
+            // Without this a list that goes on looks complete, and a model works only on the part it sees.
+            let pad = String(repeating: "  ", count: childIndent), a = out.above.rows, b = out.below.rows
+            if a > 0 { out.lines.append("\(pad)(Rows above, out of view: \(a))") }
+            // Going up is not suggested, because a model then goes up and down without end.
+            if b > 0 || out.below.other { out.lines.append("\(pad)(\(b > 0 ? "Rows below, out of view: \(b)" : "More is below, out of view"). The key pagedown shows more.)") }
+            (out.above, out.below) = before
         }
     }
 
