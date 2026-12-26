@@ -20,6 +20,7 @@ final class ProgramRun: @unchecked Sendable {
         (allow process-exec* (regex #"/JavaScriptCore\\.framework/Versions/A/Helpers/jsc$"))
         (allow file-read* (literal "/") (literal "/dev/random") (literal "/dev/urandom") (subpath "/usr/lib") (subpath "/System/Library")
           (subpath "/System/Cryptexes/OS") (subpath "/System/Volumes/Preboot/Cryptexes/OS") (subpath "/usr/share/icu") (subpath "/usr/share/zoneinfo") (subpath "/private/var/db/timezone"))
+        (allow file-read* (literal "/dev/fd/2"))
         (allow file-read-metadata)(allow sysctl-read)
         """
     /// The compiler of jsc makes pixel loops about 20 times faster. Its last stage and WebAssembly add little here, and are more code to attack.
@@ -28,12 +29,13 @@ final class ProgramRun: @unchecked Sendable {
     /// What a program can use. Everything else in it is plain JavaScript.
     static let prelude = #"""
         (() => {
-          const read = readline, write = print, big = o => typeof o === "string" ? o : JSON.stringify(o, (k, v) => ArrayBuffer.isView(v) ? `${v.length} numbers` : v);
+          const read = readline, write = print, file = readFile, big = o => typeof o === "string" ? o : JSON.stringify(o, (k, v) => ArrayBuffer.isView(v) ? `${v.length} numbers` : v);
           // The line of an error from here would not be a line of the program.
           const bad = text => Object.assign(new Error(text), { own: true });
           const ask = (call, args = {}) => { write(JSON.stringify({ call, args })); const r = JSON.parse(read()); if (r.error) throw bad(r.error); return r; };
-          const unpack = (text, size) => {
-            const b = Uint8Array.fromBase64(text), from = new Uint32Array(b.buffer, 0, b.length >> 2), to = new Uint32Array(size);
+          // The newest picture. As a line of input it would take 50 ms, because jsc reads those letter by letter.
+          const unpack = size => {
+            const b = file("/dev/fd/2", "binary"), from = new Uint32Array(b.buffer, 0, b.length >> 2), to = new Uint32Array(size);
             for (let i = 0, o = 0; i < from.length;) { const n = from[i] & 0x7fffffff; if (from[i++] >>> 31) { to.set(from.subarray(i, i + n), o); i += n; } else to.fill(from[i++], o, o + n); o += n; }
             return new Uint8Array(to.buffer);
           };
@@ -47,7 +49,7 @@ final class ProgramRun: @unchecked Sendable {
           // Without this a wrong argument would look like a window with nothing in it.
           const picture = (what, p) => { if (!(p?.width > 0 && p.height > 0 && p.data?.length === p.width * p.height * 4)) throw bad(`${what} needs what screen() returns, not only its data`); return p; };
           const api = {
-            screen() { const r = ask("screen"); const data = unpack(r.data, r.width * r.height);
+            screen() { const r = ask("screen"); const data = unpack(r.width * r.height);
               return { width: r.width, height: r.height, data, at(x, y) { const i = (Math.round(y) * r.width + Math.round(x)) * 4; const c = [data[i], data[i + 1], data[i + 2]]; seen.push([x, y, ...c]); if (seen.length > 5) seen.shift(); return c; } }; },
             // Squares of 8 pixels that differ, joined to boxes when they touch.
             changes(a, b, least = 40) {
@@ -106,8 +108,8 @@ final class ProgramRun: @unchecked Sendable {
               const w = {
                 next(ms = 5000) {
                   const f = ask("frame", { wait_ms: Number(ms) });
-                  if (!f.data) return null;
-                  const part = unpack(f.data, f.width * f.height);
+                  if (!f.width) return null;
+                  const part = unpack(f.width * f.height);
                   for (let r = 0; r < f.height; r++) all.set(part.subarray(r * f.width * 4, (r + 1) * f.width * 4), ((f.y + r) * W + f.x) * 4);
                   const changed = { x: X + f.x, y: Y + f.y, width: f.width, height: f.height };
                   return form === "changes" ? cut(f.x, f.y, f.width, f.height, changed) : cut(0, 0, W, H, changed);
@@ -157,6 +159,17 @@ final class ProgramRun: @unchecked Sendable {
         """#
 
     private let process = Process(), input = Pipe(), output = Pipe()
+    /// Pictures for the program are in a file without a name, which it has as its standard error and can only read.
+    private let picture: FileHandle, pictureToRead: FileHandle
+
+    private init() throws {
+        var name = Array(FileManager.default.temporaryDirectory.appendingPathComponent("axon.XXXXXX").path.utf8CString)
+        let write = mkstemp(&name), read = open(name, O_RDONLY | O_CLOEXEC)
+        unlink(name)
+        picture = FileHandle(fileDescriptor: write, closeOnDealloc: true); pictureToRead = FileHandle(fileDescriptor: read, closeOnDealloc: true)
+        guard write >= 0, read >= 0 else { throw AxonError("The program could not start: there is no room for its pictures.") }
+        _ = fcntl(write, F_SETFD, FD_CLOEXEC)
+    }
 
     /// Returns what the program logged and how it ended. Only cancelling the task makes this throw.
     static func run(_ code: String, goal: String, last: String = "", limits: Limits = Limits(), answer: @escaping Answer) async throws -> Result {
@@ -168,7 +181,7 @@ final class ProgramRun: @unchecked Sendable {
         process.arguments = ["-p", Self.sandbox, Self.jsc] + Self.options + ["-e", Self.prelude]
         process.environment = [:]
         process.currentDirectoryURL = URL(fileURLWithPath: "/")
-        process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
+        process.standardInput = input; process.standardOutput = output; process.standardError = pictureToRead
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
         defer { stop() }
@@ -243,12 +256,21 @@ final class ProgramRun: @unchecked Sendable {
         }
     }
 
-    /// A program reads its input slowly, so pictures go to it packed.
-    static func packed(_ image: String?) -> String { image.flatMap { Data(base64Encoded: $0) }.map { Runs.pack($0).base64EncodedString() } ?? "" }
+    static func packed(_ image: String?) -> Data { image.flatMap(Self.data).map(Runs.pack) ?? Data() }
+    /// Data(base64Encoded:) takes 60 times as long with a string from JSONSerialization.
+    private static func data(_ base64: String) -> Data? { base64.data(using: .ascii).flatMap { Data(base64Encoded: $0) } }
 
     static let actions: Set<String> = ["mouse", "tap", "fill", "press", "type"]
     private final class Broke: @unchecked Sendable { var why: String?, acted = Date() }
-    private func send(_ o: JSON) throws { try input.fileHandleForWriting.write(contentsOf: try JSONSerialization.data(withJSONObject: o) + [0x0A]) }
+    /// data is a packed picture, as bytes or in base64.
+    private func send(_ o: JSON) throws {
+        var o = o
+        if let d = o.removeValue(forKey: "data"), let d = d as? Data ?? (d as? String).flatMap(Self.data) {
+            try picture.truncate(atOffset: 0)
+            try picture.write(contentsOf: d)
+        }
+        try input.fileHandleForWriting.write(contentsOf: try JSONSerialization.data(withJSONObject: o) + [0x0A])
+    }
     private func stop() { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
     private static func memory(_ pid: pid_t) -> UInt64 {
         var u = rusage_info_v4()
