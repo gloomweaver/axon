@@ -67,7 +67,8 @@ axon vm init            # macOS, about 40 GB on disk
 axon vm init --linux    # Linux, about 6 GB on disk
 ```
 
-Both come with Chrome. An image built by an older Axon has none, so build it again with `--force` to use websites.
+Both come with Chrome, and links in the Linux sandbox open in it. An image built by an older Axon has none. To use websites, build it
+again with `--force`, then run `axon vm reset` (with `--linux` for Linux) to start from the new image. The reset wipes the sandbox.
 
 `~/axon-workspace` is shared with both. A sandbox is suspended after 10 idle minutes, and `axon vm reset` wipes it.
 
