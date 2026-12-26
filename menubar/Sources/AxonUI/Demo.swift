@@ -27,6 +27,15 @@ enum Demo {
         }
         return cues + work + [typed ? failure : answer, Cue(s: shot(.idle), mood: .idle, lasts: 1.4)]
     }
+    /// Typing until the text wraps, deleting, pasting a long text, and clearing it.
+    static var typing: [Cue] {
+        func field(_ s: String, _ lasts: Double) -> Cue { Cue(s: shot(.idle), mood: .idle, typing: s, lasts: lasts) }
+        let text = "Find the last message from Anna about the trip and add the dates to my calendar", start = 27
+        let long =
+            "Clean up these notes and send them to the team:\n- The review moves to Thursday\n- Mara brings the new onboarding screens, and Jun has the numbers from last week\n- Lunch is at the usual place\n- Planning starts at four and runs for ninety minutes"
+        return [Cue(s: shot(.idle), mood: .idle, lasts: 0.4), field("", 1)] + (1...text.count).map { field(String(text.prefix($0)), $0 == text.count ? 0.9 : 0.06) }
+            + (start..<text.count).reversed().map { field(String(text.prefix($0)), $0 == start ? 0.7 : 0.03) } + [field(long, 1.6), field("", 1.2), Cue(s: shot(.idle), mood: .idle, lasts: 0.8)]
+    }
     private static let work = [
         Cue(s: shot(.thinking, step: "Thinking…"), mood: .thinking, lasts: 1.1),
         Cue(s: shot(.thinking, step: "Thinking…", gist: "Anna is in Messages, so I open that first"), mood: .thinking, lasts: 1.5),

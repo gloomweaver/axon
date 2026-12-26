@@ -9,11 +9,12 @@ if let i = CommandLine.arguments.firstIndex(of: "--render"), i + 1 < CommandLine
     exit(0)
 }
 
-// A whole request as numbered frames: --film folder [typed] [dark] [wallpaper file]
+// A whole request as numbered frames: --film folder [typed | field] [dark] [wallpaper file]
 if let i = CommandLine.arguments.firstIndex(of: "--film"), i + 1 < CommandLine.arguments.count {
     let more = Array(CommandLine.arguments.dropFirst(i + 2))
     MainActor.assumeIsolated {
-        Preview.film(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]), paper: more.first { $0.contains("/") }, dark: more.contains("dark"), typed: more.contains("typed"))
+        let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1]), paper = more.first { $0.contains("/") }, dark = more.contains("dark")
+        if more.contains("field") { Preview.typingFilm(to: dir, paper: paper, dark: dark) } else { Preview.film(to: dir, paper: paper, dark: dark, typed: more.contains("typed")) }
     }
     exit(0)
 }
