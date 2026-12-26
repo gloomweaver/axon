@@ -187,7 +187,8 @@ public final class Whisper: @unchecked Sendable {
 
 extension Engine {
     /// Connects a source of audio, normally the microphone, to the engine. Runs until the audio ends.
-    public func listen<S: AsyncSequence>(to source: S, chime: Bool = true, transcribe: (@Sendable (PCM) async throws -> String)? = nil) async throws where S.Element == PCM {
+    /// `pause` closes the source while Axon is muted, and opens it again after that.
+    public func listen<S: AsyncSequence>(to source: S, chime: Bool = true, pause: @escaping (Bool) -> Void = { _ in }, transcribe: (@Sendable (PCM) async throws -> String)? = nil) async throws where S.Element == PCM {
         let whisper = transcribe == nil ? try await Whisper.start() : nil
         defer { whisper?.stop(); hearing = nil }
         let listener = Listener(
@@ -198,9 +199,13 @@ extension Engine {
             },
             transcribe: transcribe ?? { try await whisper!.transcribe($0) })
         onPanic = { Task { await listener.sleep() } }
+        onMute = { off in
+            pause(off); if off { Task { await listener.sleep() } }
+        }
+        if muted { pause(true) }
         onDictate = { Task { await listener.toggleDictation() } }
         for try await chunk in source {
-            if muted { if hearing != nil { await listener.sleep() }; continue }
+            if muted { continue } // the last sound before the microphone closed
             let heard: Heard?
             do { heard = try await listener.push(chunk) } catch { fail(error); await listener.sleep(); continue }
             switch heard {
