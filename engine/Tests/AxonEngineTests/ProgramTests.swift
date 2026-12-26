@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 
 @testable import AxonEngine
@@ -113,5 +115,31 @@ struct ProgramTests {
         #expect(try await run("waitFor(() => 1, 5000); for (;;) sleep(10)", .init(idle: 0.5)).error?.contains("did not click") == true)
         #expect(try await run("waitFor(async () => false)").error?.contains("plain function") == true)
         #expect(try await run("fill({ x: 1 }, 'a')").error?.contains("needs an element") == true)
+    }
+    @Test func theModelLearnsWhichActionsLeftAnEffect() async throws {
+        func picture(_ white: Range<Int>) throws -> WindowPicture {
+            let data = Data((0..<100 * 50).flatMap { [UInt8](repeating: white.contains($0 % 100) ? 255 : 0, count: 4) })
+            return try #require(WindowPicture(ToolOutput("", structured: ["width": 100, "height": 50], images: [data.base64EncodedString()])))
+        }
+        let points = [[CGPoint(x: 10, y: 20)], [CGPoint(x: 10, y: 20), CGPoint(x: 80, y: 20)]]
+        let text = WindowPicture.effect(points, try picture(0..<0), try picture(70..<90), WindowPicture.lines("[1] Link \"Home\"\nText \"0%\""), WindowPicture.lines("[2] Link \"Home\"\nText \"5%\""))
+        #expect(text.contains("Of its 2 clicks and drags, 1 left"))
+        #expect(text.contains(#"before: Text "0%". Instead there are now: Text "5%"."#), "\(text)")
+        #expect(WindowPicture.effect([], try picture(0..<0), try picture(0..<5), ["a"], ["a"]).contains("No text in the window changed"))
+    }
+    @Test func aFilmShowsTheWindowBeforeEachAction() async throws {
+        let film = Film(), look = ToolOutput("", structured: ["width": 40, "height": 20], images: [Data(repeating: 0, count: 3200).base64EncodedString()])
+        #expect(await film.strip() == nil)
+        for i in 0..<6 { film.act("click \(i)", [[Double(i), 5]]) { look } }
+        let png = try #require(await film.strip().flatMap { Data(base64Encoded: $0) }), s = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        let i = try #require(CGImageSourceCreateImageAtIndex(s, 0, nil))
+        #expect(i.width == 40 && i.height == 2 * 28) // the first and the last three, two in a row
+    }
+    @Test func aProgramLearnsHowFastItWas() {
+        var p = Pace()
+        #expect(p.report == nil)
+        p.watch(["fps": 60, "area": [0.0, 0.0, 50.0, 40.0]])
+        for t in [1.0, 2.0, 3.0] { p.frame(["age_ms": 4.0, "skipped": 1, "time": t]); p.act(at: t + t / 100) }
+        #expect(p.report == "watch(): 50 x 40 pixels, 60 frames a second asked for, 3 changed pictures received, 3 skipped because the program was busy, each 4 ms old on arrival. From a change on the screen to the program's action: 20 ms in the middle, 30 ms at most.", "\(p.report ?? "")")
     }
 }
