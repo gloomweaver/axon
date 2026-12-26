@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import AxonDaemonCore
 import Foundation
 import Testing
@@ -31,6 +32,7 @@ struct TraceTests {
         e.ask = { _ in true }
         e.traces = store
         _ = try await e.run(text)
+        await e.traces?.flush()
         return try store.list().first.flatMap { try store.load($0.id) }?.steps ?? []
     }
     func clean() { try? FileManager.default.removeItem(at: folder) }
@@ -69,11 +71,12 @@ struct TraceTests {
         form.during = { [power] in power.on = false }
         try await run("go", [.call("click", ["id": 2]), .say("later")], form)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
-        let r = Recorder(store)
+        let same = store, r = Recorder(same)
         power.on = true
         r.add(.request, "x", "x", nil)
         power.on = false; _ = r.on; power.on = true // off and on again
-        await r.finish()
+        r.finish()
+        await same.flush()
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
     @Test func nothingIsOnTheDiskBeforeTheEnd() async throws {
@@ -182,6 +185,7 @@ struct TraceTests {
             e.ask = { _ in true }
             e.traces = store
             _ = try await e.run(text, spoken: true, sound: tone)
+            await e.traces?.flush()
             return try store.list().first.flatMap { try store.load($0.id) }?.voice
         }
         let kept = try #require(try await voice("make it bold", [.say("ok")])), size = { try Data(contentsOf: store.file).range(of: kept.dropFirst(100).prefix(200)) != nil }
@@ -225,11 +229,138 @@ struct TraceTests {
     }
     @Test func recordingCostsNextToNothing() async throws {
         defer { clean() }
-        let r = Recorder(store), tree = String(repeating: "[1] Button \"Save\"\n", count: 1000),
+        let same = store, r = Recorder(same), tree = String(repeating: "[1] Button \"Save\"\n", count: 1000),
             t = ContinuousClock().measure { Trace.$current.withValue(r) { for _ in 0..<50 { Trace.note(.screen, "Notes", tree) } } }
         try await Task.sleep(for: .seconds(1)) // a real request takes seconds between two screens
-        let w = await ContinuousClock().measure { await r.finish() }
+        let w = await ContinuousClock().measure {
+            r.finish()
+            await same.flush()
+        }
         print("TRACE \(t / 50) for each step, \(w) at the end")
         #expect(t / 50 < .milliseconds(5))
+    }
+}
+
+/// Pictures and films of a request.
+@MainActor
+struct PictureTests {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("axon-pictures-\(UUID().uuidString)")
+    func clean() { try? FileManager.default.removeItem(at: folder) }
+
+    /// One request, with what `body` records in it.
+    func record(_ body: (Recorder) async throws -> Void) async throws -> Trace {
+        let s = TraceStore(folder, isOn: { true }), r = Recorder(s)
+        r.add(.request, "Typed", "look", nil)
+        try await Trace.$current.withValue(r) { try await body(r) }
+        r.finish()
+        await s.flush()
+        let id = try #require(try s.list().first?.id)
+        return try #require(try s.load(id))
+    }
+    /// A plain picture as RGBA.
+    func plain(_ w: Int, _ h: Int, _ c: [UInt8]) -> Data { Data((0..<w * h).flatMap { _ in c }) }
+    func png(_ w: Int, _ h: Int, _ c: [UInt8]) throws -> String {
+        let p = try #require(CGDataProvider(data: plain(w, h, c) as CFData))
+        let i = CGImage(
+            width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: .init(rawValue: CGImageAlphaInfo.last.rawValue),
+            provider: p,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        let image = try #require(i), data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        return data.base64EncodedString()
+    }
+    /// The same packing as the daemon's.
+    func runs(_ parts: [(count: Int, color: [UInt8])]) -> String {
+        var d = Data()
+        for p in parts { withUnsafeBytes(of: UInt32(p.count)) { d += $0 }; d += p.color }
+        return d.base64EncodedString()
+    }
+    let red: [UInt8] = [255, 0, 0, 255], blue: [UInt8] = [0, 0, 255, 255]
+
+    @Test func aPictureStaysWithItsStep() async throws {
+        defer { clean() }
+        let p = try png(200, 100, red)
+        let t = try await record { r in
+            Trace.note(.model, "looking", "a red window", picture: p)
+            Trace.screen(hasPassword: true)
+            Trace.note(.model, "looking", "a password field", picture: p)
+            Trace.note(.model, "thinking", "no picture here")
+            Trace.screen(hasPassword: false)
+            Trace.note(.model, "looking", "red again", picture: p)
+            r.cover()
+            Trace.note(.model, "looking", "a vault", picture: p)
+        }
+        #expect(t.media.keys.sorted() == [1, 4] && t.media[1]?.kind == .picture)
+        #expect(NSBitmapImageRep(data: try #require(t.media[1]?.data))?.pixelsWide == 200)
+        #expect(t.steps.map { $0.text.contains("The picture is not kept") } == [false, false, true, false, false, true])
+    }
+    @Test func aTypedPasswordTakesAllPicturesAway() async throws {
+        defer { clean() }
+        let p = try png(200, 100, red)
+        let t = try await record { _ in
+            Trace.note(.model, "looking", "one", picture: p)
+            Trace.frame(plain(200, 100, red).base64EncodedString(), .rgba, box: CGRect(x: 0, y: 0, width: 200, height: 100), area: CGSize(width: 200, height: 100), time: 1)
+            Trace.secret("hunter22")
+            Trace.note(.model, "looking", "two", picture: p)
+            Trace.frame(plain(200, 100, red).base64EncodedString(), .rgba, box: CGRect(x: 0, y: 0, width: 200, height: 100), area: CGSize(width: 200, height: 100), time: 2)
+        }
+        #expect(t.media.isEmpty && t.steps.count == 4)
+    }
+    @Test func aStreamBecomesAFilm() async throws {
+        defer { clean() }
+        let area = CGSize(width: 201, height: 150), whole = CGRect(origin: .zero, size: area)
+        let t = try await record { _ in
+            Trace.frame(plain(201, 150, red).base64EncodedString(), .rgba, box: whole, area: area, time: 100)
+            // Only a part changes, once packed and once broken.
+            Trace.frame(runs([(100 * 50, blue)]), .runs, box: CGRect(x: 20, y: 80, width: 100, height: 50), area: area, time: 100.5)
+            Trace.frame(runs([(9, blue)]), .runs, box: CGRect(x: 0, y: 0, width: 100, height: 50), area: area, time: 100.6)
+            // What changes after a missing one cannot be drawn, until a whole one comes.
+            Trace.frame(runs([(100 * 50, blue)]), .runs, box: CGRect(x: 0, y: 0, width: 100, height: 50), area: area, time: 100.7)
+            Trace.frame(runs([(201 * 150, blue)]), .runs, box: whole, area: area, time: 101)
+            Trace.screen(hasPassword: true)
+            Trace.frame(plain(201, 150, red).base64EncodedString(), .rgba, box: whole, area: area, time: 101.5)
+            Trace.frame(plain(201, 150, red).base64EncodedString(), .rgba, box: CGRect(x: 100, y: 100, width: 201, height: 150), area: area, time: 101.6)
+        }
+        #expect(t.steps.count == 2 && t.steps[1].text.hasPrefix("3 pictures in 1.0 s\n2 were left out") && t.steps[1].text.contains("2 were left out, because of a password"), "\(t.steps[1].text)")
+        let m = try #require(t.media[1])
+        #expect(m.kind == .film)
+        let f = folder.appendingPathComponent("film.mp4")
+        try m.data.write(to: f)
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: f))
+        g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
+        func color(_ time: Double, _ x: Int, _ y: Int) async throws -> String {
+            let i = try await g.image(at: CMTime(seconds: time, preferredTimescale: 600)).image, c = try #require(NSBitmapImageRep(cgImage: i).colorAt(x: x, y: y))
+            return c.redComponent > 0.7 && c.blueComponent < 0.3 ? "red" : c.blueComponent > 0.7 && c.redComponent < 0.3 ? "blue" : "\(c)"
+        }
+        #expect(try await color(0.2, 60, 100) == "red")
+        #expect(try await color(0.7, 60, 100) == "blue")
+        #expect(try await color(0.7, 60, 40) == "red")
+        #expect(try await color(0.7, 150, 100) == "red")
+        #expect(try await color(1.05, 60, 40) == "blue")
+    }
+    @Test func aBrokenFrameIsRefused() {
+        #expect(Movie.unpack(Data([1, 0, 0]), 4) == nil)
+        #expect(Movie.unpack(Data([255, 255, 255, 255, 1, 1, 1, 1]), 4) == nil)
+        #expect(Movie.unpack(Data([0, 0, 0, 0, 1, 1, 1, 1]), 4) == nil)
+        #expect(Movie.unpack(Data([4, 0, 0, 0, 1, 2, 3, 4]), 4) == Data([1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4]))
+        #expect(Movie.unpack(Data([1, 0, 0, 128, 1, 2, 3, 4, 1, 0, 0, 0, 9, 9, 9, 9]), 2) == Data([1, 2, 3, 4, 9, 9, 9, 9]))
+    }
+    /// Window-sized pictures, faster than any program has asked for them so far.
+    @Test func aStreamDoesNotSlowTheProgramDown() async throws {
+        defer { clean() }
+        let w = 1264, h = 789, area = CGSize(width: w, height: h), whole = CGRect(origin: .zero, size: area)
+        let pictures = (0..<4).map { k in plain(w, h, [UInt8(k * 60), 90, 200, 255]).base64EncodedString() }
+        var slowest = Duration.zero
+        let t = try await record { _ in
+            for i in 0..<60 {
+                slowest = max(slowest, ContinuousClock().measure { Trace.frame(pictures[i % 4], .rgba, box: whole, area: area, time: Double(i) / 25) })
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        }
+        print("TRACE slowest frame \(slowest), \(t.steps[1].text), \(t.media[1]?.data.count ?? 0) bytes")
+        #expect(slowest < .milliseconds(5))
+        // Far too much at once: some are left out, and memory stays bounded.
+        let much = try await record { _ in for i in 0..<60 { Trace.frame(pictures[i % 4], .rgba, box: whole, area: area, time: Double(i)) } }
+        #expect(much.steps[1].text.contains("came too fast"))
+        print("TRACE at once: \(much.steps[1].text)")
     }
 }

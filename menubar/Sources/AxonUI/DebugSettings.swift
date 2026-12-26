@@ -1,4 +1,4 @@
-import AVFoundation
+import AVKit
 import AppKit
 import AxonEngine
 import SwiftUI
@@ -8,6 +8,8 @@ import SwiftUI
 public final class Traces: ObservableObject {
     let store: TraceStore
     @Published private(set) var list: [Trace] = []
+    /// The space that all of them take.
+    @Published private(set) var used = 0
     /// The request that is shown in full.
     @Published private(set) var open: Trace?
     /// The steps whose long text is shown whole.
@@ -19,6 +21,7 @@ public final class Traces: ObservableObject {
 
     func refresh() async {
         let store = store, now = await Task.detached { Result { try store.list() } }.value
+        if used != store.used { used = store.used }
         attempt {
             let l = try now.get(); if l != list { list = l }
         }
@@ -92,8 +95,13 @@ struct DebugSettings: View {
                 Text("Record every request")
                 Text(Preference.trace.fixedBy.map { "\($0) decides this." } ?? "While this is off, nothing is recorded at all.")
             }.disabled(Preference.trace.fixedBy != nil)
+            limit("Keep them for", .traceDays, TraceStore.days, ["1", "7", "14", "30", "90"]) { $0 == "1" ? "1 day" : "\($0) days" }
+            limit("Use at most", .traceSize, TraceStore.megabytes, ["250", "1000", "5000", "20000"]) { Self.size((Int($0) ?? 0) * 1_000_000) }
+            LabeledContent("Used now", value: Self.size(traces.used))
         } footer: {
-            note("The records stay on this Mac for 14 days, with your voice when you spoke. Passwords that Axon types are left out, but other text on the screen is not.")
+            note(
+                "The records stay on this Mac, with your voice when you spoke and the pictures that Axon took. When Axon types a password, the sound and the pictures of that request are left out. Anything else on the screen can be in them."
+            )
         }
         Section {
             if let p = traces.problem { Text(p).foregroundStyle(.red) }
@@ -119,6 +127,12 @@ struct DebugSettings: View {
                 Button("Delete all") { deleteAll() }.disabled(traces.list.isEmpty && traces.problem == nil)
             }
         }
+    }
+    private static func size(_ bytes: Int) -> String { bytes.formatted(.byteCount(style: .file)) }
+    private func limit(_ title: String, _ p: Preference, _ now: String, _ all: [String], _ name: @escaping (String) -> String) -> some View {
+        Picker(title, selection: Binding(get: { now }, set: { model.choose(p, $0) })) {
+            ForEach(all.contains(now) ? all : all + [now], id: \.self) { Text(name($0)).tag($0) }
+        }.disabled(p.fixedBy != nil)
     }
     private func deleteAll() {
         let a = NSAlert()
@@ -153,7 +167,9 @@ struct DebugSettings: View {
                     Label(traces.player == nil ? "Play what you said" : "Stop", systemImage: traces.player == nil ? "play.fill" : "stop.fill")
                 }
             }
-            ForEach(Array(t.steps.enumerated()), id: \.offset) { i, s in StepRow(step: s, whole: traces.whole.contains(i)) { traces.whole.formSymmetricDifference([i]) } }
+            ForEach(Array(t.steps.enumerated()), id: \.offset) { i, s in
+                StepRow(step: s, media: i == 0 ? nil : t.media[i], whole: traces.whole.contains(i)) { traces.whole.formSymmetricDifference([i]) }
+            }
         }
     }
     private func export(_ t: Trace) {
@@ -165,7 +181,7 @@ struct DebugSettings: View {
 }
 
 struct StepRow: View {
-    let step: Trace.Step, whole: Bool
+    let step: Trace.Step, media: Media?, whole: Bool
     let toggle: () -> Void
     private static let looks: [Trace.Kind: (name: String, symbol: String)] = [
         .request: ("Request", "person"), .route: ("Route", "arrow.triangle.branch"), .thinking: ("Thinking", "brain"), .model: ("Model", "text.bubble"), .code: ("Code", "curlybraces"),
@@ -187,6 +203,7 @@ struct StepRow: View {
                 if !step.text.isEmpty {
                     Text(step.text).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(whole ? nil : 6).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                if let media { MediaView(media: media, whole: whole, toggle: toggle) }
                 if long { Button(whole ? "Show less" : "Show all", action: toggle).buttonStyle(.link).font(.caption) }
             }
         }
