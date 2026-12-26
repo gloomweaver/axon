@@ -71,6 +71,7 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     @Test func rowsTakeTheirTextAndKeepButtons() {
         let t = prune(Fake("AXRow", [Fake("AXCell", [Fake("AXStaticText", value: "Inbox"), Fake("AXButton", "Delete")])]))
         #expect(t.lines == ["[1] Row \"Inbox\"", "  [2] Button \"Delete\""])
+        #expect(t.texts == ["Inbox"])
     }
     @Test func neverShowsSecureValues() {
         let t = prune(Fake("AXTextField", "Password", value: "hunter2") { $0.subrole = "AXSecureTextField" })

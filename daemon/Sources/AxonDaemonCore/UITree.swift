@@ -132,7 +132,7 @@ public struct TreePruner {
 
         if isRow {
             let label = Self.firstNonEmpty(a.title, a.description, Self.gatherText(node, limit: 4))
-            if visible { emit(node, a, label: label, pad: pad, out: &out, assignID: assignID); childIndent += 1 }
+            if visible { emit(node, a, label: label, pad: pad, out: &out, assignID: assignID); childIndent += 1; out.texts.append(label) }
             consumeText = true
         } else if Self.interactive.contains(a.role) {
             var label = Self.firstNonEmpty(a.title, a.description, node.externalLabel())
