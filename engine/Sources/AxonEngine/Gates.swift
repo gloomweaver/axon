@@ -23,9 +23,10 @@ public enum Gates {
         #"(?i)^com\.apple\.(terminal|keychainaccess|passwords|systempreferences|securityagent|scripteditor2)$|^com\.googlecode\.iterm2$|^com\.mitchellh\.ghostty$|^dev\.warp\.|^net\.kovidgoyal\.kitty$|^(io|org)\.alacritty|^com\.github\.wez\.wezterm$|1password|bitwarden|dashlane|lastpass|keepass|enpass|protonpass|nordpass"#
     static let sensitiveNames = #"(?i)\b(terminal|iterm|ghostty|warp|kitty|1password|bitwarden|passwords|keychain|wallet|bank(ing)?|revolut|paypal|wise|coinbase|binance|metamask|ledger)\b"#
     static let messaging = #"(?i)^com\.apple\.(mail|mobilesms)$|slack|telegram|whatsapp|discord|signal|outlook|teams|spark|messenger|viber|zoom"#
-    /// Labels that send, publish, pay for, or destroy something.
+    /// Labels that send, publish, pay for, or destroy something, in English and Russian.
     static let riskyLabel =
         #"(?i)\b(send|reply|post|publish|submit|share|tweet|pay|buy|purchase|order|checkout|check out|transfer|withdraw|confirm|approve|authori[sz]e|delete|erase|remove|empty|install|sign|unsubscribe)\b"#
+        + #"|(?i)\b(отправить|ответить|опубликовать|разместить|поделиться|оплатить|заплатить|купить|заказать|оформить|перевести|вывести|подтвердить|подтверждаю|одобрить|разрешить|удалить|стереть|очистить|убрать|установить|подписать|подписаться|отписаться)\b"#
 
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {
