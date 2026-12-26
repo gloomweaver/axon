@@ -77,15 +77,15 @@ extension RecallTests {
         #expect(try await e.run("no, that's not what I asked, also create memory").hasPrefix("What did you mean?"))
         #expect(try await e.run("the work calendar").hasPrefix("Moved. I will remember"))
     }
-    @Test func aPlainNoSavesNothingButLowersTrust() async throws {
+    @Test func aPlainNoSavesNothingAndDropsWhatWasLearned() async throws {
         try store.save(Memory(own: false, place: .init(app: "Notes"), text: "In Notes: press cmd+n.", about: "create note"))
-        let b = Script([.say("Made."), .say("Moved."), .say("Made."), .say("Moved.")]), e = engine(b)
-        for left in [1, 0] {
-            try await e.run("make a note")
-            #expect(try await e.run("No, I meant the work calendar") == "Moved.")
-            #expect(try store.list().all.count == left)
-        }
+        try store.save(Memory(own: true, place: .init(app: "Notes"), text: "Put new ones into Ideas"))
+        let b = Script([.say("Made."), .say("Moved.")]), e = engine(b)
+        try await e.run("make a note")
+        #expect(b.seen[0].last!.content.contains("press cmd+n"))
+        #expect(try await e.run("No, I meant the work calendar") == "Moved.")
         #expect(b.seen[1].last!.content.hasPrefix("No, I meant the work calendar"))
+        #expect(try store.list().all.map(\.own) == [true])
     }
     @Test func onlyThePersonCanMakeAMemory() async throws {
         // Another program, and a page or model that repeats the words.
@@ -130,4 +130,46 @@ struct MemoryTalkTests {
     ])
     func isARequest(_ text: String) { #expect(MemoryTalk.parse(text, afterRequest: true) == nil) }
     @Test func aCorrectionNeedsSomethingToCorrect() { #expect(MemoryTalk.parse("No, I meant the work calendar", afterRequest: false) == nil) }
+}
+
+@MainActor
+extension RecallTests {
+    func bold(_ answer: String = "It is bold.") -> [Step] { [.call("get_ui_tree", [:]), .call("click", ["id": 2]), .say(answer)] }
+
+    @Test func aRequestThatWentWellHelpsTheNextOne() async throws {
+        let b = Script(bold() + bold()), e = engine(b)
+        try await e.run("edit the text in Notes")
+        await e.learning?.value
+        #expect(try store.list().all.map(\.text) == ["In Notes: click Button \"Bold\"."])
+        try await e.run("change the title in Notes")
+        await e.learning?.value
+        #expect(b.seen[3].last!.content.contains("In Notes: click Button \"Bold\"."))
+        #expect(try store.list().all.map(\.uses) == [1])
+    }
+    @Test func failuresAndCorrectionsTeachNothing() async throws {
+        let e = engine(Script(bold("I could not do it.") + bold() + [.say("Undone.")]))
+        try await e.run("edit the text in Notes")
+        await e.learning?.value
+        #expect(try store.list().all.isEmpty)
+        try await e.run("edit the text in Notes")
+        try await e.run("No, that's wrong")
+        await e.learning?.value
+        #expect(try store.list().all.isEmpty)
+    }
+    @Test func aMemoryThatNoLongerFitsTheScreenGoes() async throws {
+        try store.save(Memory(own: false, place: .init(app: "Notes"), text: "In Notes: click Button \"Format\".", about: "edit text"))
+        let e = engine(Script([.call("get_ui_tree", [:]), .say("Fine."), .call("get_ui_tree", [:]), .say("Fine.")]))
+        for left in [1, 0] {
+            try await e.run("edit the text in Notes")
+            await e.learning?.value
+            #expect(try store.list().all.count == left)
+        }
+    }
+    @Test func switchedOffNothingIsLearned() async throws {
+        let e = engine(Script(bold()))
+        e.memories = MemoryStore(folder, keys: Keys(chain, mark: folder.appendingPathComponent("mark"))) { false }
+        try await e.run("edit the text in Notes")
+        await e.learning?.value
+        #expect(try store.list().all.isEmpty)
+    }
 }

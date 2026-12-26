@@ -31,6 +31,8 @@ final class Agent {
     private var task = ""
     /// The memories that the model got for this request.
     private(set) var given: [Memory] = []
+    /// The way through this request, to learn from.
+    private(set) var trail = Trail()
     /// For which place memories were looked up last.
     private var asked: Memory.Place?
     /// Where in the history a password manager was read last, and whether a password field was clicked last.
@@ -65,7 +67,8 @@ final class Agent {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let p = passwords, history.count - p <= 40 { Trace.cover() } // the model still sees it
         for i in history.indices { history[i].notes = nil }
-        self.task = task; given = []; asked = nil
+        self.task = task; given = []; asked = nil; trail = Trail()
+        if !host.remembers { trail.close() }
         history.append(Message(role: "user", content: task))
         if host.remembers { history[history.count - 1].notes = await recall((try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { Self.app($0) }.map { place($0, nil) }) }
         var repeats = 0, silent = 0, last = ""
@@ -89,12 +92,13 @@ final class Agent {
                 host.log("\(c.name) \(json(c.args))")
                 host.phase = .acting
                 noteAction(c)
-                let began = Date()
+                let touched = elements[elementID(c.args["id"])], began = Date(), start = self.where
                 var out: ToolOutput
                 do { out = try await act(c.name, c.args, tools) } catch {
                     try Task.checkCancellation()
                     out = ToolOutput("Error: \(error.localizedDescription)", isError: true)
                 }
+                if !out.isError { trail.did(c, touched, at: start) }
                 let isTree = c.name == "get_ui_tree" && !out.isError
                 Trace.note(isTree ? .screen : out.isError ? .error : .result, isTree ? app?.name ?? "" : "\(c.name)\(out.isError ? " failed" : "")", out.text, took: -began.timeIntervalSinceNow)
                 let tree = isTree ? out.text : try await after(c.name, out)
@@ -204,6 +208,7 @@ final class Agent {
         site = (out.structured?["page"] as? String).flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
         elements = [:]
         for e in out.structured?["elements"] as? [JSON] ?? [] { elements[elementID(e["id"])] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") }
+        if let app { trail.saw(app, elements.values, out.text, page: (out.structured?["page"] as? String).flatMap { URL(string: $0) }) }
         Trace.screen(hasPassword: elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
     }
     private static func app(_ s: JSON?) -> AppRef? { (s?["name"] as? String).map { AppRef(name: $0, bundleID: s?["bundle_id"] as? String ?? "") } }

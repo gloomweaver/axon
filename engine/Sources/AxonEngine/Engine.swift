@@ -168,11 +168,32 @@ public final class Engine: AgentHost {
         if intent.task.isEmpty { return "Now using \(mode.rawValue)." }
         previous = (intent.task, Date())
         let answer = try await agent.run(intent.task)
+        learn(intent.task, answer)
         log(answer)
         return answer
     }
 
     private var previous: (task: String, at: Date)?
+    /// What Axon learned from it.
+    private var learned: String?
+    /// Learns from a request that has ended, in the background.
+    private func learn(_ task: String, _ answer: String) {
+        learned = nil
+        guard let memories, remembers else { return }
+        let well = !answer.has(#"(?i)\b(?:could ?n[o']t|cannot|can['’]t|unable|not able|stopped|failed|не могу|не удалось|не получилось|не смог)\b"#), trail = agent.trail
+        let good = agent.given.filter { well && ($0.own || trail.confirms($0)) }, bad = agent.given.filter { g in !good.contains { $0.id == g.id } }
+        let new = well ? trail.lesson(task) : nil
+        learned = new?.id
+        if good.isEmpty, bad.isEmpty, new == nil { return }
+        learning = Task.detached { [learning] in
+            await learning?.value
+            // Without the key nothing is learned, and the request was done all the same.
+            try? memories.used(Set(good.map(\.id)), helped: true)
+            try? memories.used(Set(bad.map(\.id)), helped: false)
+            if let new { try? memories.save(new) }
+        }
+    }
+    private(set) var learning: Task<Void, Never>?
     /// The memory that was saved last, for "forget that".
     private var saved: String?
     /// The request that went wrong, while Axon waits to hear what was meant.
@@ -201,10 +222,12 @@ public final class Engine: AgentHost {
             let here = what.has(#"(?i)\b(?:here|in this app|on this (?:site|page)|здесь|тут|в этом приложении|на этом сайте)\b"#)
             return await keep(Memory(own: true, place: here ? agent.where : nil, text: what))
         case .correct(let meant, let remember):
-            // Whatever Axon learned that led here gets less trust.
+            // What Axon learned from that request goes, and so does what it had learned before and used in it. The person's own stay.
             if let memories, remembers {
-                let ids = Set(agent.given.map(\.id))
-                try? await Task.detached { try memories.used(ids, helped: false) }.value
+                let ids = agent.given.filter { !$0.own }.map(\.id) + [learned].compactMap { $0 }
+                learned = nil
+                await learning?.value
+                try? await Task.detached { for id in ids { try memories.delete(id) } }.value
             }
             guard remember, let last else { return nil }
             if meant.isEmpty {
@@ -330,6 +353,7 @@ public final class Engine: AgentHost {
         running?.cancel()
         await disconnect()
         await traces?.flush()
+        await learning?.value
         Shell.killAll()
     }
 }
