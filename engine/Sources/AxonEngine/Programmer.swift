@@ -269,7 +269,7 @@ struct Programmer {
     }
 
     /// The controls of a tree as programs get them: positions in the window, and for each one what the row says that it is in.
-    static func controls(_ t: ToolOutput) -> [JSON] {
+    nonisolated static func controls(_ t: ToolOutput) -> [JSON] {
         let rawW = t.structured?["window"] as? [Double], w = rawW?.count == 4 ? rawW! : [0, 0, 0, 0]
         var row: (label: String, box: CGRect)?
         return (t.structured?["elements"] as? [JSON] ?? []).compactMap { e in
@@ -303,7 +303,7 @@ struct Programmer {
         case "ui":
             let t = try ok(try await call("get_ui_tree", ["app_name": app.name, "whole": true])), rawW = t.structured?["window"] as? [Double], w = rawW?.count == 4 ? rawW! : [0, 0, 0, 0]
             let all = Self.controls(t)
-            for e in all { if let id = e["id"] as? Int { named[id] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") } }
+            for e in all { if let id = e["id"] as? Int { named[id] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "", row: e["row"] as? String ?? "") } }
             return ["text": t.text, "texts": t.structured?["texts"] ?? [], "elements": all, "width": w[2], "height": w[3]]
         case "watch":
             let s = try ok(try await call("watch", args.merging(["app_name": app.name]) { a, _ in a })).structured
