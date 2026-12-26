@@ -59,18 +59,18 @@ struct SpeechTests {
         defer { w.stop() }
         for v in ["Samantha", "Daniel", "Karen"] {
             let r = try await hear(w, v, ["Axon, open Notes and make a list"])
-            guard case .command(let t)? = r.heard.first else { Issue.record("\(v) was not heard: \(r)"); continue }
+            guard case .command(let t, _)? = r.heard.first else { Issue.record("\(v) was not heard: \(r)"); continue }
             #expect(t.lowercased().contains("open notes") && r.heard.count == 1)
         }
         let split = try await hear(w, "Samantha", ["Axon", "open the calculator"])
-        if case .command(let t)? = split.heard.first { #expect(t.lowercased().contains("calculator")) } else { Issue.record("split command: \(split)") }
+        if case .command(let t, _)? = split.heard.first { #expect(t.lowercased().contains("calculator")) } else { Issue.record("split command: \(split)") }
         let d = try await hear(w, "Samantha", ["Axon, dictate", "Hello world, this is a test.", "stop dictation"])
         if case .dictation(let t)? = d.heard.first { #expect(t.contains("this is a test") && d.heard.count == 1) } else { Issue.record("dictation: \(d)") }
         #expect(try await hear(w, "Daniel", ["The Saxon king took action", "Jackson asked for access"]).heard.isEmpty)
         // The name in the prompt must not make whisper hear it in silence or noise.
         for level in [0, 30, 600] { #expect(afterName(try await w.transcribe((0..<24_000).map { _ in Int16.random(in: -Int16(level)...Int16(level)) })) == nil) }
         let ru = try await hear(w, "Milena", ["Аксон, открой заметки"])
-        if case .command(let t)? = ru.heard.first { #expect(t.lowercased().contains("открой заметки")) } else { Issue.record("Russian: \(ru)") }
+        if case .command(let t, _)? = ru.heard.first { #expect(t.lowercased().contains("открой заметки")) } else { Issue.record("Russian: \(ru)") }
     }
     @Test func listeningIsCheap() throws {
         let ears = try ModelEars(), c = PCM(repeating: 0, count: Embedder.chunk), t = Date()

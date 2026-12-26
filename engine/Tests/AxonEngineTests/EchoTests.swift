@@ -79,7 +79,7 @@ func music(_ seconds: Int) -> [Float] {
                     for (kind, heard) in [("plain", mic), ("clean", cancel(mic, speaker))] {
                         let l = Listener(ears: try ModelEars(), transcribe: { try await w.transcribe($0) })
                         var got: [String] = []
-                        for c in chunks(pcm(heard) + gap) { if case .command(let t)? = try await l.push(c) { got.append(t) } }
+                        for c in chunks(pcm(heard) + gap) { if case .command(let t, _)? = try await l.push(c) { got.append(t) } }
                         let good = got.count == 1 && got[0].lowercased().contains("calculator")
                         table["\(kind) \(name)", default: 0] += good ? 1 : 0
                         print("ECHO \(name) +\(Int(louder)) dB \(voice) \(kind): \(good ? "ok" : "MISSED") \(got)")

@@ -31,6 +31,8 @@ public final class Engine: AgentHost {
     public typealias Connect = @MainActor (Mode, SandboxControl) async throws -> ToolClient
     public private(set) var mode: Mode
     public var muted = false
+    /// While Axon itself plays a recording of a request, which it would obey otherwise.
+    public var deaf = false
     /// Asks in the terminal. Without it, a question waits for answer().
     public var ask: ((String) async throws -> Bool)?
     public var onLog: (String) -> Void = { _ in }
@@ -131,10 +133,10 @@ public final class Engine: AgentHost {
 
     /// Runs one request in the person's own words and returns the answer.
     @discardableResult
-    public func run(_ text: String, spoken: Bool = false) async throws -> String {
+    public func run(_ text: String, spoken: Bool = false, sound: PCM = []) async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
-        let work = Task { try await Trace.record(text, spoken: spoken, in: traces) { try await perform(text) } }
+        let work = Task { try await Trace.record(text, spoken: spoken, sound: sound, in: traces) { try await perform(text) } }
         running = work
         defer { running = nil; touch() }
         do { return try await work.value } catch {
