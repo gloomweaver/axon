@@ -147,8 +147,11 @@ struct EngineTests {
         _ = try await given.engine.run("write that they should call 0151-234567")
         let new = rig([.call("type", ["id": 1, "text": "anna@example.org"]), .say("YES"), .say("done")], .vmMacOS)
         _ = try await new.engine.run("type an example address")
-        // A date is worked out, but only one that is near.
         #expect(Agent.madeUp(in: "\(Date.now.addingTimeInterval(86400).formatted(.iso8601.year().month().day())), order 20991231", known: "") == "20991231")
+        // Several numbers from the screen are not one long number.
+        let known = "Row 2026-103 Unpaid\nRow 2026-104 Unpaid"
+        for text in ["2026-103, 2026-104", "2026-103\n2026-104", "2026-103 2026-104"] { #expect(Agent.madeUp(in: text, known: known) == nil) }
+        #expect(Agent.madeUp(in: "2026-103, 2026-999", known: known) == "2026999" && Agent.madeUp(in: "030 12 34 56", known: known) == "030123456")
         #expect(given.brain.seen.count == 2 && [given, new].allSatisfy { $0.target.calls.contains { $0.hasPrefix("type ") } })
     }
     @Test func aModelGoingInCirclesIsToldAndThenStopped() async throws {

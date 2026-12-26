@@ -137,7 +137,8 @@ final class Agent {
     /// A long number or an address in a text to type that nobody gave: it is neither in the request nor on a screen or in a result so far.
     /// When a small model cannot read what it should copy, it makes something up that looks right.
     static func madeUp(in text: String, known: String) -> String? {
-        func plain(_ s: String) -> String { s.lowercased().replacing(#"(?<=\d)[\s().,/–-]+(?=\d)"#, with: "") }
+        // One number may be written in groups. A comma with a space, or a new line, begins another one.
+        func plain(_ s: String) -> String { s.lowercased().replacing(#"(?<=\d)(?:[ \u00A0().\/–-]{1,3}|,)(?=\d)"#, with: "") }
         let known = plain(known), s = plain(text)
         let found = (try? NSRegularExpression(pattern: #"[\w.+-]+@[\w-]+(\.[\w-]+)+|\d{6,}"#).matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }) ?? []
         // Tomorrow's date is worked out, not made up.
@@ -145,7 +146,12 @@ final class Agent {
             let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.isLenient = false
             return n.count == 8 && ["yyyyMMdd", "ddMMyyyy", "MMddyyyy"].contains { f.dateFormat = $0; return f.date(from: n).map { abs($0.timeIntervalSinceNow) < 400 * 86400 } ?? false }
         }
-        return found.first { !known.contains($0) && !isNear($0) }
+        // Several numbers with only spaces between them look like one.
+        func isList(_ n: String) -> Bool {
+            let parts = text.split(whereSeparator: \.isWhitespace).map { plain(String($0)).filter(\.isNumber) }.filter { !$0.isEmpty }
+            return parts.count > 1 && parts.joined().contains(n) && parts.filter { n.contains($0) }.allSatisfy { $0.count > 4 && known.contains($0) }
+        }
+        return found.first { !known.contains($0) && !isNear($0) && !isList($0) }
     }
     /// The same, unless the request wants something new.
     static func invented(_ text: String, _ task: String, known: String, _ brain: Brain) async throws -> String? {
