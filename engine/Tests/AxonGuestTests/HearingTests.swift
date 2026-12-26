@@ -50,7 +50,9 @@ struct HearingTests {
             let said = try await say("Axon, open the calculator", voice), at = 14 * 16_000
             let person = PCM(repeating: 0, count: at) + said + PCM(repeating: 0, count: 32_000)
             try wav("person.wav", person)
-            try await g.sh("cd /tmp && cp '/Volumes/My Shared Files/workspace/'{video,person}.wav . && ./axon-room video.wav person.wav out.raw && cp out.raw '/Volumes/My Shared Files/workspace/'")
+            let log = try await g.sh("cd /tmp && cp '/Volumes/My Shared Files/workspace/'{video,person}.wav . && ./axon-room video.wav person.wav out.raw && cp out.raw '/Volumes/My Shared Files/workspace/'")
+            print(log)
+            #expect(log.contains("mute: open hears, closed deaf, open hears"))
             let raw = try Data(contentsOf: g.vm.workspace.appendingPathComponent("out.raw"))
             let heard = raw.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
             let mixed = zip(person, video).map { Int16(max(-32768, min(32767, Int($0) + Int($1)))) }

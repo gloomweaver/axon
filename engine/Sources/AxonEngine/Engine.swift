@@ -30,13 +30,13 @@ extension Sandbox: SandboxControl {}
 public final class Engine: AgentHost {
     public typealias Connect = @MainActor (Mode, SandboxControl) async throws -> ToolClient
     public private(set) var mode: Mode
-    public var muted = false
+    public var muted = false { didSet { if muted != oldValue { onMute(muted) } } }
     /// Asks in the terminal. Without it, a question waits for answer().
     public var ask: ((String) async throws -> Bool)?
     public var onLog: (String) -> Void = { _ in }
     public var onPeek: (Bool) -> Void = { _ in }
     /// Set by the voice pipeline.
-    var onPanic: () -> Void = {}, onDictate: () -> Void = {}, hearing: Status?
+    var onPanic: () -> Void = {}, onDictate: () -> Void = {}, onMute: (Bool) -> Void = { _ in }, hearing: Status?
     var phase = Status.thinking
 
     /// The macOS and Linux VMs.

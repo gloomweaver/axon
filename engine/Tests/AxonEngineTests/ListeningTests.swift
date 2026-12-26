@@ -33,6 +33,23 @@ func chunks(_ p: PCM) -> [PCM] { stride(from: 0, to: p.count - Embedder.chunk, b
     withExtendedLifetime(stream) {}
 }
 
+/// Muting has to close the microphone, not only ignore it.
+@MainActor @Test func mutingClosesTheMicrophone() async throws {
+    let engine = Engine(open: { _, _ in throw AxonError("Not used") }), (sound, feed) = AsyncStream.makeStream(of: PCM.self)
+    var calls: [Bool] = []
+    engine.muted = true // before the microphone is there
+    let work = Task { try await engine.listen(to: sound, chime: false, pause: { calls.append($0) }, transcribe: { _ in "" }) }
+    while calls.isEmpty, !work.isCancelled { try await Task.sleep(for: .milliseconds(20)) }
+    engine.muted = false; engine.muted = false; engine.toggleDictation()
+    for _ in 0..<100 where engine.hearing != .dictating { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(engine.hearing == .dictating)
+    engine.muted = true
+    for _ in 0..<100 where engine.hearing != nil { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(engine.hearing == nil && calls == [true, false, true])
+    feed.finish()
+    try await work.value
+}
+
 private final class Counter: @unchecked Sendable { var n = 0, times: [Double] = [], heard: [String] = [] }
 
 /// The real models on synthetic voices. Serialized, because whisper is timed.

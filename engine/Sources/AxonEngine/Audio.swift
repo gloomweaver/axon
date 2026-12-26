@@ -132,6 +132,7 @@ public final class Microphone: @unchecked Sendable {
     private let opening = DispatchQueue(label: "axon.room.open")
     /// Counts starts, so that a late result of an earlier one is ignored.
     private var round = 0
+    private var allowed = false, paused = false
     /// Why the plain microphone does not work, if so.
     private var problem: AxonError?
     private let access: (@escaping @Sendable (Bool) -> Void) -> Void
@@ -146,8 +147,18 @@ public final class Microphone: @unchecked Sendable {
             out = k
             k.onTermination = { _ in self.stop() } // the stream keeps this object, and so the microphone, alive
             access { ok in
-                self.queue.async { if ok { self.start() } else { k.finish(throwing: AxonError("Axon may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone.")) } }
+                self.queue.async { if ok { self.allowed = true; if !self.paused { self.start() } } else { k.finish(throwing: AxonError("Axon may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone.")) } }
             }
+        }
+    }
+    /// Closes the microphone, so that nothing is recorded and macOS stops showing it as in use, or opens it again.
+    public func pause(_ off: Bool) {
+        queue.async {
+            guard off != self.paused else { return }
+            self.paused = off
+            guard self.allowed, self.out != nil else { return }
+            self.pending = []
+            if off { self.halt() } else { self.start() }
         }
     }
     /// Listens at once with the plain microphone, and moves to the one without the Mac's own sound as soon as macOS
@@ -169,7 +180,7 @@ public final class Microphone: @unchecked Sendable {
                 }
             } catch {
                 room.stop()
-                self?.queue.async { if let p = self?.problem { self?.out?.finish(throwing: p) } } // neither way works
+                self?.queue.async { if let p = self?.problem, mine == self?.round { self?.out?.finish(throwing: p) } } // neither way works
                 self?.queue.asyncAfter(deadline: .now() + 10) { [weak self] in
                     if let self, mine == self.round, tries > 1 { self.open(mine, tries: tries - 1) }
                 }
@@ -185,7 +196,7 @@ public final class Microphone: @unchecked Sendable {
     /// Starts again when another microphone becomes the default, such as when headphones are plugged in.
     private func watch() {
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            guard let self else { return }; self.halt(); self.start()
+            guard let self, !self.paused else { return }; self.halt(); self.start()
         }
         listener = block
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &Self.input, queue, block)
@@ -216,7 +227,7 @@ public final class Microphone: @unchecked Sendable {
         // A changed format stops the engine; start it again.
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             self?.queue.async {
-                guard let self, self.room == nil, self.out != nil else { return }; self.haltPlain(); self.startPlain()
+                guard let self, !self.paused, self.room == nil, self.out != nil else { return }; self.haltPlain(); self.startPlain()
             }
         }
     }

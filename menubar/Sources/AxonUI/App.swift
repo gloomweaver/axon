@@ -41,7 +41,8 @@ public final class Model: ObservableObject {
         }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
-            do { try await engine.listen(to: Microphone().chunks()) } catch { engine.fail(error) }
+            let mic = Microphone()
+            do { try await engine.listen(to: mic.chunks(), pause: mic.pause) } catch { engine.fail(error) }
         }
     }
     public func quit() {
