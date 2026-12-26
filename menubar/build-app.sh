@@ -1,9 +1,9 @@
 #!/bin/bash
-# Builds menubar/dist/Axon.app with everything in it except Ollama, whisper-server and Tart.
+# Builds menubar/dist/Axon.app with everything in it except the models, Ollama, whisper-server and Tart.
 set -euo pipefail
 cd "$(dirname "$0")"
 root="$(cd .. && pwd)"
-[ -f "$root/models/ggml-large-v3-turbo-q5_0.bin" ] && [ -d "$root/vendor" ] || { echo "Run ./setup.sh first."; exit 1; }
+[ -d "$root/vendor" ] || { echo "Run ./setup.sh first."; exit 1; }
 # Separate packages, separate build folders: they build side by side.
 swift build -c release --package-path ../daemon & daemon=$!
 swift build -c release --package-path ../engine --product axon & engine=$!
@@ -19,7 +19,7 @@ cp ../daemon/.build/release/axon-daemon "$res/"
 # -L follows the version symlink, -c shares disk blocks with the originals.
 cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
 mkdir "$res/models"
-cp -c ../models/*.onnx ../models/*.bin "$res/models/"
+cp ../models/axon.onnx "$res/models/" # Axon downloads the others when it first starts
 cp ../LICENSE ../THIRD_PARTY_NOTICES.md "$res/"
 cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>

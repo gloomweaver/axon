@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 func json(_ o: JSON) -> String { (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "{}" }
@@ -22,6 +23,8 @@ final class Agent {
     private var history: [Message] = []
     private var elements: [Int: Element] = [:]
     private var app: AppRef?
+    /// Where in the history a password manager was read last, and whether a password field was clicked last.
+    private var passwords: Int?, inPasswordField = false
     private unowned let host: AgentHost
     private let brain: Brain, coder: Brain, programs: ProgramStore
     private let maxSteps = 30
@@ -51,11 +54,12 @@ final class Agent {
     }
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; elements = [:]; app = nil }
+    func forget() { history = []; elements = [:]; app = nil; passwords = nil }
 
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let args = Shortcut.pageToOpen(task) ?? Shortcut.appToOpen(task).map({ ["name": $0] }), let answer = try await open(args, task) { return answer }
+        if let p = passwords, history.count - p <= 40 { Trace.cover() } // the model still sees it
         history.append(Message(role: "user", content: task))
         var results: [String: Int] = [:], silent = 0, doubted = false, acted = 0, counted = false
         var forProgram = try await needsProgram(task), row: (name: String, times: Int)? = ("", 0) // of the same action
@@ -99,6 +103,8 @@ final class Agent {
                 try Task.checkCancellation()
                 host.log("\(c.name) \(json(c.args))")
                 host.phase = .acting
+                noteAction(c)
+                let began = Date()
                 var out: ToolOutput
                 do { out = try await act(c.name, c.args, tools, for: task) } catch {
                     try Task.checkCancellation()
@@ -111,6 +117,7 @@ final class Agent {
                 let long = (row?.times ?? 0) >= 6 && tools.contains { $0.name == Self.program.name }
                 if long { forProgram = true; row = nil }
                 let isTree = c.name == "get_ui_tree" && !out.isError
+                Trace.note(isTree ? .screen : out.isError ? .error : .result, isTree ? app?.name ?? "" : "\(c.name)\(out.isError ? " failed" : "")", out.text, took: -began.timeIntervalSinceNow)
                 let tree = isTree ? out.text : try await after(c.name, out)
                 // The same action with the same screen after it, also with other actions in between, means the model is going in circles.
                 let times = results[c.name + json(c.args) + out.text + (tree ?? ""), default: 0] + 1
@@ -243,7 +250,19 @@ final class Agent {
         let t = try await host.target().call("get_ui_tree", stay.map { ["app_name": $0] } ?? [:])
         if t.isError { return "(the screen could not be read: \(t.text))" }
         remember(t)
+        Trace.note(.screen, app?.name ?? "", t.text)
         return t.text
+    }
+
+    /// What the model does next, with the name of what it touches. A password on its way into its field is never recorded.
+    private func noteAction(_ c: ToolCall) {
+        let e = elements[elementID(c.args["id"])]
+        var args = c.args
+        if c.name == "click" { inPasswordField = e?.role == "SecureTextField" }
+        if c.name == "type", let text = c.args["text"] as? String, e?.role == "SecureTextField" || e == nil && (inPasswordField || !host.mode.isVM && IsSecureEventInputEnabled()) {
+            Trace.secret(text); args["text"] = "•••"
+        }
+        Trace.note(.action, "\(c.name)\(e.map { " \($0.role) \"\($0.label)\"" } ?? "")\(e != nil && app != nil ? " in \(app!.name)" : "")", json(args))
     }
 
     private func act(_ name: String, _ args: JSON, _ tools: [Tool], for task: String) async throws -> ToolOutput {
@@ -294,8 +313,10 @@ final class Agent {
     }
     private func remember(_ out: ToolOutput) {
         app = Self.app(out.structured?["app"] as? JSON)
+        if let app, app.bundleID.has(Gates.passwordManagers) || app.name.has(Gates.passwordManagers) { passwords = history.count; Trace.cover() }
         elements = [:]
         for e in out.structured?["elements"] as? [JSON] ?? [] { elements[elementID(e["id"])] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") }
+        Trace.screen(hasPassword: elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
     }
     private static func app(_ s: JSON?) -> AppRef? { (s?["name"] as? String).map { AppRef(name: $0, bundleID: s?["bundle_id"] as? String ?? "") } }
 }

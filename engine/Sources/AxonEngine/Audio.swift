@@ -121,6 +121,38 @@ public enum Wav {
     }
 }
 
+/// Speech as AAC, about a tenth of its size. It is made in memory, so nothing touches the disk.
+public enum AAC {
+    /// Nil when the system cannot do it.
+    static func encode(_ pcm: PCM) -> Data? {
+        var to = AudioStreamBasicDescription()
+        to.mSampleRate = 16_000; to.mFormatID = kAudioFormatMPEG4AAC; to.mChannelsPerFrame = 1; to.mFramesPerPacket = 1024
+        guard !pcm.isEmpty, let from = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true), let aac = AVAudioFormat(streamDescription: &to),
+            let c = AVAudioConverter(from: from, to: aac), let input = AVAudioPCMBuffer(pcmFormat: from, frameCapacity: AVAudioFrameCount(pcm.count))
+        else { return nil }
+        c.bitRate = 24_000
+        input.frameLength = input.frameCapacity
+        pcm.withUnsafeBufferPointer { input.int16ChannelData![0].update(from: $0.baseAddress!, count: pcm.count) }
+        var all = Data(), given = false
+        while true {
+            let o = AVAudioCompressedBuffer(format: aac, packetCapacity: 16, maximumPacketSize: c.maximumOutputPacketSize)
+            let status = c.convert(to: o, error: nil) { _, s in
+                s.pointee = given ? .endOfStream : .haveData
+                defer { given = true }
+                return given ? nil : input
+            }
+            guard status != .error else { return nil }
+            for i in 0..<Int(o.packetCount) {
+                let p = o.packetDescriptions![i], n = Int(p.mDataByteSize) + 7
+                // The header players look for before each packet: AAC-LC, 16 kHz, one channel, and the length.
+                all += [0xFF, 0xF1, 0x60, 0x40 | UInt8(n >> 11), UInt8(n >> 3 & 0xFF), UInt8(n & 7) << 5 | 0x1F, 0xFC]
+                all += Data(bytes: o.data + Int(p.mStartOffset), count: Int(p.mDataByteSize))
+            }
+            if status == .endOfStream || o.packetCount == 0 { return all }
+        }
+    }
+}
+
 /// The microphone as 16 kHz mono chunks of 80 ms.
 public final class Microphone: @unchecked Sendable {
     private var engine = AVAudioEngine()

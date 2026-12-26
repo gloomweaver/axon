@@ -59,8 +59,7 @@ You need a Mac with Apple silicon, macOS 15 or later, and about 16 GB of memory.
 
 ```bash
 brew install ollama whisper-cpp
-ollama pull qwen3.5:9b && ollama pull qwen2.5vl:7b
-./setup.sh              # speech models and ONNX Runtime, about 700 MB
+./setup.sh              # ONNX Runtime, about 40 MB
 menubar/build-app.sh    # makes menubar/dist/Axon.app
 ```
 
@@ -68,11 +67,20 @@ Move `Axon.app` to Applications and open it. macOS asks for the Microphone, for 
 Mac's own sound), and for Accessibility. Quit Axon and open it again once all are allowed. For windows that describe nothing to screen readers, also add Axon under System Settings, Privacy &
 Security, Screen Recording. The app is signed only for this Mac, so a rebuilt copy needs the permissions again.
 
+Open Ollama too. When Axon first starts, it shows the size of its models, about 14 GB in all, and asks before it downloads
+them. The menu bar shows the progress. You can pause at any time, and Axon goes on where it stopped, also after a lost
+connection or a restart. Every file is checked before it is used, and Ollama checks its own. Models that are already in
+Ollama are used as they are.
+
+A new version of Axon can bring newer models. Axon keeps using the old ones while those download, tries each new one, and then
+deletes the one it replaces. It only deletes models that it downloaded itself.
+
 For the command line:
 
 ```bash
 ln -s /Applications/Axon.app/Contents/Helpers/axon /usr/local/bin/axon
 axon --target vm "Use the Calculator to work out 61 times 3"
+axon models             # what is here and what is missing; "axon models download" fetches it
 ```
 
 ### Sandboxes (optional)
@@ -96,7 +104,40 @@ Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.
 
 ## Settings
 
-Environment variables, all optional:
+*Settings…* in the menu bar opens a window with four pages:
+
+| Page | |
+| --- | --- |
+| General | Whether Axon listens, and whether it shows its logo |
+| Models | Which models Axon uses, what is downloaded, and pausing a download |
+| Components | Installs Ollama, whisper.cpp, Tart and the sandboxes, after showing what it will do |
+| Sandbox | When an idle sandbox is suspended, and the shared folder |
+| Debug | Every request, step by step |
+
+**Debug** shows what you said or typed, the route, the model's thinking, each action with its result, and how it ended, with
+times. A request is written down when it ends. Recording is on until you switch it off. While it is off, nothing is recorded,
+also not in memory, and switching it off during a request throws away what was recorded of it.
+
+- The records stay on this Mac in a SQLite database, `~/.axon/traces/requests.sqlite`. Other users cannot read it, but
+  programs you run can. It is left out of Time Machine. Records go after 14 days, or sooner above 1 GB, and the
+  page can change both. *Delete all* removes
+  them at once. What is deleted is overwritten in the file.
+- What Axon types into a password field is taken out, and so is what looks like a password or a key. While a password manager is
+  in the conversation, only the times and kinds of the steps are kept. Other text on the screen is recorded, so look through a
+  request before you share it.
+- A spoken request is kept with the sound of your voice, so you can hear what you said next to what Axon understood. It is the
+  same sound that Axon read the request from. When a password was in the request, or Axon typed one, the sound is not kept.
+- The pictures that a model got are kept too, and what a program watched becomes a short film. Axon takes no extra ones. None are
+  kept while a password field or a password manager is on the screen, nor for a request in which Axon typed a password. Pictures
+  can still show other private things.
+- *Encrypt the records* protects them from other programs and from anyone who copies the file, with AES-256 and a key that Axon
+  makes in your Keychain. Texts, sounds and pictures are encrypted, but not the times, kinds and sizes of the steps. Each request
+  has its own key, which is deleted with it. Requests that were already there are encrypted too. If the key is gone or macOS
+  refuses it, Axon goes on working but records nothing, and the page says so. It is off by default, because macOS can ask about
+  the key again after each update as long as Axon has no signing certificate. Exports are not encrypted.
+- Dictation and speech that was not meant for Axon are never recorded.
+
+The `axon` command uses the same choices. These environment variables count more than the window:
 
 | Name | Default | |
 | --- | --- | --- |
@@ -106,10 +147,12 @@ Environment variables, all optional:
 | `AXON_CODE_MODEL` | the same as `AXON_MODEL` | Writes programs. It must understand pictures |
 | `AXON_CODE_THINK` | `0` | `1` lets that model think before it writes |
 | `AXON_PROGRAM_DAYS` | `7` | A program is deleted when it was not used for this long |
+| `AXON_TRACE` | `1` | `0` records no requests |
+| `AXON_TRACE_DAYS` | `14` | How long they are kept |
+| `AXON_TRACE_ENCRYPT` | `0` | `1` encrypts them, once the key was made on the Debug page |
+| `AXON_TRACE_MB` | `1000` | How much space they may take |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |
-
-`defaults write dev.axon.app Listen -bool false` keeps the microphone off.
 
 ## Develop
 
@@ -119,6 +162,9 @@ Environment variables, all optional:
 | `engine/` | The agent loop, speech, sandboxes, and the `axon` command |
 | `menubar/` | The app, the logo, Peek, and the Linux windows |
 | `wakeword/` | Trains the "Axon" wake word |
+
+The models, with their addresses, sizes, checksums and licenses, are in
+[ModelList.swift](engine/Sources/AxonEngine/ModelList.swift).
 
 ```bash
 ./test.sh engine        # unit tests, also for daemon and menubar

@@ -1,4 +1,5 @@
 import AppKit
+import AxonEngine
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -36,6 +37,29 @@ public enum Preview {
     }
     static func image(_ v: some View, scale: CGFloat) -> CGImage? { let r = ImageRenderer(content: v); r.scale = scale; return r.cgImage }
 
+    /// Also draws buttons, which ImageRenderer leaves out.
+    static func drawn(_ v: some View) -> CGImage? {
+        let h = NSHostingView(rootView: v), w = NSWindow(contentRect: NSRect(origin: .zero, size: h.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+        w.contentView = h
+        h.layoutSubtreeIfNeeded()
+        guard let b = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return nil }
+        h.cacheDisplay(in: h.bounds, to: b)
+        return b.cgImage
+    }
+
+    /// The settings window with its frame, on every page.
+    static func settings(dark: Bool) -> [(name: String, image: CGImage)] {
+        let model = Model(), place = SettingsWindow.Place(), w = SettingsWindow.make(model, place)
+        w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return (SettingsPage.allCases.map(\.rawValue) + ["Request"]).compactMap { name in
+            if let p = SettingsPage(rawValue: name) { place.page = p } else { model.traces.show(model.traces.list.first?.id) }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5)) // the page looks for models and programs
+            guard let v = w.contentView?.superview, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+            v.cacheDisplay(in: v.bounds, to: b)
+            return b.cgImage.map { (name, $0) }
+        }
+    }
+
     /// `papers` are wallpaper files, light first and then dark.
     public static func write(to dir: URL, papers: [String]) {
         let p: [(NSImage?, Bool)] = [false, true].enumerated().map { i, dark in (i < papers.count ? NSImage(contentsOfFile: papers[i]) : nil, dark) }
@@ -46,6 +70,9 @@ public enum Preview {
             CGImageDestinationFinalize(d)
         }
         save([1.42].compactMap { image(Sheet(papers: p, t: $0), scale: 2) }, "states.png", .png)
+        let store = ModelStore(ModelSpec.list, missing: true)
+        save([drawn(ModelsCard(store: store) { _ in }.padding(20))].compactMap { $0 }, "models.png", .png)
+        for dark in [false, true] { for (name, i) in settings(dark: dark) { save([i], "settings-\(name.lowercased())\(dark ? "-dark" : "").png", .png) } }
         save((0..<112).compactMap { image(Sheet(papers: p, t: 0.5 + Double($0) * 0.04), scale: 1) }, "states.gif", .gif)
     }
 }

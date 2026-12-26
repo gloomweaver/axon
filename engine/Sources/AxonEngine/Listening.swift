@@ -16,7 +16,8 @@ public final class ModelEars: Ears {
 }
 
 public enum Heard: Equatable, Sendable {
-    case command(String)
+    /// With the sound it was read from, when that is wanted.
+    case command(String, PCM = [])
     case dictation(String)
 }
 
@@ -35,14 +36,14 @@ public actor Listener {
     private var ring: [PCM] = [], speech: [PCM] = [], state = State.asleep, named = false, quiet = 0, waited = 0
     private var dictating = false
     private let onState: @Sendable (Status?) -> Void, onWake: @Sendable () -> Void
-    private let onText: @Sendable (String, Bool) -> Void
+    private let onText: @Sendable (String, Bool) -> Void, keepsSound: @Sendable () -> Bool
     private var reported: Status?
 
     public init(
         ears: Ears, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
-        transcribe: @escaping @Sendable (PCM) async throws -> String
+        keepsSound: @escaping @Sendable () -> Bool = { false }, transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.onState = onState; self.onWake = onWake; self.onText = onText; self.transcribe = transcribe
+        self.ears = ears; self.onState = onState; self.onWake = onWake; self.onText = onText; self.keepsSound = keepsSound; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -89,15 +90,14 @@ public actor Listener {
         quiet = voice ? 0 : quiet + 1
         if quiet < silence, speech.count < longest { return nil }
         let text = try await transcribe(speech.flatMap { $0 }).trimmed
-        speech = []; quiet = 0
-        guard afterName(text) != nil else { return nil }
+        guard afterName(text) != nil else { speech = []; quiet = 0; return nil }
         onWake()
         named = true
         return try await finish(text)
     }
 
     private func finish(_ known: String? = nil) async throws -> Heard? {
-        let wasNamed = named, text = if let known { known } else { try await transcribe(speech.flatMap { $0 }).trimmed }
+        let sound = speech, wasNamed = named, text = if let known { known } else { try await transcribe(speech.flatMap { $0 }).trimmed }
         let rest = afterName(text)
         onText(text, !wasNamed || rest != nil)
         if wasNamed, rest == nil { sleep(); return nil }
@@ -115,7 +115,7 @@ public actor Listener {
             return first.isEmpty ? nil : .dictation(first)
         }
         sleep()
-        return .command(said)
+        return .command(said, keepsSound() ? sound.flatMap { $0 } : [])
     }
 }
 
@@ -124,9 +124,9 @@ public final class Whisper: @unchecked Sendable {
     private let helper: Helper, url: URL
     private init(_ h: Helper, _ u: URL) { helper = h; url = u }
 
-    public static func start() async throws -> Whisper {
-        let model = Config.modelFile("ggml-large-v3-turbo-q5_0.bin")
-        guard FileManager.default.fileExists(atPath: model.path) else { throw AxonError("The speech model is missing. Run: ./setup.sh") }
+    public static func start(_ file: URL? = nil) async throws -> Whisper {
+        let model = file ?? Config.modelFile("ggml-large-v3-turbo-q5_0.bin")
+        guard FileManager.default.fileExists(atPath: model.path) else { throw AxonError("The speech model is missing. Run: axon models download") }
         let port = try freePort()
         let w = Whisper(try Helper("whisper-server", ["-m", model.path, "--host", "127.0.0.1", "--port", "\(port)", "-l", "auto", "-nt"]), URL(string: "http://127.0.0.1:\(port)")!)
         for _ in 0..<150 {
@@ -196,17 +196,17 @@ extension Engine {
             onText: { t, named in
                 Task { @MainActor [weak self] in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
             },
-            transcribe: transcribe ?? { try await whisper!.transcribe($0) })
+            keepsSound: { [traces] in traces?.isOn() == true }, transcribe: transcribe ?? { try await whisper!.transcribe($0) })
         onPanic = { Task { await listener.sleep() } }
         onDictate = { Task { await listener.toggleDictation() } }
         for try await chunk in source {
-            if muted { if hearing != nil { await listener.sleep() }; continue }
+            if muted || deaf { if hearing != nil { await listener.sleep() }; continue }
             let heard: Heard?
             do { heard = try await listener.push(chunk) } catch { fail(error); await listener.sleep(); continue }
             switch heard {
             case nil: continue
             case .dictation(let text): do { try await dictate(text) } catch { fail(error) }
-            case .command(let text):
+            case .command(let text, let sound):
                 if busy {
                     // Speech during a task can only stop it.
                     if text.has(#"(?i)^(stop|cancel|abort|halt|стоп|отмена)\W*$"#) { cancel() }
@@ -214,7 +214,7 @@ extension Engine {
                 }
                 // Not awaited, so that "Axon, stop" is still heard while the task runs.
                 Task {
-                    _ = try? await run(text); if !muted { await listener.followUp() }
+                    _ = try? await run(text, spoken: true, sound: sound); if !muted { await listener.followUp() }
                 }
             }
         }
