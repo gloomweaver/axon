@@ -80,6 +80,7 @@ public final class AxonTools: ToolProvider {
                 "mute": ["type": "boolean"], "play": ["type": "boolean", "description": "False pauses."],
                 "if_playing": ["type": "boolean", "description": "Do nothing and fail when nothing is playing."],
             ]),
+        tool("window_full_screen", "Put the window in front in full screen, or take it out.", ["on": ["type": "boolean"]], required: ["on"]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
     ]
 
@@ -153,6 +154,9 @@ public final class AxonTools: ToolProvider {
             if let on = args["mute"] as? Bool { return .text(try Sound.setMuted(on)) }
             let relative = args["change"] != nil
             return .text(try Sound.setVolume(try Self.int(args, relative ? "change" : "volume"), relative: relative))
+        case "window_full_screen":
+            let on = args["on"] as? Bool ?? true
+            return .text(try locked { try ax.fullScreen(on) })
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             return .text(a.name, structured: a.json)

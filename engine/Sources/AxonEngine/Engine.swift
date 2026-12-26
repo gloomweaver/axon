@@ -217,7 +217,7 @@ public final class Engine: AgentHost {
         let target = tool(
             "set_target", "Switch where actions run: host_current (this screen), host_virtual (hidden display on this Mac), vm_macos or vm_linux (sandbox). Use it only when the user asks.",
             ["mode": ["type": "string", "enum": Mode.allCases.map(\.rawValue)] as JSON], ["mode"])
-        let web = Online.works(in: mode) ? [Online.tool] : []
+        let web = Online.works(in: mode) ? [Online.tool, FullScreen.tool] : []
         guard mode.isVM else { return [target] + web }
         // Linux windows are on the Mac's screen already, so there is nothing to peek at.
         return [
@@ -233,6 +233,7 @@ public final class Engine: AgentHost {
             await setTarget(m)
             return ToolOutput("Target is now \(m.rawValue).")
         case "find_online": return try await online.open(args, on: try await target())
+        case "full_screen": return try await FullScreen.set(args["on"] as? Bool ?? true, on: try await target())
         case "sandbox_reset": try await reset(); return ToolOutput("The sandbox is clean.")
         case "sandbox_peek": let v = args["visible"] as? Bool == true; onPeek(v); return ToolOutput(v ? "Peek is open." : "Peek is closed.")
         case "sandbox_list_shared_files": return ToolOutput(try await sandbox.sharedFiles())

@@ -11,13 +11,14 @@ final class Online {
     nonisolated static let tool = Tool(
         name: "find_online",
         description:
-            "Find something for the user on the web: a video, music, pictures, a place on a map, the weather, news, a product or any other information. Use it when the user wants a thing and names no app, site or file, or only a browser or YouTube. One call does everything: it opens the browser and the right site, searches, and starts the video or music. So never open the browser or YouTube first. The same video or music again gives another one. Never use it when the user names another site, such as example.com or Wikipedia: open that site.",
+            "Find something for the user on the web: a video, music, pictures, a place on a map, the weather, news, a product or any other information. Use it when the user wants a thing and names no app, site or file, or only a browser or YouTube. One call does everything: it opens the browser and the right site, searches, and starts the video or music, also in full screen. So never open the browser or YouTube first. The same video or music again gives another one. Never use it when the user names another site, such as example.com or Wikipedia: open that site.",
         schema: [
             "type": "object",
             "properties": [
                 "kind": ["type": "string", "enum": places.map(\.kind) + ["other"]] as JSON,
                 "query": ["type": "string", "description": "What to look for, in the user's own language, without words such as open, play or show."],
                 "browser": ["type": "string", "description": "Only when the user names a browser."],
+                "full_screen": ["type": "boolean", "description": "Show the video in full screen. Only when the user asks for it."],
                 "only_wish": ["type": "boolean", "description": "True when this call does all that the user asked for. False when they asked a question, or when another step is left."],
             ] as JSON, "required": ["kind", "query", "only_wish"],
         ])
@@ -72,10 +73,21 @@ final class Online {
         }
         guard let video else { out.text += "\nThese are search results. Click the first video that is not an ad."; return out }
         shown.insert(video)
-        let playing = try await Self.play(out.structured?["name"] as? String, on: target)
-        guard playing else { return out }
-        out.text += "\nIt is playing."
-        if alone { finish(kind == "music" ? (russian ? "Музыка играет." : "The music is playing.") : (russian ? "Видео идёт." : "The video is playing.")) }
+        let browser = out.structured?["name"] as? String, playing = try await Self.play(browser, on: target)
+        if playing { out.text += "\nIt is playing." }
+        var full: ToolOutput?
+        if args["full_screen"] as? Bool == true {
+            // Pressed in the first moment of a video, the button does nothing, and often not later either.
+            if playing { try await Task.sleep(for: .milliseconds(800)) }
+            full = try await FullScreen.set(true, app: browser, on: target)
+            out.text += "\n\(full!.text)"
+        }
+        if playing, full?.isError != true, alone {
+            let music = kind == "music"
+            finish(
+                russian
+                    ? "\(music ? "Музыка играет" : "Видео идёт")\(full == nil ? "" : " на весь экран")." : "\(music ? "The music" : "The video") is playing\(full == nil ? "" : " in full screen").")
+        }
         return out
     }
     /// Whether the browser shows results. Their title has the words that were looked for. An error or a check for robots has only the address.

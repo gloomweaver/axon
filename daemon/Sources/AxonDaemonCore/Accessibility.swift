@@ -238,6 +238,22 @@ public final class Accessibility {
         }
     }
 
+    func fullScreen(_ on: Bool) throws -> String {
+        try requireTrust()
+        guard let app = Apps.frontmost(), app.bundleID != Apps.ownUI,
+            let window = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedWindowAttribute) ?? LiveElement.child(AXUIElementCreateApplication(app.pid), kAXMainWindowAttribute)
+        else {
+            throw ToolError("There is no window in front.")
+        }
+        AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, on as CFBoolean)
+        let end = Date(timeIntervalSinceNow: 2)
+        while Date() < end {
+            if LiveElement.copy(window, "AXFullScreen") as? Bool == on { return "\(app.name) is \(on ? "in" : "no longer in") full screen." }
+            usleep(100_000)
+        }
+        throw ToolError("\(app.name) cannot show this window in full screen.")
+    }
+
     public func tree(appName: String?) throws -> (text: String, structured: [String: Any]) {
         try requireTrust()
         let app: AppInfo

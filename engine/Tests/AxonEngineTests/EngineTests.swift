@@ -20,7 +20,7 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = ""
+    var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = "", player: String?, moving = false
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app", "sound"].map {
@@ -30,6 +30,9 @@ final class FakeTarget: ToolClient {
     func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
         if name != "frontmost_app" { calls.append("\(name) \(json(args))") }
         switch name {
+        case "get_ui_tree" where player != nil: return ToolOutput("", structured: ["app": app, "elements": [["id": 5, "role": "Button", "label": player!]] as [JSON]])
+        case "click" where moving: moving = false; player = "Full screen keyboard shortcut f"; return ToolOutput("ok")
+        case "click" where player != nil: player = player?.hasPrefix("Full") == true ? "Exit full screen (f)" : "Full screen (f)"; return ToolOutput("ok")
         case "get_ui_tree":
             return ToolOutput(
                 "[1] Button \"Send\"" + (counts ? " \(calls.count)" : "") + shows,
@@ -125,13 +128,25 @@ struct EngineTests {
         #expect(r.target.calls.prefix(2) == [#"open_app {"name":"red panda pictures"}"#, #"open_app {"url":"https://www.google.com/search?udm=2&q=red%20pandas"}"#])
         #expect(!steps.contains { $0.contains("open_app") }) // nothing was opened under that name
     }
+    @Test func pressesThePlayersFullScreenButtonAndChecksIt() async throws {
+        let r = rig([.say("model")])
+        r.target.player = "Full screen (f)"
+        #expect(try await r.engine.run("make it full screen") == "The video is in full screen.")
+        #expect(try await r.engine.run("Full screen") == "The video is in full screen." && r.target.calls.filter { $0.hasPrefix("click") }.count == 1)
+        #expect(try await r.engine.run("exit full screen") == "The video is no longer in full screen.")
+        r.target.moving = true // so the first press is lost
+        #expect(try await r.engine.run("make it full screen") == "The video is in full screen." && r.target.calls.filter { $0.hasPrefix("click") }.count == 4)
+        r.target.player = nil // no video, so the window
+        _ = try await r.engine.run("full screen")
+        #expect(r.target.calls.last == #"window_full_screen {"on":true}"# && r.brain.seen.isEmpty)
+    }
     @Test func pausesWithoutTheModelUnlessNothingIsPlaying() async throws {
         let r = rig([.say("model"), .say("model")])
         #expect(try await r.engine.run("Pause the music.") == "Paused.")
         #expect(r.brain.seen.isEmpty && r.target.calls == [#"sound {"play":false}"#])
         // The model learns what happened, but not of a tool that it does not have.
         #expect(try await r.engine.run("what did you do?") == "model")
-        #expect(r.brain.seen[0].map(\.role) == ["system", "user", "assistant", "user"] && r.brain.seen[0].allSatisfy { $0.calls.isEmpty })
+        #expect(r.brain.seen[0].map(\.role) == ["system", "user", "assistant", "tool", "assistant", "user"])
         r.target.silent = true
         #expect(try await r.engine.run("pause") == "model")
     }

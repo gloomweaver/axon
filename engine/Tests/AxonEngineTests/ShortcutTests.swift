@@ -43,7 +43,14 @@ struct ShortcutTests {
     func changesTheSound(_ said: String, _ args: String) { #expect(call(said) == "sound \(args)") }
 
     @Test(arguments: [
+        ("make it full screen", true), ("Full screen.", true), ("please put the video in fullscreen", true), ("go full-screen", true), ("сделай на весь экран", true), ("видео на весь экран", true),
+        ("exit full screen", false), ("leave fullscreen mode", false), ("выйди из полноэкранного режима", false),
+    ])
+    func changesFullScreen(_ said: String, _ on: Bool) { #expect(call(said) == "full_screen {\"on\":\(on)}") }
+
+    @Test(arguments: [
         // More than one step
+        "make it full screen and turn it up", "open the game in full screen", "is it full screen",
         "search YouTube for lofi and play the first one", "search YouTube for lofi, then play it", "search Google for the weather. Tell me if it rains", "search YouTube for lofi play the first video",
         "switch to Safari and open a new tab", "turn the volume up and play some jazz", "pause the music and open Notes", "найди на ютубе лофи и включи первое видео",
         // Something only the screen or the person's own data can explain
