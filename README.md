@@ -24,6 +24,9 @@ Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report 
 **Everyday requests skip the language model**, so they take about a second: "open Notes", "switch to Safari", "search YouTube
 for lofi", "turn the volume down", "mute", "pause", "play". Anything longer goes to the model.
 
+**Short names are enough** for apps: "Chrome", "VS Code", or just "the browser". Axon reads the names of the installed apps
+itself, without a shell command, and they stay on this Mac.
+
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
 and end with "stop dictation", or press Option-Command-D.
 
