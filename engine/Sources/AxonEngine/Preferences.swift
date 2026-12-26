@@ -11,6 +11,7 @@ public enum Preference: String, CaseIterable, Sendable {
     /// How many days and megabytes of them are kept.
     case traceDays = "TraceDays"
     case traceSize = "TraceSize"
+    case traceEncrypt = "TraceEncrypt"
 
     var variable: String {
         switch self {
@@ -21,6 +22,7 @@ public enum Preference: String, CaseIterable, Sendable {
         case .trace: "AXON_TRACE"
         case .traceDays: "AXON_TRACE_DAYS"
         case .traceSize: "AXON_TRACE_MB"
+        case .traceEncrypt: "AXON_TRACE_ENCRYPT"
         }
     }
     private static let app = "dev.axon.app"
