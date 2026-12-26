@@ -33,6 +33,7 @@ public final class Model: ObservableObject {
         box.onAttach = { [linuxWindows] in linuxWindows.attach($0) }
         engine = Engine(linux: box)
         engine.traces = .shared
+        traces.onPlay = { [engine] in engine.deaf = $0 }
         let now = engine.snapshot
         state = now; mood = now.status; previous = now.status
     }

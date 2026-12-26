@@ -16,6 +16,8 @@ public struct Trace: Identifiable, Equatable, Sendable {
     }
     public let id: String
     public let steps: [Step]
+    /// What the person said, as AAC.
+    public var voice: Data?
     public var started: Date { Self.date(id) }
     /// How it ended.
     public var end: Step? { steps.last.flatMap { $0.kind == .end ? $0 : nil } }
@@ -42,11 +44,12 @@ public struct Trace: Identifiable, Equatable, Sendable {
     static func cover() { current?.cover() }
 
     /// Runs a request and records how it goes.
-    static func record(_ text: String, spoken: Bool, in store: TraceStore?, _ body: () async throws -> String) async throws -> String {
+    static func record(_ text: String, spoken: Bool, sound: PCM = [], in store: TraceStore?, _ body: () async throws -> String) async throws -> String {
         guard let store, store.isOn() else { return try await body() }
         let r = Recorder(store)
         return try await $current.withValue(r) {
             note(.request, spoken ? "Spoken" : "Typed", text)
+            r.hear(sound)
             do {
                 let answer = try await body()
                 note(.end, "Done", answer)
@@ -68,7 +71,7 @@ final class Recorder: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false, covered = false
     // Only used on the queue.
-    private var steps: [Trace.Step] = [], secrets: Set<String> = [], size = 0
+    private var steps: [Trace.Step] = [], secrets: Set<String> = [], size = 0, voice: Data?, silent = false
     static let longest = 20_000, room = 2_000_000
 
     init(_ store: TraceStore) { self.store = store }
@@ -87,13 +90,20 @@ final class Recorder: @unchecked Sendable {
             let shown = covered ? "Not recorded, because a password manager was open." : String(clean(text).prefix(Self.longest))
             var s = Trace.Step(kind: kind, title: covered ? "" : clean(title), text: shown, at: at, took: took)
             if text.count > Self.longest, !covered { s.text += "\n(cut off here)" }
+            if kind == .request, s.text != text { silent = true }
             steps.append(s)
             size += s.text.utf8.count
             if size >= Self.room, kind != .end { steps.append(.init(kind: .result, title: "The rest is not recorded", text: "This request is too long.", at: at, took: nil)) }
         }
     }
+    /// Keeps the person's voice. A recording cannot be cleaned, so it goes as soon as Axon types a password or one was in the request.
+    func hear(_ sound: PCM) {
+        guard !sound.isEmpty else { return }
+        queue.async { [self] in if on, !silent { voice = AAC.encode(sound) } }
+    }
     func hide(_ text: String) {
         queue.async { [self] in
+            silent = true; voice = nil
             guard text.count > 2, secrets.insert(text).inserted else { return }
             secrets.insert(String(json(["": text]).dropFirst(5).dropLast(2))) // as it stands in the arguments of a call
             // The model has often named it before it types it.
@@ -105,8 +115,8 @@ final class Recorder: @unchecked Sendable {
         await withCheckedContinuation { k in
             queue.async { [self] in
                 // A request must not fail because its record does.
-                if on { do { try store.save(steps, start) } catch { NSLog("%@", error.localizedDescription) } }
-                steps = []
+                if on { do { try store.save(steps, start, voice) } catch { NSLog("%@", error.localizedDescription) } }
+                steps = []; voice = nil
                 k.resume()
             }
         }

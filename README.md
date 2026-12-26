@@ -104,6 +104,8 @@ also not in memory, and switching it off during a request throws away what was r
 - What Axon types into a password field is taken out, and so is what looks like a password or a key. While a password manager is
   in the conversation, only the times and kinds of the steps are kept. Other text on the screen is recorded, so look through a
   request before you share it.
+- A spoken request is kept with the sound of your voice, so you can hear what you said next to what Axon understood. It is the
+  same sound that Axon read the request from. When a password was in the request, or Axon typed one, the sound is not kept.
 - Dictation and speech that was not meant for Axon are never recorded.
 
 The `axon` command uses the same choices. These environment variables count more than the window:

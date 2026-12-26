@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import AxonEngine
 import SwiftUI
@@ -22,15 +23,46 @@ public final class Traces: ObservableObject {
             let l = try now.get(); if l != list { list = l }
         }
     }
-    func show(_ id: String?) { whole = []; attempt { open = try id.flatMap(store.load) } }
+    func show(_ id: String?) {
+        stop(); whole = []
+        attempt { open = try id.flatMap(store.load) }
+    }
     func delete(_ id: String) {
+        stop()
         attempt {
             try store.delete(id); open = nil; list.removeAll { $0.id == id }
         }
     }
     func deleteAll() {
+        stop()
         attempt {
             try store.deleteAll(); open = nil; list = []
+        }
+    }
+
+    /// Called with true before a recording is played, and with false after it. Axon must not listen meanwhile.
+    var onPlay: (Bool) -> Void = { _ in }
+    @Published private(set) var player: AVAudioPlayer?
+    /// Plays what the person said, or stops.
+    func play() {
+        guard player == nil, let v = open?.voice else { return stop() }
+        attempt {
+            let p = try AVAudioPlayer(data: v, fileTypeHint: "public.aac-audio")
+            player = p
+            onPlay(true)
+            p.play()
+            Task {
+                try? await Task.sleep(for: .seconds(p.duration))
+                if player === p { stop() }
+            }
+        }
+    }
+    private func stop() {
+        guard let p = player else { return }
+        p.stop(); player = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(500)) // until the room is quiet
+            if player == nil { onPlay(false) }
         }
     }
     private func attempt(_ work: () throws -> Void) {
@@ -61,7 +93,7 @@ struct DebugSettings: View {
                 Text(Preference.trace.fixedBy.map { "\($0) decides this." } ?? "While this is off, nothing is recorded at all.")
             }.disabled(Preference.trace.fixedBy != nil)
         } footer: {
-            note("The records stay on this Mac for 14 days. Passwords that Axon types are left out, but other text on the screen is not.")
+            note("The records stay on this Mac for 14 days, with your voice when you spoke. Passwords that Axon types are left out, but other text on the screen is not.")
         }
         Section {
             if let p = traces.problem { Text(p).foregroundStyle(.red) }
@@ -114,6 +146,13 @@ struct DebugSettings: View {
             }
         }
         Section(t.started.formatted(date: .abbreviated, time: .standard)) {
+            if t.voice != nil {
+                Button {
+                    traces.play()
+                } label: {
+                    Label(traces.player == nil ? "Play what you said" : "Stop", systemImage: traces.player == nil ? "play.fill" : "stop.fill")
+                }
+            }
             ForEach(Array(t.steps.enumerated()), id: \.offset) { i, s in StepRow(step: s, whole: traces.whole.contains(i)) { traces.whole.formSymmetricDifference([i]) } }
         }
     }
