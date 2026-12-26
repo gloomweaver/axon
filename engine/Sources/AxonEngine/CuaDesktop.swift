@@ -104,7 +104,7 @@ public final class CuaDesktop: ToolClient {
         return r
     }
     public func listTools() async throws -> [Tool] {
-        let names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "run_shell", "frontmost_app"]
+        let names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "run_shell", "frontmost_app", "click_at"]
         return try await own.listTools().filter { names.contains($0.name) }.map { t in
             if t.name == "open_app" { return Tool(name: t.name, description: "Open an app by name.", schema: ["type": "object", "properties": ["name": ["type": "string"]], "required": ["name"]]) }
             // Key presses without an element would need the real keyboard focus.
@@ -141,6 +141,15 @@ public final class CuaDesktop: ToolClient {
             try await drive("click", ["pid": e.pid, "window_id": e.window, "element_token": e.token])
             if display == nil { try await Task.sleep(for: .milliseconds(350)) } // GTK shows the press before it acts on it
             return ToolOutput("Clicked \(e.role) \"\(e.label)\".")
+        case "click_at":
+            let w = try await window(try app(named))
+            guard let x = args["x"] as? Double, let y = args["y"] as? Double else { throw AxonError("\"x\" and \"y\" must be numbers.") }
+            // The driver counts in pixels of its own picture of the window.
+            let shot = try await drive("get_window_state", ["pid": w.pid, "window_id": w.id, "include_accessibility_tree": false])
+            guard let p = shot.images.first.flatMap({ Data(base64Encoded: $0) }).flatMap(Picture.init) else { throw AxonError("The window could not be captured.") }
+            try await drive("click", ["pid": w.pid, "window_id": w.id, "x": x / 1000 * Double(p.width), "y": y / 1000 * Double(p.height)])
+            if display == nil { try await Task.sleep(for: .milliseconds(350)) }
+            return ToolOutput("Clicked in \(w.title).")
         case "type":
             let e = try item(args["id"]), text = "\(args["text"] ?? "")"
             guard Self.texts.contains(e.role) else { throw AxonError("Element \(elementID(args["id"])) is a \(e.role), not a text field. Click it instead.") }

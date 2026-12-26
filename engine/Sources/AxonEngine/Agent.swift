@@ -22,13 +22,23 @@ final class Agent {
     private var history: [Message] = []
     private var elements: [Int: Element] = [:]
     private var app: AppRef?
+    private var pictured = false
+    private let finder: Finder
     private unowned let host: AgentHost
     private let brain: Brain
     private let maxSteps = 30
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "click_at"]
+    /// Offered once a window turns out to say little about itself.
+    static let clickSeen = Tool(
+        name: "click_seen",
+        description: "Click something that only the picture of the window shows and that has no id. Describe it so that it cannot be mistaken, such as: the red round button at the top right.",
+        schema: ["type": "object", "properties": ["what": ["type": "string"]], "required": ["what"]])
 
-    init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
+    init(host: AgentHost, brain: Brain, finder: Finder? = nil) {
+        self.host = host; self.brain = brain
+        self.finder = finder ?? Finder(brain)
+    }
 
     static func system(_ mode: Mode) -> String {
         """
@@ -46,7 +56,7 @@ final class Agent {
     }
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; elements = [:]; app = nil }
+    func forget() { history = []; elements = [:]; app = nil; pictured = false }
 
     func run(_ task: String) async throws -> String {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
@@ -56,7 +66,8 @@ final class Agent {
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
-            let tools = try await target.listTools().filter { !Self.hidden.contains($0.name) } + host.ownTools()
+            let offered = try await target.listTools()
+            let tools = offered.filter { !Self.hidden.contains($0.name) } + (pictured && offered.contains { $0.name == "click_at" } ? [Self.clickSeen] : []) + host.ownTools()
             host.phase = .thinking
             let reply = try await brain.chat([Message(role: "system", content: Self.system(host.mode))] + window(), tools: tools)
             if reply.calls.isEmpty, reply.content.trimmed.isEmpty {
@@ -150,14 +161,15 @@ final class Agent {
 
     /// Small models rarely check their work, so every action comes back with the screen it led to.
     private func after(_ name: String, _ out: ToolOutput) async throws -> String? {
-        guard !out.isError, ["click", "type", "hotkey", "open_app"].contains(name) else { return nil }
+        guard !out.isError, ["click", "click_seen", "type", "hotkey", "open_app"].contains(name) else { return nil }
         try await Task.sleep(for: .milliseconds(350))
         // A click stays in its app. Opening an app or pressing keys can change which one is in front.
-        let stay = name == "click" || name == "type" ? app?.name : nil
+        let stay = ["click", "click_seen", "type"].contains(name) ? app?.name : nil
         let t = try await host.target().call("get_ui_tree", stay.map { ["app_name": $0] } ?? [:])
         if t.isError { return "(the screen could not be read: \(t.text))" }
         remember(t)
-        return t.text
+        // Without this the model would not see what its click in a picture did.
+        return name == "click_seen" && t.structured?["empty"] as? Bool == true ? "\(t.text)\nWhat the window shows: \(try await see(host.target()))" : t.text
     }
 
     private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
@@ -176,11 +188,13 @@ final class Agent {
         try Task.checkCancellation()
         if host.ownTools().contains(where: { $0.name == name }) { return try await host.callOwn(name, args) }
 
+        if name == "click_seen" { return try await clickSeen("\(args["what"] ?? "")", target) }
         var out = try await target.call(name, args)
         if name == "get_ui_tree", !out.isError {
             remember(out)
             if out.structured?["empty"] as? Bool == true { out.text += "\nWhat the window shows: \(try await see(target))" }
         }
+        if !out.images.isEmpty, args["window_only"] as? Bool != false { pictured = true }
         if let image = out.images.first { return ToolOutput("What the screenshot shows: \(try await brain.look(image, Self.look))") }
         return out
     }
@@ -189,7 +203,18 @@ final class Agent {
         args["app_name"] = app?.name
         let shot = try await target.call("screenshot", args)
         guard let image = shot.images.first else { return shot.text }
+        pictured = true
         return try await brain.look(image, Self.look)
+    }
+    private func clickSeen(_ what: String, _ target: ToolClient) async throws -> ToolOutput {
+        guard let app else { return ToolOutput("Read the window with get_ui_tree first.", isError: true) }
+        let shot = try await target.call("screenshot", ["window_only": true, "app_name": app.name])
+        guard let png = shot.images.first.flatMap({ Data(base64Encoded: $0) }) else { return ToolOutput(shot.text, isError: true) }
+        guard let p = try await finder.find(what, in: png, window: "\(host.mode.rawValue) \(app.name)") else {
+            return ToolOutput("\(what) is not in the window. Nothing was clicked.", isError: true)
+        }
+        let r = try await target.call("click_at", ["app_name": app.name, "x": Double(p.x), "y": Double(p.y)])
+        return r.isError ? r : ToolOutput("Clicked where the picture shows \(what).")
     }
     private func remember(_ out: ToolOutput) {
         app = Self.app(out.structured?["app"] as? JSON)

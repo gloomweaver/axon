@@ -18,6 +18,17 @@ public enum Screen {
 
     public struct Shot { public let png: Data; public let width: Int; public let height: Int; public let subject: String }
 
+    /// Windows come front to back; layer 0 holds normal windows.
+    private static func window(of app: AppInfo, in content: SCShareableContent) -> SCWindow? {
+        content.windows.first { $0.owningApplication?.processID == app.pid && $0.windowLayer == 0 && $0.frame.width > 40 && $0.frame.height > 40 }
+    }
+    /// Where the window is that a screenshot of this app shows.
+    static func frame(of app: AppInfo) throws -> CGRect {
+        let f = try wait(15) { window(of: app, in: try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true))?.frame }
+        guard let f else { throw ToolError("The app has no window to click in.") }
+        return f
+    }
+
     public static func capture(windowOnly: Bool, appName: String? = nil, maxSide: Int = 1568) throws -> Shot {
         guard CGPreflightScreenCaptureAccess() else {
             throw ToolError("Screen Recording permission is not granted to axon-daemon. Grant it in System Settings > Privacy & Security.")
@@ -34,12 +45,7 @@ public enum Screen {
             let filter: SCContentFilter
             let subject: String
             if windowOnly {
-                // Windows come front to back; layer 0 holds normal windows.
-                guard let front,
-                    let w = content.windows.first(where: {
-                        $0.owningApplication?.processID == front.pid && $0.windowLayer == 0 && $0.frame.width > 40 && $0.frame.height > 40
-                    })
-                else { throw ToolError("The app has no window to capture. Use window_only: false.") }
+                guard let front, let w = window(of: front, in: content) else { throw ToolError("The app has no window to capture. Use window_only: false.") }
                 filter = SCContentFilter(desktopIndependentWindow: w)
                 subject = "\(front.name): \(w.title ?? "window")"
             } else {

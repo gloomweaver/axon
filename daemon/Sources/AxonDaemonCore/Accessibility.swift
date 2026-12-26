@@ -330,13 +330,20 @@ public final class Accessibility {
             return "Selected \(name)."
         }
         guard let frame else { throw ToolError("\(name) has no position on screen and does not support pressing.") }
-        try mouseClick(r, at: CGPoint(x: frame.midX, y: frame.midY))
+        try mouseClick(r.app, "this element", window: LiveElement.child(r.element, kAXWindowAttribute), at: CGPoint(x: frame.midX, y: frame.midY))
         return "Clicked \(name) with the mouse."
     }
 
-    private func mouseClick(_ r: ElementRegistry.Record, at p: CGPoint) throws {
-        guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so it was not clicked.") }
-        if let w = LiveElement.child(r.element, kAXWindowAttribute) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
+    /// Clicks at a part of the width and height of the app's front window.
+    func click(in app: AppInfo, x: CGFloat, y: CGFloat) throws -> String {
+        try requireTrust()
+        let f = try Screen.frame(of: app)
+        try mouseClick(app, "that place", window: nil, at: CGPoint(x: f.minX + x * f.width, y: f.minY + y * f.height))
+        return "Clicked in \(app.name)."
+    }
+    private func mouseClick(_ app: AppInfo, _ what: String, window: AXUIElement?, at p: CGPoint) throws {
+        guard Apps.bringToFront(app.pid) else { throw ToolError("Could not bring \(app.name) to the front, so it was not clicked.") }
+        if let window { AXUIElementPerformAction(window, kAXRaiseAction as CFString) }
         // Never click through to another app's window lying on top. The window order settles shortly after activation.
         var cover: pid_t = 0
         for _ in 0..<10 {
@@ -346,12 +353,12 @@ public final class Accessibility {
                 AXUIElementGetPid(hit, &cover)
             }
             // The logo lets clicks through, but the confirmation panel does not.
-            if cover == 0 || cover == r.app.pid { break }
+            if cover == 0 || cover == app.pid { break }
             usleep(50_000)
         }
-        guard cover == 0 || cover == r.app.pid else {
+        guard cover == 0 || cover == app.pid else {
             let who = Apps.onMain { NSRunningApplication(processIdentifier: cover)?.localizedName } ?? "Another app"
-            throw ToolError("\(who) covers this element, so it was not clicked.")
+            throw ToolError("\(who) covers \(what), so it was not clicked.")
         }
         try Input.click(at: p)
     }
@@ -449,7 +456,7 @@ public final class Accessibility {
         }
 
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so nothing was typed.") }
-        if !focused(), let frame { try mouseClick(r, at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
+        if !focused(), let frame { try mouseClick(r.app, "this element", window: LiveElement.child(r.element, kAXWindowAttribute), at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
         guard focused() else { throw ToolError("\(name) did not accept keyboard focus, so nothing was typed.") }
         if replace { try Input.hotkey("cmd+a"); if text.isEmpty { try Input.hotkey("delete") } }
         try Input.type(text)
