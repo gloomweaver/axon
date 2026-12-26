@@ -35,7 +35,8 @@ struct Motion: Sendable {
         goal = s
         return true
     }
-    func settled(_ t: Double) -> Bool { t - began >= Form.duration && bends.allSatisfy { $0.rests(t) } }
+    func opened(_ t: Double) -> Bool { t - began >= Form.duration }
+    func settled(_ t: Double) -> Bool { opened(t) && bends.allSatisfy { $0.rests(t) } }
     func form(_ t: Double) -> Form {
         var to = goal.form
         if settled(t) { return to }
