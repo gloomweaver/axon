@@ -52,6 +52,8 @@ final class FakeSandbox: SandboxControl {
     func sharedFiles() async throws -> String { "" }
 }
 
+/// The small model that may be installed on this Mac would answer differently from the script, and take the GPU.
+private let noFinder: Void = { _ = setenv("AXON_FINDER", "/nowhere", 1) }()
 /// A PNG of one white pixel.
 private let onePixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
 
@@ -59,6 +61,7 @@ private let onePixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 struct EngineTests {
     final class Rig { let target = FakeTarget(), vm = FakeSandbox(); var opened: [Mode] = []; let brain: Script; var engine: Engine!; init(_ b: Script) { brain = b } }
     func rig(_ steps: [Step], _ mode: Mode = .hostCurrent) -> Rig {
+        _ = noFinder
         let r = Rig(Script(steps))
         r.engine = Engine(mode: mode, sandbox: r.vm, linux: r.vm, brain: r.brain) { [unowned r] m, _ in
             r.opened.append(m); return r.target
