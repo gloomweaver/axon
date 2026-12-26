@@ -23,6 +23,11 @@ struct AppNamesTests {
     @Test(arguments: ["Photoshop", "Coursera", "Stack", "Mole", "the pod bay doors", "a", "", "🙂"])
     func opensNothingUnasked(_ said: String) { #expect(name(said) == nil) }
 
+    @Test(arguments: ["funny cat video", "some jazz", "weather in Paris", "today's news", "смешное видео с котиками"])
+    func oneWordOfARequestIsNoApp(_ said: String) {
+        let found = match(said, ["Video", "Jazz", "Weather", "News", "Видео"].map { InstalledApp($0) })
+        if case .none = found {} else { Issue.record("\(said): \(found)") }
+    }
     @Test func suggestsNamesThatSoundAlike() {
         for (heard, app) in [("Gostie", "Ghostty"), ("Ghosting", "Ghostty"), ("grave", "Brave Browser")] {
             guard case .none(let near) = match(heard) else { Issue.record("\(heard): \(match(heard))"); continue }
