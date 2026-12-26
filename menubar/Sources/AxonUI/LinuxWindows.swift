@@ -205,6 +205,7 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
     }
     /// Not animated: Linux may send its own size meanwhile, and the window would end up in the wrong place.
     private func zoom(_ on: Bool) {
+        let old = linuxFrame.origin
         if on, let s = (screen ?? .main)?.visibleFrame {
             let small = CGSize(width: min(s.width, contentMaxSize.width), height: min(s.height, contentMaxSize.height))
             let to = NSRect(x: s.midX - small.width / 2, y: s.maxY - small.height, width: small.width, height: small.height)
@@ -214,6 +215,8 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
             filling = nil
             quietly { setFrame(z.from, display: true) }
         }
+        // Until Linux hears of the new place, it sends the new size with the old one.
+        sent.append((CGRect(origin: old, size: linuxFrame.size), ProcessInfo.processInfo.systemUptime))
         report()
     }
     func windowWillEnterFullScreen(_: Notification) {
