@@ -136,6 +136,24 @@ struct EngineTests {
         let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)
         #expect(try await id.engine.run("what does it show") == "It shows nothing.")
     }
+    @Test func aLongTaskIsNotCalledDoneWhenTheScreenShowsLess() async throws {
+        let work = (1...6).map { Step.call("type", ["id": $0, "text": "a"]) }
+        func ends(_ shows: String, _ last: [Step]) async throws -> (String, Script) {
+            let r = rig(work + last, .vmMacOS)
+            r.target.shows = "\nText \"\(shows)\""
+            return (try await r.engine.run("select all of them"), r.brain)
+        }
+        let (honest, brain) = try await ends("Some are open", [.say("All are selected."), .say("Some are open. DONE: NO"), .say("Some are open."), .say("It says so. DONE: YES")])
+        #expect(honest == "Some are open." && brain.seen[8].last!.content.contains("It does not look finished. Some are open."))
+        let (stubborn, _) = try await ends("23 of 28 selected", [.say("All are selected."), .say("YES"), .say("A"), .say("All are selected."), .say("YES"), .say("A")])
+        let (two, _) = try await ends("2 of 45 deleted", [.say("Both are deleted."), .say("YES"), .say("B"), .say("DONE: YES")])
+        #expect(two == "Both are deleted.")
+        #expect(stubborn == "It may not be finished. The window says: Text \"23 of 28 selected\"")
+        let (page, _) = try await ends("Page 2 of 5", [.say("All are selected."), .say("NO"), .say("DONE: YES")])
+        #expect(page == "All are selected.")
+        let (full, _) = try await ends("28 of 28 selected", [.say("All are selected."), .say("DONE: YES")])
+        #expect(full == "All are selected.")
+    }
     @Test func aNumberThatNobodyGaveIsNotTyped() async throws {
         let r = rig([.call("type", ["id": 1, "text": "+49 151 23456789"]), .say("NO"), .call("get_ui_tree", [:]), .call("type", ["id": 1, "text": "+49 152 8122250"]), .say("done")], .vmMacOS)
         r.target.shows = "\nCell \"+49 (152) 812-2250\""
