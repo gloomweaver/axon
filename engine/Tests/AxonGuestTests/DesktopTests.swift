@@ -236,12 +236,20 @@ struct DesktopTests {
         try await until("78 in the Linux calculator") { try ok(try await shared.linux.call("get_ui_tree", [:])).text.contains("\"78\"") }
     }
     @Test func linux3_movesByItsOwnTitleBar() async throws {
+        // The Mac's own Calculator is left from an earlier test, and windows stick to each other's edges for a moment.
+        try await g.sh("pkill -x Calculator; sleep 1; true")
         // There and back: Linux may answer while the pointer moves or after the button is up.
         for (dx, dy) in [(-200, 50), (200, -50), (-200, 50), (200, -50), (-200, 50)] {
             let f = try await linuxWindow(360), a = at(f, 97, 22), x = Int(a[1])!, y = Int(a[2])!
             try await screen(["drag", "\(x)", "\(y)", "\(x + dx * 2)", "\(y + dy * 2)", "wait", "300"])
-            try await until("the window \(dx) points across") {
-                let n = try await linuxWindow(360); return abs(n.minX - f.minX - CGFloat(dx)) < 8 && abs(n.minY - f.minY - CGFloat(dy)) < 8 && n.size == f.size
+            var n = f
+            do {
+                try await until("the window \(dx) points across") {
+                    n = try await linuxWindow(360); return abs(n.minX - f.minX - CGFloat(dx)) < 8 && abs(n.minY - f.minY - CGFloat(dy)) < 8 && n.size == f.size
+                }
+            } catch {
+                try await screen(shot("linux-move.png"))
+                throw AxonError("\(error). It went from \(f) to \(n)")
             }
         }
     }
