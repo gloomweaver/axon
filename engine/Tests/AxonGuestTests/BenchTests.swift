@@ -13,7 +13,7 @@ private func names(_ name: String) -> [String] { (setting(name) ?? "").split(sep
 
 private struct Task: Decodable {
     struct Check: Decodable { var front: String?, tree: String?, shell: String?, match: String?, answer: String? }
-    var id: String, say: String, before: String?, fresh: [String]?, testapp: Bool?, check: [Check]
+    var id: String, say: String, before: String?, fresh: [String]?, testapp: Bool?, args: String?, check: [Check]
 }
 private struct TaskSet: Decodable { var tasks: [Task] }
 
@@ -79,7 +79,7 @@ struct BenchTests {
         try await g.sh("pkill -x Safari; rm -rf ~/Library/Containers/com.apple.Safari/Data/Library/Safari/LastSession.plist; pkill -x axon-testapp; true")
         for (app, bundle) in [("Calculator", "com.apple.calculator"), ("TextEdit", "com.apple.TextEdit")] { try await g.fresh(app, bundle) }
         if let b = t.before { try await g.sh("setopt null_glob; \(b)") }
-        if t.testapp == true { try await g.launch() }
+        if t.testapp == true { try await g.launch(t.args ?? "") }
         try await g.sh("open ~/Desktop") // new folders in some other places need a password
         _ = try await g.call("open_app", ["name": "Finder"])
         try await pause(1)

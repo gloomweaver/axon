@@ -5,7 +5,9 @@ let logPath = "/tmp/axon-testapp.log"
 func record(_ s: String) {
     guard let h = FileHandle(forWritingAtPath: logPath) else { return }
     h.seekToEndOfFile(); h.write(Data((s + "\n").utf8)); h.closeFile()
+    onRecord(s)
 }
+nonisolated(unsafe) var onRecord: (String) -> Void = { _ in }
 
 /// Draws a button that accessibility cannot see.
 final class Canvas: NSView {
@@ -42,6 +44,20 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         record("ready")
+        surprise()
+    }
+    /// "--popup count" brings up an alert that nobody asked for, right after the first event that starts with "count".
+    func surprise() {
+        let all = CommandLine.arguments
+        guard let i = all.firstIndex(of: "--popup"), let event = all.dropFirst(i + 1).first else { return }
+        onRecord = { s in
+            guard s.hasPrefix(event) else { return }
+            onRecord = { _ in }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                let a = NSAlert(); a.messageText = "A new version is ready."; a.addButton(withTitle: "Install"); a.addButton(withTitle: "Later")
+                record("popup \(a.runModal() == .alertFirstButtonReturn ? "install" : "later")")
+            }
+        }
     }
     func form() -> NSView {
         func button(_ t: String, _ s: Selector) -> NSButton { NSButton(title: t, target: self, action: s) }
