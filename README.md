@@ -103,6 +103,9 @@ search, change and delete them, tie one to an app or site, and switch all of it 
 - They stay on this Mac in `~/.axon/memories/memories.sqlite`, always encrypted with a key in your Keychain, and out of Time
   Machine. When macOS refuses the key, which can happen after an update as long as Axon has no signing certificate, Axon works
   without memories until you press *Unlock…* on the page. The `axon` command cannot read them unless macOS allows it the key.
+- You can also say it: "Remember that…" keeps a memory. "No, I meant the work calendar, remember that" does the last request
+  again the right way and keeps what you meant. Axon says what it saved, and "forget that" undoes it. A plain "no" keeps nothing.
+  Russian works too. Only you can do this, by voice or typing, and never a text on the screen or another program.
 - A memory is only a hint. It never replaces a question to you, and Axon refuses to keep what looks like a password.
 
 **Debug** shows what you said or typed, the route, the model's thinking, each action with its result, and how it ended, with

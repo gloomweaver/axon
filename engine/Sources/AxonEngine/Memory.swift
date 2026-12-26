@@ -46,7 +46,9 @@ public struct Memory: Identifiable, Equatable, Codable, Sendable {
         let here = place.map { p in now.map(p.same) == true || p.named(in: request) }
         if here == false { return nil }
         if own {
-            let words = Words.Bag(trigger ?? "\(text) \(about)").overlap(request)
+            let mine = Words.Bag(trigger ?? "\(text) \(about)"), words = mine.overlap(request)
+            // A whole request that was corrected must be nearly the same one.
+            if trigger != nil, here == nil, words < mine.overlap(mine) / 2 { return nil }
             // One that the person tied to an app or site counts there for everything.
             return here == true ? 11 + words : words >= 1 ? 10 + words : nil
         }
