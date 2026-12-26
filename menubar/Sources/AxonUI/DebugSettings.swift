@@ -20,11 +20,25 @@ public final class Traces: ObservableObject {
     @Published private(set) var problem: String?
 
     func refresh() async {
-        let store = store, now = await Task.detached { Result { try store.list() } }.value
+        let store = store
+        let (now, key, failed) = await Task.detached { (Result { try store.list() }, store.keyProblem, store.failure) }.value
+        if keyProblem != key { keyProblem = key }
+        if failure != failed { failure = failed }
         if used != store.used { used = store.used }
         attempt {
             let l = try now.get(); if l != list { list = l }
         }
+    }
+    @Published private(set) var keyProblem: Keys.Problem?
+    /// Why the last request was not recorded.
+    @Published private(set) var failure: String?
+    /// Gets the key, for which macOS may ask. The first time, it is made.
+    func unlock() -> Bool { key(store.unlock) }
+    func startOver() { _ = key(store.startOver) }
+    private func key(_ work: () throws -> Void) -> Bool {
+        do { try work() } catch { NSAlert(error: error).runModal(); return false }
+        keyProblem = nil
+        return true
     }
     func show(_ id: String?) {
         stop(); whole = []
@@ -98,6 +112,20 @@ struct DebugSettings: View {
             limit("Keep them for", .traceDays, TraceStore.days, ["1", "7", "14", "30", "90"]) { $0 == "1" ? "1 day" : "\($0) days" }
             limit("Use at most", .traceSize, TraceStore.megabytes, ["250", "1000", "5000", "20000"]) { Self.size((Int($0) ?? 0) * 1_000_000) }
             LabeledContent("Used now", value: Self.size(traces.used))
+            Toggle(isOn: Binding(get: { Preference.traceEncrypt.value == "1" }, set: encrypt)) {
+                Text("Encrypt the records")
+                Text(
+                    Preference.traceEncrypt.fixedBy.map { "\($0) decides this." }
+                        ?? "Axon keeps the key in your Keychain, as “Axon”. If you delete it there, the encrypted records can never be read again.")
+            }.disabled(Preference.traceEncrypt.fixedBy != nil)
+            if let k = traces.keyProblem, k != .none, Preference.traceEncrypt.value == "1" || traces.list.contains(where: \.hidden) {
+                LabeledContent {
+                    if k == .lost { Button("Make a new key…") { startOver() } } else { Button("Unlock…") { _ = traces.unlock() } }
+                } label: {
+                    Text(k.localizedDescription).foregroundStyle(.red)
+                    if Preference.traceEncrypt.value == "1" { Text("Until this is solved, no request is recorded.") }
+                }
+            }
         } footer: {
             note(
                 "The records stay on this Mac, with your voice when you spoke and the pictures that Axon took. When Axon types a password, the sound and the pictures of that request are left out. Anything else on the screen can be in them."
@@ -105,6 +133,7 @@ struct DebugSettings: View {
         }
         Section {
             if let p = traces.problem { Text(p).foregroundStyle(.red) }
+            if let f = traces.failure { Text("The last request was not recorded. \(f)").foregroundStyle(.red) }
             if traces.list.isEmpty { Text("Nothing is recorded.").foregroundStyle(.secondary) }
             ForEach(traces.list.prefix(200)) { t in
                 Button {
@@ -112,11 +141,11 @@ struct DebugSettings: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(t.steps.first?.text ?? "").lineLimit(1)
+                            Text(t.hidden ? "Encrypted" : t.steps.first?.text ?? "").lineLimit(1)
                             Text(t.started.formatted(date: .abbreviated, time: .standard)).font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(t.end.map { "\($0.title), \(String(format: "%.1f", $0.at)) s" } ?? "").foregroundStyle(t.end?.title == "Failed" ? .red : .secondary)
+                        Text(t.end.map { "\($0.title)\(t.hidden ? "" : ", ")\(String(format: "%.1f", $0.at)) s" } ?? "").foregroundStyle(t.end?.title == "Failed" ? .red : .secondary)
                         Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -134,12 +163,23 @@ struct DebugSettings: View {
             ForEach(all.contains(now) ? all : all + [now], id: \.self) { Text(name($0)).tag($0) }
         }.disabled(p.fixedBy != nil)
     }
-    private func deleteAll() {
+    private func deleteAll() { if agrees("Delete all recorded requests?", "This cannot be undone.", "Delete all") { traces.deleteAll() } }
+    private func encrypt(_ on: Bool) {
+        if on {
+            if traces.unlock() { model.choose(.traceEncrypt, "1") }
+        } else if agrees("Stop encrypting the records?", "Axon decrypts those it has. Then every program that you run can read them.", "Decrypt") {
+            model.choose(.traceEncrypt, nil)
+        }
+    }
+    private func startOver() {
+        if agrees("Make a new key?", "Everything that Axon encrypted with the old key stays unreadable for good.", "Make a new key") { traces.startOver() }
+    }
+    private func agrees(_ question: String, _ detail: String, _ yes: String) -> Bool {
         let a = NSAlert()
-        a.messageText = "Delete all recorded requests?"
-        a.informativeText = "This cannot be undone."
-        a.addButton(withTitle: "Delete all"); a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { traces.deleteAll() }
+        a.messageText = question
+        a.informativeText = detail
+        a.addButton(withTitle: yes); a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
     }
 
     @ViewBuilder private func request(_ t: Trace) -> some View {

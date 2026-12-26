@@ -110,6 +110,11 @@ also not in memory, and switching it off during a request throws away what was r
 - The pictures that a model got are kept too, and what a program watched becomes a short film. Axon takes no extra ones. None are
   kept while a password field or a password manager is on the screen, nor for a request in which Axon typed a password. Pictures
   can still show other private things.
+- *Encrypt the records* protects them from other programs and from anyone who copies the file, with AES-256 and a key that Axon
+  makes in your Keychain. Texts, sounds and pictures are encrypted, but not the times, kinds and sizes of the steps. Each request
+  has its own key, which is deleted with it. Requests that were already there are encrypted too. If the key is gone or macOS
+  refuses it, Axon goes on working but records nothing, and the page says so. It is off by default, because macOS can ask about
+  the key again after each update as long as Axon has no signing certificate. Exports are not encrypted.
 - Dictation and speech that was not meant for Axon are never recorded.
 
 The `axon` command uses the same choices. These environment variables count more than the window:
@@ -121,6 +126,7 @@ The `axon` command uses the same choices. These environment variables count more
 | `AXON_THINK` | `1` | `0` skips the reasoning before each step |
 | `AXON_TRACE` | `1` | `0` records no requests |
 | `AXON_TRACE_DAYS` | `14` | How long they are kept |
+| `AXON_TRACE_ENCRYPT` | `0` | `1` encrypts them, once the key was made on the Debug page |
 | `AXON_TRACE_MB` | `1000` | How much space they may take |
 | `AXON_IDLE_MINUTES` | `10` | `0` never suspends a sandbox |
 | `AXON_WORKSPACE` | `~/axon-workspace` | The shared folder |

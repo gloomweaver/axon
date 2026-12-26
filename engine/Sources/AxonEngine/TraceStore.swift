@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SQLite3
 
@@ -5,19 +6,23 @@ import SQLite3
 ///
 /// What is deleted is really gone from the file: SQLite overwrites it with zeros and gives the space back. There is no
 /// write-ahead log, and the journal, which holds old content while something is written, is gone right after.
+///
+/// With encryption, titles, texts, sounds and pictures are unreadable without Axon's key. Times, kinds and sizes are not hidden.
 public final class TraceStore: @unchecked Sendable {
     public static let shared = TraceStore()
     public let folder: URL
     let isOn: @Sendable () -> Bool
+    private let encrypts: @Sendable () -> Bool, keys: Keys
     /// The requests that have ended but are not written yet.
     let saving = DispatchGroup()
     private let limits: @Sendable () -> (days: Double, bytes: Int), lock = NSLock()
     var file: URL { folder.appendingPathComponent("requests.sqlite") }
     init(
         _ folder: URL = Config.state.appendingPathComponent("traces"), days: Double? = nil, bytes: Int? = nil,
-        isOn: @escaping @Sendable () -> Bool = { Preference.trace.value != "0" }
+        isOn: @escaping @Sendable () -> Bool = { Preference.trace.value != "0" },
+        encrypts: @escaping @Sendable () -> Bool = { Preference.traceEncrypt.value == "1" }, keys: Keys = .shared
     ) {
-        self.folder = folder; self.isOn = isOn
+        self.folder = folder; self.isOn = isOn; self.encrypts = encrypts; self.keys = keys
         limits = { (days ?? Double(Self.days) ?? 14, bytes ?? (Int(Self.megabytes) ?? 1000) * 1_000_000) }
     }
 
@@ -28,6 +33,22 @@ public final class TraceStore: @unchecked Sendable {
     public var used: Int { (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int ?? 0 }
     /// Waits until every request that has ended is written.
     func flush() async { await withCheckedContinuation { k in saving.notify(queue: .global()) { k.resume() } } }
+
+    /// Why the last request was not recorded.
+    public var failure: String? { lock.withLock { failed } }
+    private var failed: String?
+    func finished(_ error: Error?) { lock.withLock { failed = error?.localizedDescription } }
+
+    /// What keeps Axon from encrypting, or from reading what is encrypted. Nil when nothing does.
+    public var keyProblem: Keys.Problem? {
+        do { _ = try axonKey() } catch { return error as? Keys.Problem ?? .refused }
+        return nil
+    }
+    /// macOS may ask the person for this. Makes the key the first time.
+    public func unlock() throws { try keys.make() }
+    /// Only after the person agreed: what was encrypted before stays unreadable.
+    public func startOver() throws { try keys.startOver() }
+    private func axonKey() throws -> SymmetricKey { try keys.key(for: "requests") }
 
     /// Goes up when a table is added.
     private static let version = 2
@@ -74,43 +95,95 @@ public final class TraceStore: @unchecked Sendable {
     func save(_ steps: [Trace.Step], _ start: Date, _ media: [Int: Media] = [:]) throws {
         guard !steps.isEmpty else { return }
         let id = "\(Int(start.timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))"
+        // Without the key there is no record, rather than one that anybody can read.
+        let lock = encrypts() ? try RequestLock(new: id, try axonKey()) : nil
         try open(create: true) { db in
             try db.run("BEGIN IMMEDIATE")
-            try db.run("INSERT INTO request (id, bytes) VALUES (?, ?)", id, steps.reduce(media.values.reduce(0) { $0 + $1.data.count }) { $0 + $1.title.utf8.count + $1.text.utf8.count })
-            for (n, s) in steps.enumerated() { try db.run("INSERT INTO step VALUES (?, ?, ?, ?, ?, ?, ?)", id, n, s.kind.rawValue, s.title, s.text, s.at, s.took) }
-            for (n, m) in media { try db.run("INSERT INTO media VALUES (?, ?, ?, ?)", id, n, m.kind.rawValue, m.data) }
+            try db.run(
+                "INSERT INTO request (id, key, bytes) VALUES (?, ?, ?)", id, lock?.locked, steps.reduce(media.values.reduce(0) { $0 + $1.data.count }) { $0 + $1.title.utf8.count + $1.text.utf8.count }
+            )
+            for (n, s) in steps.enumerated() {
+                try db.run("INSERT INTO step VALUES (?, ?, ?, ?, ?, ?, ?)", id, n, s.kind.rawValue, try Self.hide(s.title, "\(n) title", lock), try Self.hide(s.text, "\(n) text", lock), s.at, s.took)
+            }
+            for (n, m) in media { try db.run("INSERT INTO media VALUES (?, ?, ?, ?)", id, n, m.kind.rawValue, try lock?.seal(m.data, "\(n) media") ?? m.data) }
             try prune(db)
             try db.run("COMMIT")
         }
     }
-    private static let columns = "kind, title, text, at, took"
-    private static func step(_ r: Database.Row, _ i: Int32 = 0) -> Trace.Step {
-        .init(kind: .init(rawValue: r.text(i)) ?? .result, title: r.text(i + 1), text: r.text(i + 2), at: r.number(i + 3) ?? 0, took: r.number(i + 4))
+    private static func hide(_ s: String, _ name: String, _ lock: RequestLock?) throws -> Any { try lock?.seal(Data(s.utf8), name) ?? s }
+    private static func show(_ r: Database.Row, _ i: Int32, _ name: String, _ lock: RequestLock?) throws -> String {
+        if let lock { String(decoding: try lock.open(r.data(i), name), as: UTF8.self) } else { r.text(i) }
+    }
+    private static let columns = "n, kind, title, text, at, took"
+    private static func step(_ r: Database.Row, _ i: Int32, _ lock: RequestLock?, hidden: Bool = false) throws -> Trace.Step {
+        let n = Int(r.number(i) ?? 0)
+        return .init(
+            kind: .init(rawValue: r.text(i + 1)) ?? .result, title: hidden ? "" : try show(r, i + 2, "\(n) title", lock), text: hidden ? "" : try show(r, i + 3, "\(n) text", lock),
+            at: r.number(i + 4) ?? 0,
+            took: r.number(i + 5))
+    }
+
+    /// Encrypts what is not encrypted yet, or decrypts all, as the person has chosen. One request at a time, so nothing waits long.
+    public func settle() throws {
+        let encrypt = encrypts()
+        var ids: [String] = []
+        _ = try open { db in try db.run("SELECT id FROM request WHERE key IS \(encrypt ? "" : "NOT ")NULL") { ids.append($0.text(0)) } }
+        if ids.isEmpty { return }
+        let key = try axonKey()
+        for id in ids where encrypts() == encrypt {
+            _ = try open { db in
+                try db.run("BEGIN IMMEDIATE")
+                var old: RequestLock?, found = false
+                try db.run("SELECT key FROM request WHERE id = ? AND key IS \(encrypt ? "" : "NOT ")NULL", id) { r in
+                    found = true
+                    if !encrypt { old = try RequestLock(id, r.data(0), key) }
+                }
+                guard found else { return try db.run("COMMIT") }
+                let new = encrypt ? try RequestLock(new: id, key) : nil
+                var steps: [Trace.Step] = [], media: [(Int, Data)] = []
+                try db.run("SELECT \(Self.columns) FROM step WHERE request = ? ORDER BY n", id) { steps.append(try Self.step($0, 0, old)) }
+                try db.run("SELECT n, data FROM media WHERE request = ?", id) { r in
+                    let n = Int(r.number(0) ?? 0)
+                    media.append((n, try old?.open(r.data(1), "\(n) media") ?? r.data(1)))
+                }
+                for (n, s) in steps.enumerated() {
+                    try db.run("UPDATE step SET title = ?, text = ? WHERE request = ? AND n = ?", try Self.hide(s.title, "\(n) title", new), try Self.hide(s.text, "\(n) text", new), id, n)
+                }
+                for (n, d) in media { try db.run("UPDATE media SET data = ? WHERE request = ? AND n = ?", try new?.seal(d, "\(n) media") ?? d, id, n) }
+                try db.run("UPDATE request SET key = ? WHERE id = ?", new?.locked, id)
+                try db.run("COMMIT")
+            }
+        }
     }
 
     /// The first and the last step of each request, which is enough for a list. Newest first.
     public func list() throws -> [Trace] {
-        try open { db in
-            var all: [Trace] = []
+        let axon = try? axonKey()
+        return try open { db in
+            var all: [Trace] = [], lock: RequestLock?
             try db.run(
                 """
-                SELECT request, \(Self.columns) FROM step s WHERE n = 0 OR n = (SELECT max(n) FROM step WHERE request = s.request)
+                SELECT request, (SELECT key FROM request WHERE id = s.request), \(Self.columns) FROM step s WHERE n = 0 OR n = (SELECT max(n) FROM step WHERE request = s.request)
                 ORDER BY request DESC, n
                 """
             ) { r in
-                let id = r.text(0), s = Self.step(r, 1)
-                if all.last?.id == id { all[all.count - 1] = Trace(id: id, steps: all.last!.steps + [s]) } else { all.append(Trace(id: id, steps: [s])) }
+                let id = r.text(0), isNew = all.last?.id != id
+                if isNew { lock = axon.flatMap { try? RequestLock(id, r.data(1), $0) } }
+                let hidden = !r.isNull(1) && lock == nil, s = try Self.step(r, 2, r.isNull(1) ? nil : lock, hidden: hidden)
+                if isNew { all.append(Trace(id: id, steps: [s], hidden: hidden)) } else { all[all.count - 1] = Trace(id: id, steps: all.last!.steps + [s], hidden: hidden) }
             }
             return all
         } ?? []
     }
     public func load(_ id: String) throws -> Trace? {
         try open { db in
-            var steps: [Trace.Step] = []
-            try db.run("SELECT \(Self.columns) FROM step WHERE request = ? ORDER BY n", id) { steps.append(Self.step($0)) }
+            var steps: [Trace.Step] = [], lock: RequestLock?
+            try db.run("SELECT key FROM request WHERE id = ? AND key IS NOT NULL", id) { lock = try RequestLock(id, $0.data(0), try axonKey()) }
+            try db.run("SELECT \(Self.columns) FROM step WHERE request = ? ORDER BY n", id) { steps.append(try Self.step($0, 0, lock)) }
             var media: [Int: Media] = [:]
             try db.run("SELECT n, type, data FROM media WHERE request = ?", id) { r in
-                if let k = Media.Kind(rawValue: r.text(1)) { media[Int(r.number(0) ?? 0)] = Media(kind: k, data: r.data(2)) }
+                let n = Int(r.number(0) ?? 0)
+                if let k = Media.Kind(rawValue: r.text(1)) { media[n] = Media(kind: k, data: try lock?.open(r.data(2), "\(n) media") ?? r.data(2)) }
             }
             return steps.isEmpty ? nil : Trace(id: id, steps: steps, media: media)
         } ?? nil
@@ -140,6 +213,7 @@ final class Database {
         fileprivate let s: OpaquePointer
         func text(_ i: Int32) -> String { sqlite3_column_text(s, i).map { String(decoding: UnsafeBufferPointer(start: $0, count: Int(sqlite3_column_bytes(s, i))), as: UTF8.self) } ?? "" }
         func data(_ i: Int32) -> Data { sqlite3_column_blob(s, i).map { Data(bytes: $0, count: Int(sqlite3_column_bytes(s, i))) } ?? Data() }
+        func isNull(_ i: Int32) -> Bool { sqlite3_column_type(s, i) == SQLITE_NULL }
         func number(_ i: Int32) -> Double? { sqlite3_column_type(s, i) == SQLITE_NULL ? nil : sqlite3_column_double(s, i) }
     }
     private var db: OpaquePointer?
@@ -154,7 +228,7 @@ final class Database {
     private func check(_ code: Int32) throws {
         guard code == SQLITE_OK || code == SQLITE_ROW || code == SQLITE_DONE else { throw Failure(code: code, errorDescription: "The recorded requests: \(String(cString: sqlite3_errmsg(db))).") }
     }
-    func run(_ sql: String, _ values: Any?..., row: (Row) -> Void = { _ in }) throws {
+    func run(_ sql: String, _ values: Any?..., row: (Row) throws -> Void = { _ in }) throws {
         var s: OpaquePointer?
         try check(sqlite3_prepare_v2(db, sql, -1, &s, nil))
         defer { sqlite3_finalize(s) }
@@ -172,7 +246,7 @@ final class Database {
             let code = sqlite3_step(s)
             try check(code)
             if code == SQLITE_DONE { return }
-            row(Row(s: s!))
+            try row(Row(s: s!))
         }
     }
 }
