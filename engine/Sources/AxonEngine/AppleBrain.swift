@@ -169,6 +169,7 @@ struct AppleBrain: Brain {
 /// The system prompt and the newest request always stay.
 extension Brain {
     static func fit(_ messages: [Message], limit: Int, count: ([Message]) async throws -> Int) async throws -> [Message] {
+        guard limit > 0 else { throw AxonError("This is too much text for the model.") }
         var m = messages
         while case let size = try await count(m), size > limit {
             let ask = m.lastIndex { $0.role == "user" } ?? 0

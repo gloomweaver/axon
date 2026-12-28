@@ -40,6 +40,9 @@ public func makeBrain(_ model: String = Config.model) -> Brain {
 public struct ChosenBrain: Brain {
     public init() {}
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await makeBrain().chat(messages, tools: tools) }
+    public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
+        try await makeBrain().chat(messages, tools: tools, onThought: onThought)
+    }
     public func look(_ image: String, _ question: String) async throws -> String { try await makeBrain().look(image, question) }
 }
 private struct Missing: Brain {
