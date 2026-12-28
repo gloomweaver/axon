@@ -24,6 +24,7 @@ public final class EchoCanceller {
     private let window: [Float] = (0..<size).map { sin(.pi * (Float($0) + 0.5) / Float(size)) }
     /// How much quieter the speakers' part has become, in decibels, averaged over about 2 seconds.
     public private(set) var removed: Float = 0
+    private var micNow: Float = 0, outNow: Float = 0, hold = 25, level: Float = 1
     private var before: Float = 0, after: Float = 0
     public init() {}
     deinit { vDSP_destroy_fftsetup(setup) }
@@ -91,12 +92,21 @@ public final class EchoCanceller {
         }
         learn(from: e2, echo: y2, sxx: sxx, xf: xf)
 
-        let out = suppress(e, y)
+        let out = gate(suppress(e, y), mic: d, playing: sxx > 1e5)
         before = 0.99 * before + 0.01 * squares(d); after = 0.99 * after + 0.01 * squares(out)
         removed = sxx < 1e4 ? 0 : 10 * log10(max(1, before / max(1, after)))
         return out.map {
             lastOut = $0 + 0.9 * lastOut; return lastOut
         }
+    }
+
+    /// Silences what is left of the speakers while nobody speaks over them. Drum beats would pass for speech otherwise.
+    private func gate(_ out: [Float], mic d: [Float], playing: Bool) -> [Float] {
+        micNow = 0.8 * micNow + 0.2 * squares(d); outNow = 0.8 * outNow + 0.2 * squares(out)
+        if !adapted || !playing || outNow > 0.03 * micNow { hold = 25 } else { hold = max(0, hold - 1) } // 0.4 s
+        let to: Float = hold > 0 ? 1 : 0.03, from = level
+        level = to
+        return out.enumerated().map { $1 * (from + (to - from) * Float($0) / Float(Self.n)) }
     }
 
     private func learn(from e: [Float], echo y: [Float], sxx: Float, xf: [Float]) {
@@ -135,7 +145,7 @@ public final class EchoCanceller {
         // Parts of the room response that matter more may move more.
         let weight = learning.map { sqrt(energy($0).reduce(1e-6, +)) }, top = max(weight.max()!, 1e-3), total = weight.reduce(0) { $0 + $1 + 0.1 * top }
         for p in 0..<Self.parts {
-            let k = 0.99 * (weight[p] + 0.1 * top) / total * Float(Self.parts) / 2
+            let k = 0.99 * (weight[p] + 0.1 * top) / total
             var g = Spectrum()
             for i in 0..<Self.bins {
                 let a = history[p].re[i], b = history[p].im[i], m = step[i] * k * Float(Self.size)
