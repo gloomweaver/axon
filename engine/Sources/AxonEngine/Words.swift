@@ -1,79 +1,20 @@
 import Foundation
 
-/// Compares the words of a request with those of a memory. A small table joins English and Russian words with the same meaning,
-/// so this needs no model, no memory and almost no time.
+/// Compares the words of a request with those of a memory. Per-language tables in `languages/<lang>.json` join words with
+/// the same meaning, so this needs no model, no memory and almost no time.
 enum Words {
-    /// One meaning on each line, first its name.
-    private static let table = """
-        search search find look lookup query result results explore browse найти найди найдите искать ищи поищи поиск результаты
-        open open launch start go visit открыть открой откройте запусти запустить зайди перейди
-        create create new add make compose write insert создать создай новый новая новое добавь добавить напиши написать
-        send send reply forward отправь отправить ответь ответить перешли
-        delete delete remove erase trash clear удали удалить убери очисти корзина
-        save save export download сохрани сохранить скачай скачать экспорт
-        play play resume listen watch включи включить поставь играй воспроизвести слушать смотреть
-        pause pause stop пауза останови стоп
-        next next forward skip следующий следующая дальше далее вперед
-        previous previous back earlier предыдущий назад
-        settings settings setting preferences options настройки настройка параметры
-        edit edit change rename modify update изменить измени исправь переименуй редактировать
-        copy copy duplicate копировать скопируй копия
-        paste paste вставить вставь
-        share share поделиться поделись
-        show show view display see list показать покажи вид список
-        close close quit hide exit закрыть закрой выйти скрыть
-        sort sort order filter filters сортировка сортировать фильтр фильтры
-        select select choose pick mark выбрать выбери отметь
-        done done finish complete ok готово завершить ок
-        cancel cancel undo отмена отменить отмени
-        print print печать распечатай
-        message message messages chat text сообщение сообщения чат
-        mail mail email inbox letter почта письмо письма входящие
-        note note notes заметка заметки
-        calendar calendar event events meeting appointment календарь событие встреча встречу
-        reminder reminder reminders task tasks todo напоминание напоминания напомни задача задачи
-        music music song songs playlist album artist track музыка музыку песня песню плейлист альбом
-        video video videos movie film clip channel видео ролик фильм канал
-        photo photo photos picture pictures image images gallery фото фотография картинка картинки изображение
-        map map maps route directions карта карты карту маршрут
-        file file files folder document documents файл файлы папка папку документ документы
-        page page pages site website tab window страница сайт вкладка окно
-        weather weather forecast погода погоду прогноз
-        news news новости
-        shop cart basket shop store buy price корзина магазин купить цена
-        account account profile sign login аккаунт профиль войти вход
-        help help support помощь справка
-        translate translate translation переведи перевести перевод перевести
-        time time date day today tomorrow week month year время дата день сегодня завтра неделя месяц год
-        """
-    /// More words that an interface uses. Together with the table, these are the only ones that a learned memory may hold.
-    private static let more = """
-        all more less menu home library format zoom title name subject body text field box bar button item items row column table sheet
-        up down left right top bottom in out on off to from by of and or the a an with for as no yes
-        font bold italic underline color size style heading bullet number numbers link comment comments history recent favorite favorites
-        category categories type types general advanced details info information about status language sound volume full screen
-        allday repeat location invite attachment attachments draft drafts sent archive spam unread read reload refresh
-        все еще меню главная библиотека формат название имя тема текст поле кнопка вверх вниз влево вправо и или в на с по из для
-        размер цвет шрифт ссылка комментарий комментарии история недавние избранное категория тип подробнее статус язык звук громкость
-        """
     private static let meanings: [String: Set<String>] = {
         var all: [String: Set<String>] = [:]
-        for line in table.split(separator: "\n") {
-            let words = line.split(separator: " ").map(String.init)
-            for w in words.dropFirst() { all[stem(w), default: []].insert(words[0]) }
+        for cfg in LanguageConfig.all {
+            for (meaning, words) in cfg.words_meanings {
+                for w in words { all[stem(w), default: []].insert(meaning) }
+            }
         }
         return all
     }()
-    private static let common = Set(meanings.keys).union(more.split(whereSeparator: \.isWhitespace).map { stem(String($0)) })
+    private static let common = Set(meanings.keys).union(LanguageConfig.all.flatMap(\.words_more).map { stem($0) })
     /// Words that say nothing about what a request is for.
-    private static let empty = Set(
-        """
-        the a an and or but if of to in on at by for from with as is are was be been it its this that these those i me my mine we you your he she they them
-        do does did done not no yes please can could would should will just also then than so what which who when where how why there here have has had
-        want need use using always never let get into up out about mean meant say said remember axon
-        и или но а если в во на с со к ко по из за от до для о об у же ли бы не нет да это этот эта эти то тот та те я мне меня мой моя мое мои мы ты вы он она они
-        что как где когда кто там тут здесь мне нужно надо хочу пожалуйста всегда никогда имел имела ввиду виду запомни аксон
-        """.split(whereSeparator: \.isWhitespace).map(String.init))
+    private static let empty = Set(LanguageConfig.all.flatMap(\.words_empty))
 
     static func split(_ s: String) -> [String] {
         s.lowercased().replacingOccurrences(of: "ё", with: "е").split { !$0.isLetter && !$0.isNumber }.map(String.init)

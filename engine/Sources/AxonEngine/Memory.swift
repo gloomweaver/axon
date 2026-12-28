@@ -55,12 +55,14 @@ public struct Memory: Identifiable, Equatable, Codable, Sendable {
         // How to make a note does not help to find one.
         return common > 0 && (does.isEmpty || !does.isDisjoint(with: request.meanings)) ? Double(common) + Double(min(uses, 5)) / 10 : nil
     }
+    private static let triggerPatterns: [String] = LanguageConfig.all.flatMap(\.memory_trigger_wraps).compactMap { pair in
+        guard pair.count == 2 else { return nil }
+        let a = NSRegularExpression.escapedPattern(for: pair[0]), b = NSRegularExpression.escapedPattern(for: pair[1])
+        return #"(?i)\b"# + a + #" (.+?),? "# + b + #"\b"#
+    }
     /// In "when I say X, I mean Y", only X can be in a request.
     private var trigger: String? {
-        for p in [
-            #"(?i)\bwhen i (?:say|ask for|ask you to) (.+?),? (?:i mean|i want|use|open|it means)\b"#, #"(?i)\bby (.+?),? i mean\b"#,
-            #"(?i)(?:когда я говорю|под|говоря) (.+?),? я (?:имею в виду|имею ввиду|подразумеваю)"#,
-        ] {
+        for p in Self.triggerPatterns {
             if let x = text.match(p)?[1] { return "\(x) \(about)" }
         }
         return nil
