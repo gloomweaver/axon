@@ -121,7 +121,7 @@ public final class Engine: AgentHost {
     /// When the Mac last played something.
     var played = Date.distantPast
     /// Seconds without work before a VM is suspended. 0 never suspends.
-    var idleSuspend = Config.idleSuspend
+    public var idleSuspend = Config.idleSuspend { didSet { if !awake.isEmpty { touch() } } }
     private var awake: Set<Mode> = []
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""

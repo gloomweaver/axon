@@ -206,6 +206,19 @@ public enum Preview {
         film(Demo.request(typed: typed), to: dir, fps: 25, paper: paper.flatMap(read), dark: dark, size: CGSize(width: 640, height: 220))
     }
 
+    /// The settings window with its frame, on every page.
+    static func settings(dark: Bool) -> [(page: SettingsPage, image: CGImage)] {
+        let model = Model(), place = SettingsWindow.Place(), w = SettingsWindow.make(model, place)
+        w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return SettingsPage.allCases.compactMap { p in
+            place.page = p
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.5)) // the page looks for models and programs
+            guard let v = w.contentView?.superview, let b = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+            v.cacheDisplay(in: v.bounds, to: b)
+            return b.cgImage.map { (p, $0) }
+        }
+    }
+
     /// `papers` are wallpaper files, light first and then dark.
     public static func write(to dir: URL, papers: [String]) {
         let states: [(Snapshot, Mood, Bool)] = [
@@ -238,5 +251,6 @@ public enum Preview {
                 save(c.makeImage(), "text-\(n)-\(dark ? "dark" : "light").png", dir)
             }
         }
+        for dark in [false, true] { for (p, i) in settings(dark: dark) { save(i, "settings-\(p.rawValue.lowercased())\(dark ? "-dark" : "").png", dir) } }
     }
 }

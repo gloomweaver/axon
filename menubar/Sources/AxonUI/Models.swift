@@ -19,6 +19,16 @@ struct ModelsMenu: View {
     }
 }
 
+extension ModelSpec.Use {
+    var title: String {
+        switch self {
+        case .hearing: "Hearing you"
+        case .thinking: "Working out what to do"
+        case .seeing: "Looking at pictures"
+        }
+    }
+}
+
 /// Axon's symbol in the menu bar, with the progress of a download next to it.
 public struct MenuLabel: View {
     @ObservedObject var store: ModelStore
@@ -34,13 +44,12 @@ public struct MenuLabel: View {
 struct ModelsCard: View {
     @ObservedObject var store: ModelStore
     let answer: (Bool) -> Void
-    private static let uses: [(ModelSpec.Use, String)] = [(.hearing, "Hearing you"), (.thinking, "Working out what to do"), (.seeing, "Looking at pictures")]
 
     /// One line for each use. A model with two uses counts for the first.
     private var lines: [(title: String, size: Int64)] {
-        Self.uses.compactMap { use, title in
-            let mine = store.unready.filter { s in Self.uses.first { s.uses.contains($0.0) }?.0 == use }
-            return mine.isEmpty ? nil : (title + (mine.allSatisfy(\.optional) ? " (optional)" : ""), mine.reduce(0) { $0 + $1.size })
+        ModelSpec.Use.allCases.compactMap { use in
+            let mine = store.unready.filter { s in ModelSpec.Use.allCases.first(where: s.uses.contains) == use }
+            return mine.isEmpty ? nil : (use.title + (mine.allSatisfy(\.optional) ? " (optional)" : ""), mine.reduce(0) { $0 + $1.size })
         }
     }
     var body: some View {

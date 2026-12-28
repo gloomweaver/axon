@@ -17,6 +17,7 @@ private func allowed(_ tool: String = "click", _ args: JSON = [:], mode: Mode = 
     #expect(!allowed("run_shell", ["cmd": "ls"]))
     #expect(!allowed(app: AppRef(name: "Terminal", bundleID: "com.apple.Terminal")))
     #expect(!allowed(app: AppRef(name: "1Password", bundleID: "com.1password.1password")))
+    #expect(!allowed(app: AppRef(name: "Axon", bundleID: "dev.axon.app"))) // its own settings
     #expect(!allowed(e: Element(role: "Button", label: "Send")))
     #expect(!allowed(e: Element(role: "Button", label: "")))
     #expect(!allowed(app: nil))
