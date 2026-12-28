@@ -27,6 +27,7 @@ extension Shortcut {
         var siteMatchers: [(pattern: String, address: String)]
         var searchForms: [(pattern: String, site: Int, query: Int)]
         var searchMore: [String]
+        var sitePattern: String
         var switchApp: String
         var soundIfPlaying: String
         var soundUpForms: [String], soundDownForms: [String]
@@ -96,6 +97,10 @@ extension Shortcut {
                 searchForms.append(("(?:\(searchPrefixVerbs)) (.+?) (?:\(searchSitePrep)) \(siteGroup)\(inBrowserClause)", 2, 1))
             }
         }
+
+        let sitePattern = openPage.isEmpty || allSiteNames.isEmpty || inBrowser.isEmpty || browsers.isEmpty
+            ? "(?!)"
+            : "(?:\(openPage)) (\(allSiteNames)) (?:\(inBrowser)) \(browserGroup)"
 
         var searchMore: [String] = [#"[,;:\n]|[.!?] "#]
         let stopWords = alt(\.search_stop_words)
@@ -220,6 +225,7 @@ extension Shortcut {
         return PhrasePatterns(
             askPrefix: askPrefix, askSuffix: askSuffix,
             siteMatchers: siteMatchers, searchForms: searchForms, searchMore: searchMore,
+            sitePattern: sitePattern,
             switchApp: switchApp,
             soundIfPlaying: soundIfPlaying,
             soundUpForms: upForms, soundDownForms: downForms,
@@ -244,8 +250,8 @@ extension Shortcut {
 
     /// The one tool call that does what was asked, or nil when the model has to work it out.
     static func call(for task: String) -> ToolCall? {
-        if let page = pageToOpen(task) ?? search(task) { return ToolCall("open_app", page) }
-        if let app = appToOpen(task) ?? appToSwitchTo(task) { return ToolCall("open_app", ["name": appAliases[app.lowercased()] ?? app]) }
+        if let page = pageToOpen(task) ?? search(task) ?? site(task) { return ToolCall("open_app", page) }
+        if let app = appToOpen(task) ?? appToSwitchTo(task) { return ToolCall("open_app", ["name": app]) }
         return sound(task).map { ToolCall("sound", $0) }
     }
 
@@ -268,10 +274,18 @@ extension Shortcut {
             let browsers = m.enumerated().filter { ![0, f.site, f.query].contains($0.offset) }.compactMap(\.element)
             guard browsers.count <= 1 else { return nil }
             var args = ["url": address + encoded]
-            if let b = browsers.first { args["name"] = appAliases[b.lowercased()] ?? b }
+            if let b = browsers.first { args["name"] = b }
             return args
         }
         return nil
+    }
+
+    /// "open YouTube in Brave". Without a browser it could be an app.
+    static func site(_ task: String) -> [String: String]? {
+        guard let m = ask(task, phrases.sitePattern), let named = m[1], let b = m[2],
+            let page = phrases.siteMatchers.first(where: { named.has("(?i)^(\($0.pattern))$") }).flatMap({ URL(string: $0.address) }), let host = page.host
+        else { return nil }
+        return ["name": b, "url": "https://\(host)/"]
     }
 
     // MARK: Apps

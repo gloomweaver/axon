@@ -35,7 +35,7 @@
   "article": ["the"],
   "app_suffix": ["app"],
   "in_browser": ["in", "with", "using"],
-  "browsers": ["Safari", "Google Chrome", "Chrome", "Firefox", "Microsoft Edge", "Edge", "Brave Browser", "Brave", "Arc", "Opera", "Vivaldi", "Orion"],
+  "browsers": ["the browser", "my browser", "browser", "Safari", "Google Chrome", "Chrome", "Chromium", "Firefox", "Microsoft Edge", "Edge", "Brave Browser", "Brave", "Arc", "Opera", "Vivaldi", "Orion"],
   "app_aliases": {
     "chrome": "Google Chrome",
     "edge": "Microsoft Edge",
