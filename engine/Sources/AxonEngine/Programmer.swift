@@ -282,15 +282,22 @@ struct Programmer {
 
     private func choose(_ goal: String, _ saved: [SavedProgram]) async throws -> SavedProgram? {
         guard !saved.isEmpty else { return nil }
-        let norm: (String) -> String = { $0.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") }
-        let target = norm(goal)
-        if !target.isEmpty, let exact = saved.first(where: { norm($0.goal) == target }) { return exact }
+        let words: (String) -> [String] = { $0.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+        let targetWords = words(goal), target = targetWords.joined(separator: " ")
+        if !target.isEmpty {
+            if let exact = saved.first(where: { words($0.goal).joined(separator: " ") == target }) { return exact }
+            // A saved goal whose words appear verbatim inside the new request (e.g. "Complete this aim trainer" in "... for me").
+            if let contained = saved.first(where: {
+                let w = words($0.goal), s = w.joined(separator: " ")
+                return w.count >= 2 && targetWords.count >= 2 && (target.contains(s) || s.contains(target))
+            }) { return contained }
+        }
         let list = saved.enumerated().map { "\($0 + 1). \($1.goal)" }.joined(separator: "\n")
         let ask = "These programs exist, each written for one task:\n\(list)\n\nThe new task: \(goal)\n\nWhich program would do the new task without any change? It must be the same game, test or job. Only its content may differ, such as another picture, text, level or amount. Reply with its number only, or 0 if none fits."
         let n = Int(try await brain.brief().chat([Message(role: "user", content: ask)], tools: []).content.match(#"\d+"#)?[0] ?? "") ?? 0
         guard (1...saved.count).contains(n) else { return nil }
-        // Asked to pick, a model picks something. Naming both jobs first makes it notice when none fits.
-        let compare = "One task: \(saved[n - 1].goal)\nAnother task: \(goal)\n\nAre both tasks for the same game, test or job (ignoring phrasing or politeness)? Name the game, test or job of each in a few words, then write SAME or DIFFERENT. Reply in one line."
+        // Asked to pick, a model picks something. Check directly whether both tasks are the same job.
+        let compare = "One task: \(saved[n - 1].goal)\nAnother task: \(goal)\n\nAre both tasks the same game, test, or job (ignoring wording or politeness)? Reply ONLY with SAME or DIFFERENT."
         return try await brain.brief().chat([Message(role: "user", content: compare)], tools: []).content.has(#"(?i)\bSAME\b"#) ? saved[n - 1] : nil
     }
 
