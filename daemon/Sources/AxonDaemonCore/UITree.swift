@@ -181,13 +181,13 @@ public struct TreePruner {
         }
 
         guard descend else { return }
-        let children = node.children(), h = node.hiddenRows(), rows = a.role == "AXTable" || a.role == "AXOutline" ? children.count + h.above + h.below : nil
+        let children = node.children(), hidden = node.hiddenRows(), rows = a.role == "AXTable" || a.role == "AXOutline" ? children.count + hidden.above + hidden.below : nil
         for child in children {
             walk(
                 child, depth: depth + 1, indent: childIndent, clip: childClip, inRow: consumeText, table: rows ?? table,
                 out: &out, assignID: assignID)
         }
-        if clips { out.above.rows += h.above; out.below.rows += h.below }
+        if clips { out.above.rows += hidden.above; out.below.rows += hidden.below }
         if scrolls {
             // Without this a list that goes on looks complete, and a model works only on the part it sees.
             let pad = String(repeating: "  ", count: childIndent), a = out.above.rows, b = out.below.rows
