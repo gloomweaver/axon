@@ -10,7 +10,7 @@ struct WindowPicture {
 
     /// Takes the result of the tool `pixels`.
     init?(_ o: ToolOutput) {
-        guard let data = o.images.first.flatMap({ Data(base64Encoded: $0) }), let w = o.structured?["width"] as? Int, let h = o.structured?["height"] as? Int, data.count == w * h * 4,
+        guard let data = o.images.first.flatMap({ Data(base64Encoded: $0) }), let w = o.structured?["width"] as? Int, let h = o.structured?["height"] as? Int, w > 0, h > 0, data.count == w * h * 4,
             let provider = CGDataProvider(data: data as CFData),
             let image = CGImage(
                 width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: Self.sRGB, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
@@ -63,7 +63,7 @@ struct WindowPicture {
 
 extension WindowPicture {
     /// The lines of ui().text without their numbers, which change by themselves.
-    static func lines(_ text: String) -> [String] { text.components(separatedBy: "\n").map { $0.replacing(#"^\s*\[?\d+\]?\s*"#, with: "").trimmed }.filter { !$0.isEmpty } }
+    static func lines(_ text: String) -> [String] { text.components(separatedBy: "\n").map { $0.replacing(#"^\s*(?:(?:\[\d+\]|#\d+)\s*)?"#, with: "").trimmed }.filter { !$0.isEmpty } }
 
     /// What a run left behind, in numbers. A model reads success into a picture, but not into these.
     static func effect(_ places: [[CGPoint]], _ before: WindowPicture, _ after: WindowPicture, _ old: [String], _ new: [String]) -> String {
@@ -143,7 +143,7 @@ struct Pace {
     }
     var report: String? {
         guard frames > 0 else { return nil }
-        func middle(_ a: [Double]) -> Int { Int(a.sorted()[a.count / 2].rounded()) }
+        func middle(_ a: [Double]) -> Int { a.isEmpty ? 0 : Int(a.sorted()[a.count / 2].rounded()) }
         let late = delays.isEmpty ? "" : " From a change on the screen to the program's action: \(middle(delays)) ms in the middle, \(Int(delays.max()!.rounded())) ms at most."
         return "watch(): \(area) pixels, \(fps) frames a second asked for, \(frames) changed pictures received, \(skipped) skipped because the program was busy, each \(middle(ages)) ms old on arrival.\(late)"
     }
