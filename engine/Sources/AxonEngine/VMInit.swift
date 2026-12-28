@@ -34,7 +34,7 @@ public enum VMInit {
         fi
         for db in "${dbs[@]}"; do
           for service in \#(services.joined(separator: " ")); do
-            sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service,client_type,client,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier) VALUES ('kTCCService$service',\#(byPath ? 1 : 0),'\#(client)',2,0,1,NULL,'UNUSED');"
+            sudo sqlite3 -cmd ".timeout 10000" "$db" "INSERT OR REPLACE INTO access (service,client_type,client,auth_value,auth_reason,auth_version,indirect_object_identifier_type,indirect_object_identifier) VALUES ('kTCCService$service',\#(byPath ? 1 : 0),'\#(client)',2,0,1,NULL,'UNUSED');"
           done
         done
         """#

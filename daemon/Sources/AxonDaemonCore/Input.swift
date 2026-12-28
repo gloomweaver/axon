@@ -87,6 +87,7 @@ public enum Input {
     public static func hotkey(_ keys: String) throws {
         let chord = try parse(keys)
         try requirePost()
+        try Guard.keyboard(chord)
         var flags: CGEventFlags = []
         // System shortcuts such as cmd+tab need real modifier key presses.
         for m in chord.modifiers { flags.insert(m.flag); try post(m.keyCode, down: true, flags: flags) }
@@ -101,6 +102,7 @@ public enum Input {
         var chunk: [UniChar] = []
         func flush() throws {
             guard !chunk.isEmpty else { return }
+            try Guard.keyboard()
             for down in [true, false] {
                 guard let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 0, keyDown: down) else {
                     throw ToolError("Could not create a keyboard event.")
@@ -112,11 +114,17 @@ public enum Input {
             }
             chunk.removeAll()
         }
+        /// Return and tab can move the cursor into a password field, so the app gets time to do that before the next check.
+        func step(_ key: CGKeyCode) throws {
+            try Guard.keyboard()
+            try post(key, down: true, flags: []); try post(key, down: false, flags: [])
+            usleep(60_000)
+        }
         for c in text {
             // Between two key presses, so no key stays down.
             if cancel.isCancelled { throw ToolError("Stopped while typing.") }
-            if c == "\n" || c == "\r\n" { try flush(); try post(36, down: true, flags: []); try post(36, down: false, flags: []); continue }
-            if c == "\t" { try flush(); try post(48, down: true, flags: []); try post(48, down: false, flags: []); continue }
+            if c == "\n" || c == "\r\n" { try flush(); try step(36); continue }
+            if c == "\t" { try flush(); try step(48); continue }
             let units = Array(String(c).utf16)
             // One event carries at most 20 UTF-16 units; keep characters whole.
             if chunk.count + units.count > 20 { try flush() }
@@ -129,6 +137,7 @@ public enum Input {
     /// The person's cursor has to make this click, so it goes back to where it was right after.
     public static func click(at p: CGPoint) throws {
         try requirePost()
+        try Guard.pointer(at: p)
         let before = CGEvent(source: nil)?.location
         defer {
             if let before {

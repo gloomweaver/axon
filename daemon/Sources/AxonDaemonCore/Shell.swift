@@ -22,6 +22,8 @@ public struct ShellResult {
 public enum Shell {
     private static let lock = NSLock()
     private static var groups: Set<pid_t> = []
+    private static let disclaim = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim")
+        .map { unsafeBitCast($0, to: (@convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32).self) }
 
     /// Called on shutdown, so that stopping the daemon also stops what it started.
     public static func killAll() {
@@ -48,6 +50,9 @@ public enum Shell {
         // Own process group, so children can be killed too. No other descriptor leaks in.
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
         posix_spawnattr_setpgroup(&attr, 0)
+        // Otherwise macOS lets every command use Axon's own Accessibility and Screen Recording permissions, and with those
+        // a script could do what Guard refuses. This is how browsers and debuggers start programs of their own too.
+        guard let disclaim, disclaim(&attr, 1) == 0 else { throw ToolError("Could not separate the command from Axon's permissions, so it was not run.") }
 
         let argv: [UnsafeMutablePointer<CChar>?] = ["/bin/zsh", "-lc", command].map { strdup($0) } + [nil]
         defer { for a in argv { free(a) } }

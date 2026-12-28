@@ -85,6 +85,12 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
                 "if_playing": ["type": "boolean", "description": "Do nothing and fail when nothing is playing."],
             ]),
         tool("window_full_screen", "Put the window in front in full screen, or take it out.", ["on": ["type": "boolean"]], required: ["on"]),
+        tool(
+            "guard", "Fails when Axon must not read an app or send it input. For the hidden display, where another program does both. Also says whether macOS is asking for a password.",
+            [
+                "pid": ["type": "integer"], "name": ["type": "string", "description": "An app that is about to be opened."],
+                "input": ["type": "boolean", "description": "Check for clicks and keys too."], "keys": ["type": "string"],
+            ], readOnly: true),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
     ]
 
@@ -166,6 +172,14 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
         case "window_full_screen":
             let on = args["on"] as? Bool ?? true
             return .text(try locked { try ax.fullScreen(on) })
+        case "guard":
+            if let n = args["name"] as? String { try Guard.open(n) }
+            if args["pid"] != nil {
+                let pid = pid_t(try Self.int(args, "pid"))
+                try Guard.read(pid: pid)
+                if args["input"] as? Bool == true { try Guard.keyboard(try (args["keys"] as? String).map(Input.parse), to: pid) }
+            }
+            return .text("Allowed.", structured: ["asking": Guard.isAsking()])
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             var about = a.json
@@ -192,8 +206,10 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
         return "Running: \(names(apps.filter(\.isRunning)))\nInstalled: \(names(apps))" + (browser.map { "\nDefault browser: \(TreePruner.clean($0))" } ?? "")
     }
     private func openApp(_ name: String, _ url: URL?) throws -> ToolResult {
+        try Guard.open(name)
         let isID = name.split(separator: ".").count > 2 && !name.hasSuffix(".app") && !name.contains("/") && !name.contains(" ")
         let app = isID ? nil : try Apps.resolve(name, forPage: url != nil), said = name, name = app?.name ?? name
+        if name != said { try Guard.open(name) }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         p.arguments = isID ? ["-b", name] : ["-a", app?.opens ?? name]
@@ -209,6 +225,7 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
         let end = Date().addingTimeInterval(8)
         while Date() < end {
             if let a = Apps.find(name) {
+                try Guard.read(pid: a.pid)
                 if Apps.bringToFront(a.pid, timeout: 0.5) {
                     if url != nil { ax.pageOpened = (a.pid, Date()) }
                     // A cold start shows its window slightly after activation.

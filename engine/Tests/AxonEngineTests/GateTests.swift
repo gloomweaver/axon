@@ -21,7 +21,6 @@ private func allowed(_ tool: String = "click", _ args: JSON = [:], mode: Mode = 
     #expect(!allowed(e: Element(role: "Button", label: "")))
     #expect(!allowed(app: nil))
     #expect(!allowed("brand_new_tool"))
-    #expect(!allowed("type", e: Element(role: "SecureTextField", label: "Password")))
 }
 @Test func hostAsksBeforeRiskyButtonsInEnglishAndRussian() {
     for l in ["Delete", "Buy now", "Удалить", "УДАЛИТЬ ВСЁ", "Отправить письмо", "Оплатить 990 ₽", "Подтвердить", "Подписаться"] { #expect(!allowed(e: Element(role: "Button", label: l)), "\(l)") }
