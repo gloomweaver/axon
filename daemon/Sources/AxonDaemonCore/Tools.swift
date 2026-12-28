@@ -16,7 +16,7 @@ public protocol ToolProvider: AnyObject {
     func call(_ name: String, _ args: [String: Any], cancel: Cancellation) throws -> ToolResult?
 }
 
-public final class AxonTools: ToolProvider {
+public final class AxonTools: ToolProvider, @unchecked Sendable {
     let ax = Accessibility()
     /// UI work is serialized. Shell commands are not, so a long one does not block the UI.
     private let ui = NSLock()

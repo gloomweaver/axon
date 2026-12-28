@@ -16,17 +16,17 @@ do {
     var ids: [UInt32] = []
     for _ in 0..<100 where ids.count < 2 { ids = [video, person].compactMap { RoomAudio.process($0.processIdentifier) }; usleep(20_000) }
     guard ids.count == 2 else { throw AxonError("The players made no sound.") }
-    let room = RoomAudio(), feed = EchoFeed(), lock = NSLock()
-    var plain = Data(), clean = Data()
+    final class Buffers: @unchecked Sendable { var plain = Data(), clean = Data() }
+    let room = RoomAudio(), feed = EchoFeed(), lock = NSLock(), out = Buffers()
     try room.start(.processes(ids, person: ids[1])) { mic, speaker in
         lock.withLock {
-            mic.map { Int16(max(-32768, min(32767, $0))) }.withUnsafeBytes { plain.append(contentsOf: $0) }
-            feed.push(mic, speaker).withUnsafeBytes { clean.append(contentsOf: $0) }
+            mic.map { Int16(max(-32768, min(32767, $0))) }.withUnsafeBytes { out.plain.append(contentsOf: $0) }
+            feed.push(mic, speaker).withUnsafeBytes { out.clean.append(contentsOf: $0) }
         }
     }
     person.waitUntilExit()
     room.stop()
     try lock.withLock {
-        try plain.write(to: URL(fileURLWithPath: a[3])); try clean.write(to: URL(fileURLWithPath: a[4])); print("\(plain.count / 32000) seconds")
+        try out.plain.write(to: URL(fileURLWithPath: a[3])); try out.clean.write(to: URL(fileURLWithPath: a[4])); print("\(out.plain.count / 32000) seconds")
     }
 } catch { print("failed: \(error.localizedDescription)"); exit(1) }

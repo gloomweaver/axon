@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// Lets another thread stop a running call.
-public final class Cancellation {
+public final class Cancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     public init() {}
