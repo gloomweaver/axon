@@ -20,7 +20,7 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = "", buttons = ["Send", "Bold"]
+    var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = "", late = "", buttons = ["Send", "Bold"]
     /// The screen after each number of actions. The last one stays.
     var screens = ["#1 Button \"Send\""], done = 0, window = 1
     let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
@@ -33,8 +33,9 @@ final class FakeTarget: ToolClient {
         if name != "frontmost_app" { calls.append("\(name) \(json(args))") }
         switch name {
         case "get_ui_tree":
+            let extra = args["app_name"] != nil ? late : ""
             return ToolOutput(
-                screens[min(done, screens.count - 1)] + (counts ? " \(calls.count)" : "") + shows,
+                screens[min(done, screens.count - 1)] + (counts ? " \(done)" : "") + shows + extra,
                 structured: ["window": window, "app": app, "elements": buttons.enumerated().map { ["id": $0 + 1, "role": "Button", "label": $1] as JSON }, "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
@@ -163,14 +164,15 @@ struct EngineTests {
         #expect(try await fine.engine.run("click it 5 times") == "Clicked 5 times.")
         #expect(fine.brain.seen.count == 2)
         let step = rig([.call("click", ["id": 2]), .say("First 200, then 2.")], .vmMacOS)
-        step.target.counts = true
+        step.target.screens = ["#1 Button \"Send\" 1", "#1 Button \"Send\" 2"]
         #expect(try await step.engine.run("work it out") == "First 200, then 2.")
         let words = rig([.call("click", ["id": 2]), .say("It is 134.375.")], .vmMacOS)
         words.target.shows = "one hundred thirty four point three seven five"
         #expect(try await words.engine.run("work it out") == "It is 134.375.")
-        // The screen is read once more before the model is asked: the counter is at 3 by then.
+        // The screen is read once more before the model is asked: the late value appears by then.
         let slow = rig([.call("click", ["id": 2]), .say("It is 3.")], .vmMacOS)
-        slow.target.counts = true
+        slow.target.screens = ["#1 Button \"Send\" 1", "#1 Button \"Send\" 2"]
+        slow.engine.onLog = { [unowned slow] l in if l.hasPrefix("click") { slow.target.late = " 3" } }
         #expect(try await slow.engine.run("work it out") == "It is 3.")
         #expect(slow.brain.seen.count == 2)
         let id = rig([.call("click", ["id": 1]), .say("It shows 1."), .say("It shows nothing.")], .vmMacOS)

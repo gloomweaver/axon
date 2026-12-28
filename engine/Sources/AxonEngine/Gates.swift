@@ -72,7 +72,8 @@ public enum Gates {
         case "click": return a.element.flatMap { $0.label.has(riskyLabel) ? "Click \($0.role) \"\($0.label)\" in \(app)" : nil }
         case "hotkey" where keys.has(#"(^|\+)(return|enter)$"#): return chat || keys.contains("+") ? "Press \(keys) in \(app)" : nil
         case "hotkey" where keys.has(#"(^|\+)(delete|backspace|forwarddelete)$"#): return keys.contains("+") ? "Press \(keys) in \(app)" : nil
-        case "type" where chat && "\(a.args["text"] ?? "")".contains(where: \.isNewline): return "Type \"\(a.args["text"] ?? "")\" in \(app)"
+        case "type" where chat && ((a.args["enter"].map { $0 as? Bool != false } ?? false) || "\(a.args["text"] ?? "")".contains(where: \.isNewline)):
+            return "Type \"\(a.args["text"] ?? "")\" in \(app)"
         default: return nil
         }
     }

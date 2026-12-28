@@ -73,5 +73,5 @@ func seesWhatNobodyAskedFor(_ request: String, _ yes: String, _ no: String, _ un
     #expect(name("click", [:], "Mail", "Send") != nil && name("click", [:], "Finder", "Delete") != nil && name("click", [:], "Mail", "Bold") == nil)
     #expect(name("hotkey", ["keys": "return"]) != nil && name("hotkey", ["keys": "return"], "TextEdit") == nil)
     #expect(name("hotkey", ["keys": "cmd+delete"], "Finder") != nil && name("hotkey", ["keys": "delete"], "TextEdit") == nil)
-    #expect(name("type", ["text": "hi\n"]) != nil && name("type", ["text": "hi"]) == nil)
+    #expect(name("type", ["text": "hi\n"]) != nil && name("type", ["text": "hi", "enter": true]) != nil && name("type", ["text": "hi"]) == nil)
 }

@@ -112,7 +112,7 @@ final class Agent {
                 let key = c.name + json(c.args) + out.text + (tree ?? "")
                 let times = verified ? 0 : results[key, default: 0] + 1
                 if !verified { results[key] = times }
-                let circling = times > 1 ? "You did this before, with the same result. If the task is done, say so. If not, do something else." : ""
+                let circling = times > (isTree ? 2 : 1) ? "You did this before, with the same result. If the task is done, say so. If not, do something else." : ""
                 var message = Message(role: "tool", content: [isTree ? "" : out.text, circling].filter { !$0.isEmpty }.joined(separator: "\n"), toolName: c.name)
                 if let s = out.screen {
                     message.tree = s.text
@@ -264,7 +264,6 @@ final class Agent {
                     "Not done: \(once) was already sent once, and nothing shows that it failed. Look at the screen. If you cannot tell whether it worked, stop and say so.", isError: true)
             }
             question = "\(once) again? It was already sent once, and Axon could not see whether it worked"
-        }
         }
         if let question, try await !host.confirm(question) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
