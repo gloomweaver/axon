@@ -73,6 +73,7 @@ struct Screen {
         app = AppRef(s?["app"] as? JSON)
         window = s?["window"] as? Int; digest = s?["digest"] as? Int; empty = s?["empty"] as? Bool ?? false
         for e in s?["elements"] as? [JSON] ?? [] { elements[elementID(e["id"])] = Element(role: e["role"] as? String ?? "", label: e["label"] as? String ?? "") }
+        for e in Programmer.controls(out) { elements[elementID(e["id"])]?.row = e["row"] as? String ?? "" }
     }
     func samePlace(as o: Screen) -> Bool { app == o.app && window == o.window }
 

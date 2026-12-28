@@ -82,3 +82,10 @@ func seesWhatNobodyAskedFor(_ request: String, _ yes: String, _ no: String, _ un
     #expect(name("hotkey", ["keys": "cmd+delete"], "Finder") != nil && name("hotkey", ["keys": "delete"], "TextEdit") == nil)
     #expect(name("type", ["text": "hi\n"]) != nil && name("type", ["text": "hi", "enter": true]) != nil && name("type", ["text": "hi"]) == nil)
 }
+/// Many buttons of a list have the same name.
+@Test func aQuestionNamesTheRow() {
+    let safari = AppRef(name: "Safari", bundleID: "com.apple.Safari")
+    func asks(_ row: String) -> String? { Gates.question(Action(mode: .hostCurrent, tool: "click", app: safari, element: Element(role: "Button", label: "Delete", row: row))) }
+    #expect(asks("Letter from Ann · Delete") == "Click Button \"Delete\" in the row \"Letter from Ann · Delete\" in Safari")
+    #expect(asks("") == "Click Button \"Delete\" in Safari")
+}
