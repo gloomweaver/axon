@@ -155,7 +155,7 @@ private final class Rig {
 
 /// From camera pictures to points on the screen. A drawing says nothing about how exact it is with a person.
 @Test func gazeFollowsTheEyesOfADrawnFace() throws {
-    let screen = GazeDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982)), eyes = EyeReader(revision: 2)
+    let screen = GazeDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982)), eyes = EyeReader(revision: 2, useNeural: false)
     /// The middle of several frames, as in a calibration.
     func features(_ x: Double, _ y: Double) throws -> [Double] {
         let all = try [-3.0, -1.5, 0, 1.5, 3].map { try eyes.read(DrawnFace.frame(look: CGPoint(x: x * 2 - 1, y: 1 - y * 2), shift: $0)).get() }
@@ -168,4 +168,23 @@ private final class Rig {
         let p = try #require(model.predict(try features(x, y), in: screen.frame, checkRange: false)), at = screen.point(x, fromTop: y), middle = screen.point(0.5, fromTop: 0.5)
         #expect((p.x < middle.x) == (at.x < middle.x) && (p.y < middle.y) == (at.y < middle.y), "looked at \(at), found \(p)")
     }
+}
+
+@Test func gazeNetDecodesBinsAndRunsONNX() throws {
+    // Bin 45 of 90 (width 4 deg, offset -180) maps to 0 degrees (0 radians).
+    var center = [Float](repeating: -20, count: 90)
+    center[45] = 20
+    #expect(abs(GazeNet.decode(center)) < 1e-4)
+
+    // Bin 60 maps to +60 degrees (+pi/3 radians).
+    var right = [Float](repeating: -20, count: 90)
+    right[60] = 20
+    #expect(abs(GazeNet.decode(right) - (.pi / 3)) < 1e-4)
+
+    let file = Config.modelFile(ModelSpec.gazeModel)
+    guard FileManager.default.fileExists(atPath: file.path) else { return }
+    let net = try GazeNet(file: file)
+    let frame = DrawnFace.frame(look: CGPoint(x: 0.5, y: 0), shift: 0)
+    let est = try #require(net.estimate(frame, faceBox: CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)))
+    #expect(est.yaw.isFinite && est.pitch.isFinite && abs(est.yaw) <= .pi && abs(est.pitch) <= .pi)
 }

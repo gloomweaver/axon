@@ -20,13 +20,23 @@ cp ../engine/.build/release/axon "$app/Contents/Helpers/axon"
 res="$app/Contents/Resources"
 cp -R .build/release/axon-engine_AxonEngine.bundle "$res/"
 cp ../daemon/.build/release/axon-daemon ../engine/.build/release/axon-relay .build/release/axon-linux-view "$res/"
+if [ -z "${AXON_SIGN_ID:-}" ]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Axon Local"'; then
+    sign="Axon Local"
+  else
+    sign="-"
+  fi
+else
+  sign="$AXON_SIGN_ID"
+fi
 if [ -n "$voice" ]; then
   # -L follows the version symlink, -c shares disk blocks with the originals.
   cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
   mkdir "$res/models"
   cp ../models/axon.onnx "$res/models/" # Axon downloads the others when it first starts
   [ -f ../models/validation_set_features.npy ] && cp -c ../models/validation_set_features.npy "$res/models/" || true
-  codesign --force --sign - "$res/libonnxruntime.dylib"
+  [ -f ../models/mobileone_s0_gaze.onnx ] && cp -c ../models/mobileone_s0_gaze.onnx "$res/models/" || true
+  codesign --force --sign "$sign" "$res/libonnxruntime.dylib"
 fi
 .build/release/axon-app --icon "$res/Axon.icns"
 cp ../LICENSE ../THIRD_PARTY_NOTICES.md "$res/"
@@ -52,6 +62,6 @@ cat > "$app/Contents/Info.plist" <<P
 </dict>
 </dict></plist>
 P
-codesign --force --sign - "$res/axon-daemon" "$res/axon-relay" "$res/axon-linux-view" "$app/Contents/Helpers/axon"
-codesign --force --sign - "$app"
-echo "$app"
+codesign --force --sign "$sign" "$res/axon-daemon" "$res/axon-relay" "$res/axon-linux-view" "$app/Contents/Helpers/axon"
+codesign --force --sign "$sign" "$app"
+echo "$app (signed with: $sign)"

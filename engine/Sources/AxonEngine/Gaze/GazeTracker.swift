@@ -12,7 +12,8 @@ public struct Gaze: Equatable, Sendable {
 public final class GazeTracker: ObservableObject {
     /// A dot the person looks at during calibration.
     public struct Target: Equatable { public let display: GazeDisplay, point: CGPoint, number: Int, hint: String }
-    private struct Calibration: Codable { let camera: String, displays: [GazeDisplay], model: GazeModel, radius: Double }
+    private struct Calibration: Codable { let version: Int, camera: String, displays: [GazeDisplay], model: GazeModel, radius: Double }
+    private static let calibrationVersion = 2
 
     @Published public private(set) var on = false
     /// Nil when it is not clear where the person is looking.
@@ -28,6 +29,7 @@ public final class GazeTracker: ObservableObject {
     private var run = 0, lastFrame = 0.0, lastEyes = 0.0, watchdog: Task<Void, Never>?
     private var samples: [GazeSample] = [], frames: [[Double]] = [], shown = 0.0, failed = false
     private var jump: (display: UInt32, frames: Int)?
+    private var filterX = OneEuroFilter(), filterY = OneEuroFilter()
 
     static let settle = 0.65, framesPerTarget = 13
     private static let dots = [(0.5, 0.5), (0.14, 0.14), (0.86, 0.86), (0.86, 0.14), (0.14, 0.86), (0.5, 0.14), (0.86, 0.5), (0.5, 0.86), (0.14, 0.5)]
@@ -43,6 +45,7 @@ public final class GazeTracker: ObservableObject {
         guard yes else {
             source.stop(); watchdog?.cancel()
             target = nil; gaze = nil; jump = nil; calibration = nil; samples = []; frames = []
+            filterX.reset(); filterY.reset()
             return
         }
         let mine = run
@@ -91,7 +94,7 @@ public final class GazeTracker: ObservableObject {
     }
 
     private func restore() {
-        calibration = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) }.flatMap { $0.camera == camera && $0.displays == displays ? $0 : nil }
+        calibration = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) }.flatMap { $0.version == Self.calibrationVersion && $0.camera == camera && $0.displays == displays ? $0 : nil }
     }
     private func next() {
         let all = displays.flatMap { d in Self.dots.map { (d, d.point($0.0, fromTop: $0.1)) } }
@@ -109,7 +112,7 @@ public final class GazeTracker: ObservableObject {
             return next()
         }
         target = nil
-        let c = Calibration(camera: camera, displays: displays, model: model, radius: check.radius)
+        let c = Calibration(version: Self.calibrationVersion, camera: camera, displays: displays, model: model, radius: check.radius)
         calibration = c
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -132,6 +135,7 @@ public final class GazeTracker: ObservableObject {
             // A blink is no reason to hide the circle.
             guard now() - lastEyes > 0.55 else { return }
             gaze = nil; note = problem.rawValue
+            filterX.reset(); filterY.reset()
             if now() - lastEyes > 2 { frames = []; progress = 0 }
             return
         case .success(let f): features = f
@@ -141,18 +145,23 @@ public final class GazeTracker: ObservableObject {
         guard let calibration else { return }
         note = ""
         guard let p = calibration.model.predict(features, in: GazeModel.bounds(displays)), let display = displays.first(where: { $0.frame.contains(p) }) else {
-            gaze = nil; note = "Looking away from the screens."
+            gaze = nil; filterX.reset(); filterY.reset(); note = "Looking away from the screens."
             return
         }
         if let old = gaze, !display.frame.contains(old.point) {
             // One odd frame must not throw the circle onto another screen.
             jump = (display.id, jump?.display == display.id ? jump!.frames + 1 : 1)
-            if jump!.frames >= 3 { gaze = Gaze(point: p, radius: calibration.radius); jump = nil }
+            if jump!.frames >= 3 {
+                filterX.reset(); filterY.reset()
+                let t = now()
+                gaze = Gaze(point: CGPoint(x: filterX.filter(p.x, at: t), y: filterY.filter(p.y, at: t)), radius: calibration.radius)
+                jump = nil
+            }
             return
         }
         jump = nil
-        let old = gaze?.point ?? p
-        gaze = Gaze(point: CGPoint(x: old.x * 0.62 + p.x * 0.38, y: old.y * 0.62 + p.y * 0.38), radius: calibration.radius)
+        let t = now()
+        gaze = Gaze(point: CGPoint(x: filterX.filter(p.x, at: t), y: filterY.filter(p.y, at: t)), radius: calibration.radius)
     }
     private func collect(_ features: [Double], _ target: Target) {
         note = ""
@@ -164,4 +173,37 @@ public final class GazeTracker: ObservableObject {
         samples.append(GazeSample(features: middle, point: target.point, display: target.display))
         next()
     }
+}
+
+/// Adaptive low-pass filter (Casiez et al., CHI 2012): steady during fixation, fast during saccades.
+private struct OneEuroFilter {
+    private let minCutoff: Double, beta: Double, dCutoff: Double
+    private var x: Double?, dx = 0.0, lastTime: Double?
+
+    init(minCutoff: Double = 1.0, beta: Double = 0.007, dCutoff: Double = 1.0) {
+        self.minCutoff = minCutoff; self.beta = beta; self.dCutoff = dCutoff
+    }
+
+    mutating func reset() { x = nil; dx = 0; lastTime = nil }
+
+    mutating func filter(_ value: Double, at time: Double) -> Double {
+        guard let prevX = x, let prevT = lastTime else {
+            x = value; dx = 0; lastTime = time
+            return value
+        }
+        let dt = max(time - prevT, 1e-3)
+        let rate = 1.0 / dt
+        let ed = (value - prevX) * rate
+        dx = lowPass(ed, prev: dx, alpha: alpha(cutoff: dCutoff, dt: dt))
+        let cutoff = minCutoff + beta * abs(dx)
+        let filtered = lowPass(value, prev: prevX, alpha: alpha(cutoff: cutoff, dt: dt))
+        x = filtered; lastTime = time
+        return filtered
+    }
+
+    private func alpha(cutoff: Double, dt: Double) -> Double {
+        let tau = 1.0 / (2.0 * .pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+    }
+    private func lowPass(_ v: Double, prev: Double, alpha: Double) -> Double { alpha * v + (1.0 - alpha) * prev }
 }

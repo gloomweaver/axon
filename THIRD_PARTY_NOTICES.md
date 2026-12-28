@@ -10,6 +10,7 @@ Axon's own code is under the [MIT license](LICENSE). The parts below keep their 
 | [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) 1.2.0, © Argmax, Inc. | MIT | Contains parts of [swift-transformers](https://github.com/huggingface/swift-transformers), © Hugging Face, under Apache 2.0 |
 | [Whisper large-v3-turbo](https://github.com/openai/whisper) weights, © OpenAI, in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) format | MIT | |
 | [Silero VAD](https://github.com/snakers4/silero-vad), © Silero Team | MIT | |
+| [MobileGaze](https://github.com/yakhyo/gaze-estimation) `mobileone_s0_gaze.onnx`, © 2025 Yakhyokhuja Valikhujaev | MIT | Pre-trained 3D gaze estimation model (Gaze360) |
 | Eye tracking in `engine/Sources/AxonEngine/Gaze`, adapted from [GazeMirror](https://github.com/jscholler/GazeMirror), © 2026 Jerome Scholler, whose pupil finder adapts [GazeTracking](https://github.com/antoinelame/GazeTracking), © 2019 Antoine Lamé | MIT, [text below](#mit-license-of-gazemirror-and-gazetracking) | |
 | [openWakeWord](https://github.com/dscripka/openWakeWord) `melspectrogram.onnx` and `embedding_model.onnx`, © David Scripka | **CC BY-NC-SA 4.0** | Not for commercial use |
 | [openWakeWord features](https://huggingface.co/datasets/davidscripka/openwakeword_features) `validation_set_features.npy`, © David Scripka | **CC BY-NC-SA 4.0** | Used on your Mac to train your own wake phrase. Not for commercial use |

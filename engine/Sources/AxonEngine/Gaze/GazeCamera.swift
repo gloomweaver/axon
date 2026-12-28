@@ -52,7 +52,7 @@ final class GazeCamera: NSObject, GazeSource, AVCaptureVideoDataOutputSampleBuff
         session.startRunning()
         guard session.isRunning else { throw AxonError("The camera did not start.") }
         self.session = session; self.onFrame = onFrame
-        return camera.uniqueID
+        return eyes.isNeural ? "\(camera.uniqueID)+neural" : camera.uniqueID
     }
 
     func captureOutput(_: AVCaptureOutput, didOutput sample: CMSampleBuffer, from _: AVCaptureConnection) {

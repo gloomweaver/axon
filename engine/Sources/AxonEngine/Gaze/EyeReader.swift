@@ -15,10 +15,28 @@ public enum GazeProblem: String, Error, Sendable {
 final class EyeReader {
     /// Finds the face first, because on its own the landmarks request gives no pitch, and the yaw only in coarse steps.
     private let find = VNDetectFaceRectanglesRequest(), request = VNDetectFaceLandmarksRequest()
+    private let useNeural: Bool
+    private var net: GazeNet?, netTried = false
     /// Revision 3 measures the angles. Tests use revision 2, which also takes a drawing for a face.
-    init(revision: Int = VNDetectFaceRectanglesRequestRevision3) { find.revision = revision }
+    init(revision: Int = VNDetectFaceRectanglesRequestRevision3, useNeural: Bool = true) {
+        find.revision = revision
+        self.useNeural = useNeural
+    }
 
-    /// Pupil x and y within the eye, head yaw and pitch, and the position and size of the face.
+    var isNeural: Bool { loadNet() != nil }
+
+    private func loadNet() -> GazeNet? {
+        guard useNeural else { return nil }
+        if let net { return net }
+        guard !netTried else { return nil }
+        let file = Config.modelFile(ModelSpec.gazeModel)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        netTried = true
+        net = try? GazeNet(file: file)
+        return net
+    }
+
+    /// Gaze angles (from MobileGaze when available, otherwise roll-normalized pupil offset), head yaw and pitch, and face position/size.
     func read(_ frame: CVPixelBuffer) -> Result<[Double], GazeProblem> {
         let handler = VNImageRequestHandler(cvPixelBuffer: frame, orientation: .up)
         try? handler.perform([find])
@@ -27,20 +45,42 @@ final class EyeReader {
         guard faces.count == 1 else { return .failure(.several) }
         request.inputFaceObservations = [face]
         try? handler.perform([request])
-        guard let marks = request.results?.first?.landmarks, CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return .failure(.eyes) }
+        guard let marks = request.results?.first?.landmarks else { return .failure(.eyes) }
+        let box = face.boundingBox
+        let yaw = face.yaw?.doubleValue ?? 0, pitch = face.pitch?.doubleValue ?? 0
+
+        if let net = loadNet() {
+            // Still check eye openness so blinks do not corrupt calibration or tracking.
+            guard hasOpenEye(marks, box, frame), let g = net.estimate(frame, faceBox: box) else { return .failure(.eyes) }
+            return .success([g.yaw, g.pitch, yaw, pitch, box.midX, box.midY, box.width])
+        }
+
+        guard CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return .failure(.eyes) }
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
         guard let image = Brightness(frame) else { return .failure(.eyes) }
-        let box = face.boundingBox
-        let eyes = [(marks.leftEye, marks.leftPupil), (marks.rightEye, marks.rightPupil)].compactMap { eye($0, pupil: $1, box, image) }
+        let roll = face.roll?.doubleValue ?? 0
+        let eyes = [(marks.leftEye, marks.leftPupil), (marks.rightEye, marks.rightPupil)].compactMap { eye($0, pupil: $1, box, roll, image) }
         guard !eyes.isEmpty else { return .failure(.eyes) }
         let n = Double(eyes.count)
         return .success([
-            eyes.reduce(0) { $0 + $1.x } / n, eyes.reduce(0) { $0 + $1.y } / n, face.yaw?.doubleValue ?? 0, face.pitch?.doubleValue ?? 0, box.midX, box.midY, box.width,
+            eyes.reduce(0) { $0 + $1.x } / n, eyes.reduce(0) { $0 + $1.y } / n, yaw, pitch, box.midX, box.midY, box.width,
         ])
     }
 
-    /// Where the pupil is, measured from the middle of the eye in eye widths. Nil for a closed eye.
-    private func eye(_ outline: VNFaceLandmarkRegion2D?, pupil: VNFaceLandmarkRegion2D?, _ face: CGRect, _ image: Brightness) -> CGPoint? {
+    private func hasOpenEye(_ marks: VNFaceLandmarks2D, _ face: CGRect, _ frame: CVPixelBuffer) -> Bool {
+        let w = Double(CVPixelBufferGetWidth(frame)), h = Double(CVPixelBufferGetHeight(frame))
+        func open(_ outline: VNFaceLandmarkRegion2D?) -> Bool {
+            let pts = outline?.normalizedPoints.map { CGPoint(x: (face.minX + $0.x * face.width) * w, y: (1 - face.minY - $0.y * face.height) * h) } ?? []
+            guard let left = pts.min(by: { $0.x < $1.x }), let right = pts.max(by: { $0.x < $1.x }),
+                  let low = pts.map(\.y).min(), let high = pts.map(\.y).max() else { return false }
+            let width = hypot(right.x - left.x, right.y - left.y)
+            return width >= 10 && (high - low) / width > 0.14
+        }
+        return open(marks.leftEye) || open(marks.rightEye)
+    }
+
+    /// Where the pupil is, measured from the middle of the eye in eye widths and un-rotated by head roll. Nil for a closed eye.
+    private func eye(_ outline: VNFaceLandmarkRegion2D?, pupil: VNFaceLandmarkRegion2D?, _ face: CGRect, _ roll: Double, _ image: Brightness) -> CGPoint? {
         func pixel(_ p: CGPoint) -> CGPoint { CGPoint(x: (face.minX + p.x * face.width) * Double(image.width), y: (1 - face.minY - p.y * face.height) * Double(image.height)) }
         let points = outline?.normalizedPoints.map(pixel) ?? []
         guard let left = points.min(by: { $0.x < $1.x }), let right = points.max(by: { $0.x < $1.x }), let low = points.map(\.y).min(), let high = points.map(\.y).max() else { return nil }
@@ -50,7 +90,9 @@ final class EyeReader {
         let dark = image.pupil(near: seed, outline: points, eyeWidth: width)
         guard found != nil || dark != nil else { return nil }
         let at = dark.map { CGPoint(x: seed.x * 0.55 + $0.x * 0.45, y: seed.y * 0.55 + $0.y * 0.45) } ?? seed
-        return CGPoint(x: (at.x - (left.x + right.x) / 2) / width, y: (at.y - (left.y + right.y) / 2) / width)
+        let dx = (at.x - (left.x + right.x) / 2) / width, dy = (at.y - (low + high) / 2) / width
+        let c = cos(-roll), s = sin(-roll)
+        return CGPoint(x: dx * c - dy * s, y: dx * s + dy * c)
     }
 }
 
