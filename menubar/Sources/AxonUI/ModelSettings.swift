@@ -6,14 +6,19 @@ private final class OpenRouterKeyBox: ObservableObject {
     @Published var key = ""
     @Published var hasKey = OpenRouter.hasAPIKey
     @Published var status = ""
+    @Published var models: [String] = OpenRouter.presets
 
-    func refresh() { hasKey = OpenRouter.hasAPIKey }
+    func refresh() async {
+        hasKey = OpenRouter.hasAPIKey
+        if hasKey { models = await OpenRouter.fetchZDRModels() }
+    }
     func save() {
         do {
             try OpenRouter.saveAPIKey(key)
             key = ""
             hasKey = OpenRouter.hasAPIKey
             status = hasKey ? "Saved in Keychain." : "Removed."
+            if hasKey { Task { models = await OpenRouter.fetchZDRModels() } }
         } catch { status = error.localizedDescription }
     }
     func remove() {
@@ -46,7 +51,7 @@ struct ModelSettings: View {
         }
         .disabled(model.engine.busy || store.busy)
         .task {
-            openRouter.refresh()
+            await openRouter.refresh()
             await store.check()
         }
 
@@ -126,7 +131,7 @@ struct ModelSettings: View {
     /// The first entry follows Axon's own list, so a new version of Axon can bring a newer model.
     private func choice(_ title: String, _ p: Preference, _ use: ModelSpec.Use, now: String, allowCloud: Bool) -> some View {
         let own = p == .model ? Config.defaultModel : (!allowCloud && OpenRouter.isOpenRouter(Config.model) ? Config.defaultModel : Config.model)
-        let cloud = allowCloud && openRouter.hasKey ? OpenRouter.presets : []
+        let cloud = allowCloud && openRouter.hasKey ? openRouter.models : []
         let others = Set(store.choices(for: use) + cloud + [now]).subtracting([own]).sorted()
         return Picker(selection: Binding(get: { now == own ? "" : now }, set: { model.choose(p, $0.isEmpty ? nil : $0) })) {
             Text("\(own) (recommended)").tag("")

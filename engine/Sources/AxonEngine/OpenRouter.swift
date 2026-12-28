@@ -10,15 +10,36 @@ public struct OpenRouter: Brain {
     public static let keychainService = "dev.axon.openrouter"
     public static let keychainAccount = "api-key"
     public static let endpoint = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
+    public static let zdrEndpoint = URL(string: "https://openrouter.ai/api/v1/endpoints/zdr")!
 
-    /// Curated ZDR-compatible cloud models for thinking and coding.
+    /// Offline fallback list of ZDR-compatible cloud models; Settings fetches the live ZDR catalog from OpenRouter.
     public static let presets: [String] = [
         "openrouter/anthropic/claude-sonnet-4.5",
-        "openrouter/google/gemini-2.5-pro",
+        "openrouter/google/gemini-3-flash-preview",
         "openrouter/openai/gpt-4.1",
-        "openrouter/deepseek/deepseek-r1",
+        "openrouter/deepseek/deepseek-v3.2",
         "openrouter/qwen/qwen3-coder",
     ]
+
+    /// Fetches currently available, tool-capable Zero Data Retention models live from OpenRouter.
+    public static func fetchZDRModels() async -> [String] {
+        do {
+            let (data, resp) = try await session.data(from: zdrEndpoint)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try JSONSerialization.jsonObject(with: data) as? JSON,
+                  let items = root["data"] as? [JSON]
+            else { return presets }
+            let ids = Set(items.compactMap { item -> String? in
+                guard let id = item["model_id"] as? String, !id.isEmpty else { return nil }
+                if let status = item["status"] as? Int, status != 0 { return nil }
+                guard let params = item["supported_parameters"] as? [String], params.contains("tools") else { return nil }
+                return "\(prefix)\(id)"
+            })
+            return ids.isEmpty ? presets : ids.sorted()
+        } catch {
+            return presets
+        }
+    }
 
     public let model: String
     var think: Bool?
