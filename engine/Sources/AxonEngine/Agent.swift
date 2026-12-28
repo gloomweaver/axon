@@ -157,6 +157,7 @@ final class Agent {
                     // Asking again although nothing changed means the model lost track, so it gets everything.
                     message.diff = feed.changes(to: s, full: tooOld() || isTree && feed.known.map { !s.differs(from: $0) } ?? false)
                 }
+                message.secret = app.map { $0.bundleID.has(Gates.passwordApps) } ?? false
                 history.append(message)
                 if times > 3 { return "I stopped because \(c.name) kept giving the same result." }
             }
@@ -208,6 +209,9 @@ final class Agent {
     private static let window = 40
     /// The last full screen must not slide out of the prompt while changes still refer to it.
     private func tooOld() -> Bool { history.lastIndex { $0.tree != nil && $0.diff == nil }.map { history.count - $0 > Self.window - 10 } ?? true }
+
+    /// Something from a password manager is still in the conversation.
+    var `private`: Bool { history.suffix(Self.window).contains(where: \.secret) }
 
     /// Messages before the newest full screen lose theirs. Later ones only add to it, so the start of the prompt
     /// stays the same from step to step and the runtime can reuse its work.

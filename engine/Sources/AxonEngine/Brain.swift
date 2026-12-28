@@ -7,6 +7,8 @@ public struct Message {
     public var tree: String?
     /// What changed since the last screen in the conversation. Nil when the model needs the full one.
     public var diff: String?
+    /// What a password manager showed.
+    var secret = false
     public init(role: String, content: String, calls: [ToolCall] = [], toolName: String? = nil, tree: String? = nil) {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }

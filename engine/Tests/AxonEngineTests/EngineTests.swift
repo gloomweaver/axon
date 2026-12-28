@@ -23,7 +23,7 @@ final class FakeTarget: ToolClient {
     var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = "", late = "", buttons = ["Send", "Bold"], player: String?, moving = false
     /// The screen after each number of actions. The last one stays.
     var screens = ["#1 Button \"Send\""], done = 0, window = 1
-    let app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
+    var app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
     func listTools() async throws -> [Tool] {
         ["get_ui_tree", "click", "type", "hotkey", "run_shell", "screenshot", "frontmost_app", "type_focused", "open_app", "sound"].map {
             Tool(name: $0, description: "", schema: $0 == "run_shell" ? ["required": ["cmd"]] : $0 == "open_app" ? ["required": ["name"]] : [:])
@@ -66,7 +66,7 @@ struct EngineTests {
     final class Rig { let target = FakeTarget(), vm = FakeSandbox(); var opened: [Mode] = []; let brain: Script; var engine: Engine!; init(_ b: Script) { brain = b } }
     func rig(_ steps: [Step], _ mode: Mode = .hostCurrent) -> Rig {
         let r = Rig(Script(steps))
-        r.engine = Engine(mode: mode, sandbox: r.vm, linux: r.vm, brain: r.brain) { [unowned r] m, _ in
+        r.engine = Engine(mode: mode, sandbox: r.vm, linux: r.vm, brain: r.brain, settings: .temporary(), speaker: SilentSpeaker()) { [unowned r] m, _ in
             r.opened.append(m); return r.target
         }
         return r
