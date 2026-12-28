@@ -522,9 +522,6 @@ public final class Accessibility {
         for p in points where !(p.x >= 0 && p.y >= 0 && p.x < f.width && p.y < f.height) {
             throw ToolError("(\(Int(p.x)), \(Int(p.y))) is outside the window, which is \(Int(f.width)) x \(Int(f.height)).")
         }
-<<<<<<< HEAD
-        try Input.click(at: p, count: count, right: right)
-=======
         let path = points.map { CGPoint(x: f.minX + $0.x, y: f.minY + $0.y) }
         var hits: [[String: Any]] = []
         // A notification goes away after some seconds, and must not end a long program.
@@ -545,7 +542,6 @@ public final class Accessibility {
             throw ToolError("This drag moved the window or changed its size, so that was undone. Do not drag from the edges or the bar of the window.")
         }
         return ["time": posted]
->>>>>>> 096884e (feat: let programs watch a window, read its pixels and use the mouse in it)
     }
 
     public func moveWindow(pid: pid_t, from: CGRect, to: CGPoint) throws -> String {

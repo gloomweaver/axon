@@ -287,7 +287,7 @@ public final class Recorder {
             return press()
         }
         let focus = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute)
-        let live = focus.map(LiveElement.init), a = live?.attributes() ?? UIAttributes()
+        let live = focus.map { LiveElement($0) }, a = live?.attributes() ?? UIAttributes()
         let isText = TreePruner.textInputs.contains(a.role) || (focus.map { LiveElement.isSettable($0, kAXSelectedTextAttribute) } ?? false)
         let isSecret = a.subrole == kAXSecureTextFieldSubrole || IsSecureEventInputEnabled() || isText && TreePruner.label(live!, a).range(of: Self.secretLabel, options: .regularExpression) != nil
         let leaves = name == "escape" || a.role != kAXTextAreaRole && (name == "return" || name == "tab")
