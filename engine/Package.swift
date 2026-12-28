@@ -13,6 +13,8 @@ let package = Package(
             name: "AxonEngine", dependencies: ["COrt", .product(name: "AxonDaemonCore", package: "daemon")],
             resources: [.copy("Resources/languages"), .embedInCode("Resources/distill.js")], swiftSettings: v5),
         .executableTarget(name: "axon", dependencies: ["AxonEngine"], swiftSettings: v5),
+        // Runs in the macOS guest of a profile and leads a virtual socket to its SSH server.
+        .executableTarget(name: "axon-relay", swiftSettings: v5),
         // Makes training data for the wake word. Only wakeword/train.py uses its output.
         .executableTarget(name: "axon-features", dependencies: ["AxonEngine"], swiftSettings: v5),
         // Stands in for the microphone in a guest, for the test that plays a video there.

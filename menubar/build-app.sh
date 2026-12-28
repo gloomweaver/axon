@@ -9,7 +9,7 @@ if [ "${1:-}" = "--no-voice" ]; then voice=; fi
 if [ -n "$voice" ] && ! { [ -f "$root/models/ggml-large-v3-turbo-q5_0.bin" ] && [ -f "$root/models/validation_set_features.npy" ] && [ -d "$root/vendor" ]; }; then echo "Run ./setup.sh first, or build with --no-voice."; exit 1; fi
 # Separate packages, separate build folders: they build side by side.
 swift build -c release --package-path ../daemon & daemon=$!
-swift build -c release --package-path ../engine --product axon & engine=$!
+swift build -c release --package-path ../engine & engine=$!
 swift build -c release
 wait $daemon; wait $engine
 app=dist/Axon.app
@@ -19,7 +19,7 @@ cp .build/release/axon-app "$app/Contents/MacOS/Axon"
 cp ../engine/.build/release/axon "$app/Contents/Helpers/axon"
 res="$app/Contents/Resources"
 cp -R .build/release/axon-engine_AxonEngine.bundle "$res/"
-cp ../daemon/.build/release/axon-daemon "$res/"
+cp ../daemon/.build/release/axon-daemon ../engine/.build/release/axon-relay .build/release/axon-linux-view "$res/"
 if [ -n "$voice" ]; then
   # -L follows the version symlink, -c shares disk blocks with the originals.
   cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
@@ -51,6 +51,6 @@ cat > "$app/Contents/Info.plist" <<P
 </dict>
 </dict></plist>
 P
-codesign --force --sign - "$res/axon-daemon" "$app/Contents/Helpers/axon"
+codesign --force --sign - "$res/axon-daemon" "$res/axon-relay" "$res/axon-linux-view" "$app/Contents/Helpers/axon"
 codesign --force --sign - "$app"
 echo "$app"
