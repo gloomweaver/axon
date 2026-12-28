@@ -254,5 +254,48 @@
     "the", "a", "an", "and", "or", "but", "if", "of", "to", "in", "on", "at", "by", "for", "from", "with", "as", "is", "are", "was", "be", "been", "it", "its", "this", "that", "these", "those", "i", "me", "my", "mine", "we", "you", "your", "he", "she", "they", "them",
     "do", "does", "did", "done", "not", "no", "yes", "please", "can", "could", "would", "should", "will", "just", "also", "then", "than", "so", "what", "which", "who", "when", "where", "how", "why", "there", "here", "have", "has", "had",
     "want", "need", "use", "using", "always", "never", "let", "get", "into", "up", "out", "about", "mean", "meant", "say", "said", "remember", "axon"
-  ]
+  ],
+  "memory_talk_wake": ["axon"],
+  "memory_talk_forget": [
+    "forget that", "forget it", "forget this",
+    "undo that memory", "undo this memory", "undo the memory", "undo the last memory",
+    "delete that memory", "delete this memory", "delete the memory", "delete the last memory",
+    "remove that memory", "remove this memory", "remove the memory", "remove the last memory"
+  ],
+  "memory_talk_complaint": [
+    "no", "nope", "wrong", "not that",
+    "that's not", "that’s not", "that is not", "that was not",
+    "this's not", "this’s not", "this is not", "this was not",
+    "it's not", "it’s not", "it is not", "it was not",
+    "that's wrong", "that’s wrong", "that is wrong", "that was wrong",
+    "this's wrong", "this’s wrong", "this is wrong", "this was wrong",
+    "it's wrong", "it’s wrong", "it is wrong", "it was wrong"
+  ],
+  "memory_talk_filler": [
+    "no", "nope", "wrong", "not that", "but",
+    "that's not what i asked for", "that’s not what i asked for", "that is not what i asked for", "that was not what i asked for",
+    "that's not what i asked", "that’s not what i asked", "that is not what i asked", "that was not what i asked",
+    "that's not what i wanted", "that’s not what i wanted", "that is not what i wanted", "that was not what i wanted",
+    "that's not what i meant", "that’s not what i meant", "that is not what i meant", "that was not what i meant",
+    "that's not what i said", "that’s not what i said", "that is not what i said", "that was not what i said",
+    "not what i asked for", "not what i asked", "not what i wanted", "not what i meant", "not what i said",
+    "what i asked for", "what i asked", "what i wanted", "what i meant", "what i said",
+    "that's not it", "that’s not it", "that is not it", "that was not it",
+    "that's not right", "that’s not right", "that is not right", "that was not right",
+    "that's not that", "that’s not that", "that is not that", "that was not that",
+    "that's not correct", "that’s not correct", "that is not correct", "that was not correct",
+    "that's wrong", "that’s wrong", "that is wrong", "that was wrong",
+    "this is not it", "it's not it", "it’s not it", "it is not it",
+    "i mean", "i meant", "i wanted"
+  ],
+  "memory_talk_saving_lead": ["and", "also", "please", "then", "so"],
+  "memory_talk_saving_verbs": ["create", "make", "save", "add", "store", "put"],
+  "memory_talk_saving_mid": ["a", "this", "that", "it", "as", "to", "in", "into", "your", "my", "new"],
+  "memory_talk_saving_noun": ["memory", "memories"],
+  "memory_talk_saving_direct": ["remember that", "remember this", "remember it"],
+  "memory_talk_saving_tail": ["and stuff", "for that", "for this", "for it", "for next time", "for later", "for the future", "of that", "of this", "of it", "about that", "about this", "about it"],
+  "memory_talk_remember_not": ["remember to"],
+  "memory_talk_remember_verbs": ["remember", "memorize", "memorise", "keep in mind"],
+  "memory_talk_remember_that": ["that"],
+  "memory_talk_empty_what": ["that", "this", "it"]
 }

@@ -1,7 +1,7 @@
 import Foundation
 
-/// What a person says about memories, in English or Russian. It is read only from their own words, before any model sees them, and the
-/// model has no tool for it. So no text on a page can make Axon remember or forget something.
+/// What a person says about memories. Phrase lists are loaded from `languages/<lang>.json`. It is read only from their own words,
+/// before any model sees them, and the model has no tool for it. So no text on a page can make Axon remember or forget something.
 enum MemoryTalk: Equatable {
     /// "Remember that my brother is called Alex."
     case remember(String)
@@ -10,34 +10,60 @@ enum MemoryTalk: Equatable {
     /// "Forget that."
     case forget
 
-    /// The end of a correction, such as "also create a memory and stuff".
-    private static let saving =
-        #"(?i)[\s,.;]*(?:\b(?:and|also|please|then|so|и|также|тоже|еще|пожалуйста)[\s,]+)*\b(?:(?:create|make|save|add|store|put)\s+(?:(?:a|this|that|it|as|to|in|into|your|my|new)\s+)*memor(?:y|ies)|remember\s+(?:that|this|it)|(?:создай|сделай|сохрани|добавь|запиши)\s+(?:(?:это|себе|в|новое)\s+)*(?:память|воспоминание)|запомни(?:\s+это)?)(?:\s+(?:and stuff|(?:for|of|about)\s+(?:that|this|it|next time|later|the future)|на будущее))*[\s,.;!:]*$"#
-    private static let complaint =
-        #"(?i)^[\s,.!]*(?:no|nope|wrong|not that|(?:that|this|it)(?:'s|’s| is| was)\s+(?:not|wrong)|нет|неправильно|неверно|не то|не это|это не|я не)\b"#
-    /// What comes before the words that say what was meant.
-    private static let filler =
-        #"(?i)^[\s,.!;:-]*(?:(?:no|nope|wrong|not that|нет|неправильно|неверно|but|а|и)\b|(?:(?:that|this|it)(?:'s|’s| is| was)\s+)?(?:not\s+)?what\s+i\s+(?:asked|wanted|meant|said)(?:\s+for)?\b|(?:that|this|it)(?:'s|’s| is| was)\s+(?:not\s+(?:it|right|that|correct)|wrong)\b|(?:это\s+)?не\s+(?:то|это)(?:[\s,]+(?:что|о чем)\s+я\s+(?:просила?|хотела?|говорила?|имела?\s+в\s?виду))?\b|я\s+не\s+(?:это|то|об этом)\s+(?:просила?|хотела?|имела?\s+в\s?виду)\b|i\s+(?:mean|meant|wanted)\b|я\s+(?:имела?\s+в\s?виду|хотела?)\b)"#
+    private struct Patterns {
+        let wake, forget, saving, complaint, filler, rememberNot, rememberDirect, rememberCreate, emptyWhat: String
+    }
+    private static let patterns: Patterns = {
+        func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+            Array(Set(LanguageConfig.all.flatMap { $0[keyPath: key] }))
+                .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+                .map { NSRegularExpression.escapedPattern(for: $0) }
+                .joined(separator: "|")
+        }
+        let polite = alt(\.polite), wake = alt(\.memory_talk_wake), forget = alt(\.memory_talk_forget)
+        let complaint = alt(\.memory_talk_complaint), filler = alt(\.memory_talk_filler)
+        let lead = alt(\.memory_talk_saving_lead), verbs = alt(\.memory_talk_saving_verbs), mid = alt(\.memory_talk_saving_mid)
+        let noun = alt(\.memory_talk_saving_noun), direct = alt(\.memory_talk_saving_direct), tail = alt(\.memory_talk_saving_tail)
+        let remNot = alt(\.memory_talk_remember_not), remVerbs = alt(\.memory_talk_remember_verbs), remThat = alt(\.memory_talk_remember_that)
+        let emptyWhat = alt(\.memory_talk_empty_what)
+        let optPolite = polite.isEmpty ? "" : #"(?:(?:"# + polite + #"),?\s+)?"#
+        let leadPart = lead.isEmpty ? "" : #"(?:\b(?:"# + lead + #")[\s,]+)*"#
+        let tailPart = tail.isEmpty ? "" : #"(?:\s+(?:"# + tail + #"))*"#
+        let midPart = mid.isEmpty ? "" : #"(?:(?:"# + mid + #")\s+)*"#
+        var saveCore: [String] = []
+        if !verbs.isEmpty, !noun.isEmpty { saveCore.append(#"(?:"# + verbs + #")\s+"# + midPart + #"(?:"# + noun + #")"#) }
+        if !direct.isEmpty { saveCore.append(direct) }
+        let saving = saveCore.isEmpty ? "(?!)" : #"(?i)[\s,.;]*"# + leadPart + #"\b(?:"# + saveCore.joined(separator: "|") + #")"# + tailPart + #"[\s,.;!:]*$"#
+        let thatOpt = remThat.isEmpty ? #"(?:\s*[:,])?"# : #"(?:\s*,?\s*(?:"# + remThat + #")\b|\s*[:,])?"#
+        let thatSep = remThat.isEmpty ? #"\s*[:,]\s*"# : #"(?:\s*[:,]\s*(?:(?:"# + remThat + #")\s+)?|\s+(?:"# + remThat + #")\s+)"#
+        return Patterns(
+            wake: wake.isEmpty ? "(?!)" : #"(?i)^(?:"# + wake + #")[\s,.!:]+"#,
+            forget: forget.isEmpty ? "(?!)" : #"(?i)^"# + optPolite + #"(?:"# + forget + #")[\s.!]*$"#,
+            saving: saving,
+            complaint: complaint.isEmpty ? "(?!)" : #"(?i)^[\s,.!]*(?:"# + complaint + #")\b"#,
+            filler: filler.isEmpty ? "(?!)" : #"(?i)^[\s,.!;:-]*(?:"# + filler + #")\b"#,
+            rememberNot: remNot.isEmpty ? "(?!)" : #"(?i)^"# + optPolite + #"(?:"# + remNot + #")\b"#,
+            rememberDirect: remVerbs.isEmpty ? "(?!)" : #"(?is)^"# + optPolite + #"(?:"# + remVerbs + #")"# + thatOpt + #"\s+(.+)$"#,
+            rememberCreate: verbs.isEmpty || noun.isEmpty ? "(?!)" : #"(?is)^"# + optPolite + #"(?:"# + verbs + #")\s+"# + midPart + #"(?:"# + noun + #")"# + thatSep + #"(.+)$"#,
+            emptyWhat: emptyWhat.isEmpty ? "(?!)" : #"(?i)^(?:"# + emptyWhat + #")[.!]*$"#
+        )
+    }()
 
     /// `afterRequest` is whether there is a request that a correction can be about.
     static func parse(_ text: String, afterRequest: Bool) -> MemoryTalk? {
-        let t = text.trimmed.replacing(#"(?i)^(?:axon|аксон)[\s,.!:]+"#, with: "")
-        if t.has(#"(?i)^(?:please )?(?:forget (?:that|it|this)|(?:undo|delete|remove) (?:that|this|the|the last) memory|забудь(?: это)?|(?:удали|отмени) (?:это |последнее )?воспоминание)[\s.!]*$"#) {
-            return .forget
-        }
-        if afterRequest, t.has(complaint) {
-            let remember = t.has(saving)
-            var rest = t.replacing(saving, with: "")
-            while let r = rest.range(of: filler, options: .regularExpression), !r.isEmpty { rest.removeSubrange(r) }
+        let p = patterns
+        let t = text.trimmed.replacing(p.wake, with: "")
+        if t.has(p.forget) { return .forget }
+        if afterRequest, t.has(p.complaint) {
+            let remember = t.has(p.saving)
+            var rest = t.replacing(p.saving, with: "")
+            while let r = rest.range(of: p.filler, options: .regularExpression), !r.isEmpty { rest.removeSubrange(r) }
             return .correct(rest.trimmingCharacters(in: CharacterSet(charactersIn: " \n\t,.;:-!")), remember: remember)
         }
         // "Remember to buy milk" is for a list of tasks, and a question is not an order.
-        if t.hasSuffix("?") || t.has(#"(?i)^(?:please )?remember to\b"#) { return nil }
-        for p in [
-            #"(?is)^(?:please |пожалуйста,? )?(?:remember|memori[sz]e|keep in mind|запомни)(?:\s*,?\s*(?:that|что)\b|\s*[:,])?\s+(.+)$"#,
-            #"(?is)^(?:please |пожалуйста,? )?(?:create|make|add|save|создай|добавь|сохрани)\s+(?:(?:a|new|this|to|in|your|новое|в|это)\s+)*(?:memory|память|воспоминание)(?:\s*[:,]\s*(?:что\s+)?|\s+that\s+|\s+что\s+)(.+)$"#,
-        ] {
-            if let what = t.match(p)?[1]?.trimmed, !what.has(#"(?i)^(?:that|this|it|это)[.!]*$"#) { return .remember(what) }
+        if t.hasSuffix("?") || t.has(p.rememberNot) { return nil }
+        for pat in [p.rememberDirect, p.rememberCreate] {
+            if let what = t.match(pat)?[1]?.trimmed, !what.has(p.emptyWhat) { return .remember(what) }
         }
         return nil
     }
