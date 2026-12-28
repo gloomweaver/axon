@@ -13,6 +13,8 @@ public struct Message {
     var note: String?
     /// Memories that fit the request. They leave the conversation when the request ends.
     var notes: String?
+    /// Base64 pictures the model sees with the text.
+    public var images: [String] = []
     public init(role: String, content: String, calls: [ToolCall] = [], toolName: String? = nil, tree: String? = nil) {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }
@@ -26,7 +28,10 @@ public protocol Brain {
     func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message
     /// Describes a base64 image.
     func look(_ image: String, _ question: String) async throws -> String
+    /// The same model for a question with a one-line answer.
+    func brief() -> Brain
 }
+extension Brain { public func brief() -> Brain { self } }
 
 extension Brain {
     public func chat(_ messages: [Message], tools: [Tool], onThought _: @escaping @MainActor (String) -> Void) async throws -> Message { try await chat(messages, tools: tools) }
@@ -46,6 +51,7 @@ public struct ChosenBrain: Brain {
         try await makeBrain().chat(messages, tools: tools, onThought: onThought)
     }
     public func look(_ image: String, _ question: String) async throws -> String { try await makeBrain().look(image, question) }
+    public func brief() -> Brain { makeBrain().brief() }
 }
 private struct Missing: Brain {
     let reason: String
@@ -53,16 +59,31 @@ private struct Missing: Brain {
     func look(_ image: String, _ question: String) async throws -> String { throw AxonError(reason) }
 }
 
+/// The model that writes programs. They are longer than a step, and need room for pictures.
+public func makeCoder(_ model: String = Config.codeModel) -> Brain {
+    var o = Ollama(model: model)
+    o.think = Config.codeThink; o.context = 65_536; o.limit = o.think == true ? 30_000 : 6000
+    // Without thinking a model tends to go on after its program with the next one. It should see what the first one did instead.
+    // With thinking the model's own settings stay, because others make it think in circles.
+    o.options = o.think == true ? ["temperature": NSNull()] : ["temperature": 0.6, "stop": ["\n```\n"]]
+    return o
+}
+
 public struct Ollama: Brain {
     var url = Config.ollama
-    var fixedModel: String?, think: Bool?
+    var fixedModel: String?, think: Bool?, context = 16_384, limit = 4096, options: JSON = [:]
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
+        c.timeoutIntervalForRequest = 1200; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
     private static var options: JSON { ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] }
     public init(model: String? = nil) { self.fixedModel = model }
+    public func brief() -> Brain {
+        var o = self
+        o.think = false; o.limit = 200; o.options = [:]
+        return o
+    }
 
     /// The message (with streamed content/thinking/tool_calls merged), and the final reply chunk around it.
     private func post(_ body: JSON, onThought: (@MainActor (String) -> Void)? = nil) async throws -> (JSON, JSON) {
@@ -108,13 +129,15 @@ public struct Ollama: Brain {
         var j: JSON = ["role": m.role, "content": m.content]
         if !m.calls.isEmpty { j["tool_calls"] = m.calls.map { ["function": ["name": $0.name, "arguments": $0.args] as JSON] } }
         if let t = m.toolName { j["tool_name"] = t }
+        if !m.images.isEmpty { j["images"] = m.images }
         return j
     }
     public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await chat(messages, tools: tools) { _ in } }
     public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
         let name = ModelRecord.load().model(fixedModel ?? Config.model, for: .thinking), asked = Date()
+        let opts: JSON = ["temperature": 0, "num_ctx": context, "num_predict": limit].merging(options) { $1 }.filter { !($0.value is NSNull) }
         let request: JSON = [
-            "model": name, "messages": messages.map(Self.encode), "think": think ?? Config.think, "options": Self.options,
+            "model": name, "messages": messages.map(Self.encode), "think": think ?? Config.think, "options": opts,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
         ]
         let (m, j) = try await post(request, onThought: onThought)

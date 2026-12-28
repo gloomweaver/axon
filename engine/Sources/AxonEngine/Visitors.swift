@@ -49,7 +49,7 @@ final class Visitors {
         visits = visits.filter { Date().timeIntervalSince($0.value.last) < 86_400 || $0.value === holder }
         // The name comes from the client, so it must not be able to write a question of its own.
         let name = client.filter { $0.isASCII && ($0.isLetter || $0.isNumber || " -_.".contains($0)) }.prefix(30).trimmingCharacters(in: .whitespaces)
-        let v = visits[id] ?? Visit(id: id, name: name.isEmpty ? "a coding agent" : name, start: start, agent: Agent(host: engine, brain: NoModel()))
+        let v = visits[id] ?? Visit(id: id, name: name.isEmpty ? "a coding agent" : name, start: start, agent: Agent(host: engine, brain: NoModel(), coder: NoModel(), programs: ProgramStore()))
         visits[id] = v
         if holder !== v {
             if holder == nil { home = engine.mode }

@@ -86,6 +86,8 @@ public enum Gates {
         return one.count > 200 ? "\"\(one.prefix(200))…\" (\(one.count) characters)" : "\"\(one)\""
     }
 
+    static func isSensitive(_ app: AppRef) -> Bool { app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) }
+
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {
         if a.tool == "set_target" {
@@ -99,13 +101,14 @@ public enum Gates {
         case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "list_apps", "find_online", "full_screen", "sound", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files", "speak", "change_setting": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
         case "click", "type", "hotkey": break
+        case "run_program": return "Let a program that Axon writes click, drag and type in \(a.app?.name ?? "the frontmost app"): \(a.args["goal"] ?? "")"
         default: return "Use \(a.tool)"
         }
         guard let app = a.app else { return "Use \(a.tool) without knowing which app it lands in" }
         let keys = "\(a.args["keys"] ?? "")"
         let what = a.tool == "hotkey" ? "Press \(keys)" : a.tool == "type" ? "Type" : "Click"
         let place = a.element.map { "\($0.role) \"\($0.label)\" in \(app.name)" } ?? app.name
-        if app.bundleID.has(sensitiveBundles) || app.name.has(sensitiveNames) {
+        if isSensitive(app) {
             return "\(what)\(a.tool == "type" && a.element?.role != "SecureTextField" ? " \(shown("\(a.args["text"] ?? "")"))" : ""): \(place)"
         }
         if a.tool == "click", let e = a.element, e.label.isEmpty || e.label.has(riskyLabel) { return "\(what) \(place)" }

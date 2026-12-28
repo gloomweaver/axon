@@ -42,6 +42,11 @@ public enum Config {
     /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
     public static var think: Bool { (Preference.think.value ?? "0") == "1" }
     public static var visionModel: String { Preference.visionModel.value ?? model }
+    /// Writes the programs for tasks where single steps are too slow.
+    public static var codeModel: String { env("AXON_CODE_MODEL", model) }
+    public static let codeThink = env("AXON_CODE_THINK", "0") == "1"
+    /// A saved program is deleted when it was not used for this long.
+    public static let programDays = Double(env("AXON_PROGRAM_DAYS", "7")) ?? 7
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// Who turns speech into text. The app started from Finder has no environment, so `defaults write dev.axon.app Speech apple` works too.
     public static let speech = SpeechChoice(rawValue: env("AXON_SPEECH", CFPreferencesCopyAppValue("Speech" as CFString, "dev.axon.app" as CFString) as? String ?? "")) ?? .whisper
