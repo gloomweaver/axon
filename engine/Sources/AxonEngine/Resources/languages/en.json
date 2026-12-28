@@ -190,5 +190,6 @@
   "sandbox_put_verbs": ["put", "copy", "move", "save", "send", "drop", "place", "add", "upload", "transfer", "store", "share", "zip"],
   "sandbox_put_prep": ["in", "into", "to", "inside"],
   "sandbox_put_dest": ["sandbox", "vm", "virtual machine", "shared folder", "linux sandbox", "linux vm", "linux virtual machine"],
-  "sandbox_put_phrases": []
+  "sandbox_put_phrases": [],
+  "wake_greetings": ["hey", "ok", "okay", "hi"]
 }

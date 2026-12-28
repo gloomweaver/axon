@@ -165,5 +165,6 @@
   "sandbox_put_verbs": [],
   "sandbox_put_prep": [],
   "sandbox_put_dest": [],
-  "sandbox_put_phrases": ["в общую папку", "в песочницу", "в виртуалку"]
+  "sandbox_put_phrases": ["в общую папку", "в песочницу", "в виртуалку"],
+  "wake_greetings": ["эй", "окей"]
 }

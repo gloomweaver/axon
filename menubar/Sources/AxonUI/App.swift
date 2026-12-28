@@ -34,6 +34,7 @@ public final class Model: ObservableObject {
     var onPeek: (Bool) -> Void = { _ in }
     private var control: ControlServer?
     private let linuxWindows = LinuxWindows()
+    let wakePhrase = WakePhraseWindow()
 
     /// False when a coding agent opened Axon, which must not ask for the microphone.
     public let voice: Bool
@@ -183,6 +184,7 @@ public struct MenuView: View {
             }
         }
         Button("Play a demo of the overlay") { model.playDemo() }.disabled(model.engine.busy)
+        Button("Change the wake phrase…") { model.wakePhrase.open(model.engine) }
         GazeMenu(gaze: model.gaze)
         Divider()
         Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
