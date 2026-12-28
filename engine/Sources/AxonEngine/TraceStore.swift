@@ -217,8 +217,11 @@ final class Database {
         func number(_ i: Int32) -> Double? { sqlite3_column_type(s, i) == SQLITE_NULL ? nil : sqlite3_column_double(s, i) }
     }
     private var db: OpaquePointer?
+    /// What is in it, for messages to the person.
+    private let name: String
 
-    init(_ file: URL) throws {
+    init(_ file: URL, _ name: String = "The recorded requests") throws {
+        self.name = name
         try check(sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil))
         sqlite3_busy_timeout(db, 3000)
         for p in ["secure_delete = ON", "foreign_keys = ON", "journal_mode = DELETE", "temp_store = MEMORY"] { try run("PRAGMA \(p)") }
@@ -226,7 +229,7 @@ final class Database {
     deinit { sqlite3_close(db) }
 
     private func check(_ code: Int32) throws {
-        guard code == SQLITE_OK || code == SQLITE_ROW || code == SQLITE_DONE else { throw Failure(code: code, errorDescription: "The recorded requests: \(String(cString: sqlite3_errmsg(db))).") }
+        guard code == SQLITE_OK || code == SQLITE_ROW || code == SQLITE_DONE else { throw Failure(code: code, errorDescription: "\(name): \(String(cString: sqlite3_errmsg(db))).") }
     }
     func run(_ sql: String, _ values: Any?..., row: (Row) throws -> Void = { _ in }) throws {
         var s: OpaquePointer?

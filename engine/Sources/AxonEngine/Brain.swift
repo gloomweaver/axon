@@ -11,6 +11,8 @@ public struct Message {
     var secret = false
     /// What the person was pointing at. Sent after the content, during this request only.
     var note: String?
+    /// Memories that fit the request. They leave the conversation when the request ends.
+    var notes: String?
     public init(role: String, content: String, calls: [ToolCall] = [], toolName: String? = nil, tree: String? = nil) {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }

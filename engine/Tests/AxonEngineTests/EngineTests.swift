@@ -20,7 +20,7 @@ final class Script: Brain {
     func look(_: String, _: String) async throws -> String { "a blue canvas" }
 }
 final class FakeTarget: ToolClient {
-    var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = "", late = "", buttons = ["Send", "Bold"], player: String?, moving = false, asksAfter = Int.max
+    var calls: [String] = [], closed = false, empty = false, silent = false, counts = false, shows = "", late = "", buttons = ["Send", "Bold"], player: String?, moving = false, asksAfter = Int.max, page: String?
     /// The screen after each number of actions. The last one stays.
     var screens = ["#1 Button \"Send\""], done = 0, window = 1
     var app: JSON = ["name": "Notes", "bundle_id": "com.apple.Notes"]
@@ -40,7 +40,9 @@ final class FakeTarget: ToolClient {
             let extra = args["app_name"] != nil ? late : ""
             return ToolOutput(
                 screens[min(done, screens.count - 1)] + (counts ? " \(done)" : "") + shows + extra,
-                structured: ["window": window, "app": app, "elements": buttons.enumerated().map { ["id": $0 + 1, "role": "Button", "label": $1] as JSON }, "empty": empty])
+                structured: ["window": window, "app": app, "elements": buttons.enumerated().map { ["id": $0 + 1, "role": "Button", "label": $1] as JSON }, "empty": empty].merging(
+                    page.map { ["page_url": $0] } ?? [:]
+                ) { a, _ in a })
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
         case "open_app":

@@ -223,6 +223,9 @@ struct LanguageConfig: Decodable {
     var wake_greetings: [String] = []
     var app_fix_verbs: [String] = []
     var secret_labels: [String] = [], secret_connectors: [String] = []
+    var memory_trigger_wraps: [[String]] = []
+    var words_meanings: [String: [String]] = [:]
+    var words_more: [String] = [], words_empty: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

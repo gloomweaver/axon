@@ -396,6 +396,8 @@ public final class Accessibility {
             "truncated": win.truncated, "elapsed_ms": (ms * 10).rounded() / 10,
         ]
         structured["window"] = windowID
+        // For Axon itself. It is not in the text that the model reads.
+        if let p = win.page as? LiveElement, let u = LiveElement.copy(p.element, kAXURLAttribute) as? URL { structured["page_url"] = u.absoluteString }
         return (lines.joined(separator: "\n"), structured)
     }
 

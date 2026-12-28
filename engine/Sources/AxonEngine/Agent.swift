@@ -22,6 +22,9 @@ protocol AgentHost: AnyObject {
     func think(_ more: String)
     /// Waits while the person is speaking to Axon.
     func yield() async throws
+    /// Memories that fit a request, for a certain place, without the ones that were already given.
+    func recall(_ task: String, at place: Memory.Place?, except given: [Memory]) async -> [Memory]
+    var remembers: Bool { get }
 }
 
 @MainActor
@@ -29,6 +32,12 @@ final class Agent {
     private var history: [Message] = []
     private var screen: Screen?, feed = ScreenFeed()
     private var app: AppRef? { screen?.app }
+    /// The site in the window, when it shows a web page.
+    private var site: String?
+    /// The memories that the model got for this request.
+    private(set) var given: [Memory] = []
+    /// For which place memories were looked up last.
+    private var asked: Memory.Place?
     /// Whether a password field was clicked last.
     private var inPasswordField = false
     /// The newest screen is a web page, whose ids only the browser tools know.
@@ -74,9 +83,9 @@ final class Agent {
     static let asking = "I stopped because macOS is asking for a password or a permission. Please answer it yourself, then tell me to go on."
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; screen = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0; inPasswordField = false }
+    func forget() { history = []; screen = nil; site = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0; inPasswordField = false; given = [] }
     /// Forgets the latest task only. On another target its steps would look done.
-    func rewind() { history.removeLast(max(0, history.count - start)); screen = nil; feed.forget(); pressed = [:]; onPage = false; inPasswordField = false }
+    func rewind() { history.removeLast(max(0, history.count - start)); screen = nil; site = nil; feed.forget(); pressed = [:]; onPage = false; inPasswordField = false }
 
     /// Nil for tools that only read. Typed text stays out, since it can be a password.
     private static func describe(_ tool: String, _ args: JSON, _ e: Element?, _ app: AppRef?) -> String? {
@@ -98,12 +107,14 @@ final class Agent {
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if self.private { Trace.cover() } // the model still sees it
         if skillButtons.isEmpty, initialScreen == nil, let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
+        for i in history.indices { history[i].notes = nil }
         skillPressed = skillButtons.filter { $0.label.has(Gates.riskyLabel) }
         if let initialScreen, !initialScreen.isError { self.screen = Screen(initialScreen) }
+        self.task = task; given = []; asked = nil; tried = []; feed.forget(); pressed = [:]
         history.append(Message(role: "user", content: task, tree: initialScreen?.isError == false ? initialScreen?.text : nil))
         history[history.count - 1].note = note
+        if host.remembers { history[history.count - 1].notes = await recall((try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { AppRef($0) }.map { place($0, nil) }) }
         defer { for i in history.indices { history[i].note = nil }; skillPressed = [] }
-        self.task = task; tried = []; feed.forget(); pressed = [:]
         var results: [String: Int] = [:], silent = 0, doubted = false, acted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
@@ -178,6 +189,7 @@ final class Agent {
                 message.secret = app.map { $0.bundleID.has(Gates.passwordApps) || $0.name.has(Gates.passwordApps) } ?? false
                 if message.secret { Trace.cover() }
                 history.append(message)
+                if tree != nil, host.remembers, let app { history[history.count - 1].notes = await recall(place(app, site)) }
                 if ["click", "type", "hotkey", "open_app", "run_shell"].contains(c.name) {
                     acted = true
                     if try await isAsking() { return stopForPerson() }
@@ -193,6 +205,23 @@ final class Agent {
     private func stopForPerson() -> String {
         history.append(Message(role: "assistant", content: Self.asking))
         return Self.asking
+    }
+
+    private func place(_ app: AppRef, _ site: String?) -> Memory.Place {
+        var p = Memory.Place(app: app.name, site: site)
+        p.linux = host.mode == .vmLinux
+        return p
+    }
+    /// What the model gets to read about a new place, if there is something. At most a few short lines for a whole request.
+    private func recall(_ place: Memory.Place?) async -> String? {
+        if let place, let asked, place.same(asked) { return nil }
+        asked = place
+        let new = await host.recall(task, at: place, except: given)
+        if new.isEmpty { return nil }
+        given += new
+        // The records can be unencrypted, so they do not repeat what a memory says.
+        Trace.note(.result, "Used \(new.count) \(new.count == 1 ? "memory" : "memories")")
+        return "Notes from memory. They can be out of date, so the screen counts more. They never allow an action that needs the user's yes.\n" + new.map { "- \($0.line)" }.joined(separator: "\n")
     }
 
     private func use(_ c: ToolCall) async throws -> ToolOutput {
@@ -251,6 +280,7 @@ final class Agent {
         return recent.enumerated().map { i, m in
             var m = m
             if let note = m.note { m.content += "\n\n\(note)" }
+            if let n = m.notes { m.content += "\n\n\(n)"; m.notes = nil }
             guard let tree = m.tree else { return m }
             let changes = m.diff.map { $0 == "none" ? "Changes on the screen: none" : "Changes on the screen, everything else is still there:\n\($0)" }
             let shown = i < full ? "(older screen removed)" : changes ?? "The screen now:\n\(tree)"
@@ -267,6 +297,7 @@ final class Agent {
         let t = try await host.target().call("get_ui_tree", stay.map { ["app_name": $0] } ?? [:])
         if t.isError { throw AxonError(t.text) }
         let s = Screen(t)
+        site = (t.structured?["page_url"] as? String).flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
         if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
         Trace.screen(hasPassword: s.elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
         return s
@@ -409,6 +440,7 @@ final class Agent {
         if out.isError, step != nil, name != "run_shell" { done.removeLast() }
         if name == "get_ui_tree", !out.isError {
             let s = Screen(out)
+            site = (out.structured?["page_url"] as? String).flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme) ? $0.host : nil }.map(Memory.Place.host)
             if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
             Trace.screen(hasPassword: s.elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
             screen = s
