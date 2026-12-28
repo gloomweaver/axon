@@ -24,7 +24,7 @@ struct HearingTests {
         var out: [String] = []
         let all = sound + PCM(repeating: 0, count: 24_000)
         for i in stride(from: 0, to: all.count - Embedder.chunk, by: Embedder.chunk) {
-            if case .command(let t)? = try await l.push(Array(all[i..<i + Embedder.chunk])) { out.append(t) }
+            if case .command(let t, _)? = try await l.push(Array(all[i..<i + Embedder.chunk])) { out.append(t) }
         }
         return out
     }

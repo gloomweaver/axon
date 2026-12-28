@@ -137,7 +137,7 @@ private actor Shown { var all: [String] = []; func add(_ s: String) { all.append
         }
         sink.finish(); await watch.value
         print("APPLE \(v): \(got), live \(await shown.all)")
-        guard case .command(let t)? = got.first else { Issue.record("\(v) was not heard"); continue }
+        guard case .command(let t, _)? = got.first else { Issue.record("\(v) was not heard"); continue }
         #expect(t.lowercased().contains("open notes") && got.count == 1)
     }
 }

@@ -204,13 +204,8 @@ public actor Listener {
         quiet = voice ? 0 : quiet + 1
         if quiet < silence, speech.count < longest { return nil }
         let text = try await transcribe(speech.flatMap { $0 }).trimmed
-<<<<<<< HEAD
-        speech = []; quiet = 0
-        guard called(text) != nil else { return nil }
+        guard called(text) != nil else { speech = []; quiet = 0; return nil }
         glance() // late, but the selection is usually still there
-=======
-        guard afterName(text) != nil else { speech = []; quiet = 0; return nil }
->>>>>>> b20a2f9 (feat: keep the sound of a spoken request)
         onWake()
         named = true
         return try await finish(text)

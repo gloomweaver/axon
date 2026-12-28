@@ -129,7 +129,7 @@ private let speechModels = FileManager.default.fileExists(atPath: Config.modelFi
                 })
             var got: [Heard] = []
             for c in chunks(gap + (try await speak("Axon, stop.", v)) + gap) { if let h = try await l.push(c) { got.append(h) } }
-            guard case .command(let t)? = got.first else { Issue.record("\(v) could not stop"); continue }
+            guard case .command(let t, _)? = got.first else { Issue.record("\(v) could not stop"); continue }
             #expect(Steer.parse(t) == .stop)
         }
     }

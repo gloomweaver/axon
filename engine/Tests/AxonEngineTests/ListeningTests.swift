@@ -110,7 +110,7 @@ struct SpeechTests {
             let l = Listener(ears: try ModelEars(), phrase: phrase, transcribe: { try await w.transcribe($0) })
             var out: [Heard] = []
             for k in chunks(gap + (try await speak(text, voice)) + gap + (try await speak("The report is on the desk", voice)) + gap) { if let h = try await l.push(k) { out.append(h) } }
-            guard case .command(let t)? = out.first, out.count == 1 else { Issue.record("\(name): \(out)"); continue }
+            guard case .command(let t, _)? = out.first, out.count == 1 else { Issue.record("\(name): \(out)"); continue }
             // Whisper sometimes joins the words, as in "OpenNotes".
             #expect(t.lowercased().replacing(" ", with: "").contains(want.replacing(" ", with: "")), "\(name): \(t)")
         }
