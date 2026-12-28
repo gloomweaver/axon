@@ -72,6 +72,14 @@ struct ShortcutTests {
         "mute this conversation", "mute yourself", "unmute me in the call",
         // Not the play key
         "play lofi", "play music", "play the first video", "pause the download", "stop", "continue", "pause the music in five minutes", "don't pause", "pause Spotify", "resume the upload",
+        "close all tabs", "close this window", "close the YouTube tab",
     ])
     func leavesTheRestToTheModel(_ said: String) { #expect(call(said) == nil) }
+
+    @Test func closesTheCurrentTabDirectly() {
+        for said in ["Close this tab.", "close tab", "please close the current tab", "Закрой эту вкладку", "закрой вкладку"] {
+            #expect(call(said) == "hotkey {\"keys\":\"cmd+w\"}", "\(said)")
+            #expect(Shortcut.call(for: said, mode: .vmLinux).map { "\($0.name) \(json($0.args))" } == "hotkey {\"keys\":\"ctrl+w\"}", "\(said)")
+        }
+    }
 }

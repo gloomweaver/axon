@@ -29,7 +29,7 @@ extension Shortcut {
         var searchMore: [String]
         var sitePattern: String
         var switchApp: String
-        var fullScreenOn, fullScreenOff: String
+        var fullScreenOn, fullScreenOff, closeTab: String
         var soundIfPlaying: String
         var soundUpForms: [String], soundDownForms: [String]
         var soundLevel: String
@@ -223,7 +223,7 @@ extension Shortcut {
             for (k, v) in cfg.sound_numbers { soundNumbers[k.lowercased()] = v }
         }
 
-        let fullScreenOn = alt(\.fullscreen_on), fullScreenOff = alt(\.fullscreen_off)
+        let fullScreenOn = alt(\.fullscreen_on), fullScreenOff = alt(\.fullscreen_off), closeTab = alt(\.close_tab)
 
         return PhrasePatterns(
             askPrefix: askPrefix, askSuffix: askSuffix,
@@ -232,6 +232,7 @@ extension Shortcut {
             switchApp: switchApp,
             fullScreenOn: fullScreenOn.isEmpty ? "(?!)" : fullScreenOn,
             fullScreenOff: fullScreenOff.isEmpty ? "(?!)" : fullScreenOff,
+            closeTab: closeTab.isEmpty ? "(?!)" : closeTab,
             soundIfPlaying: soundIfPlaying,
             soundUpForms: upForms, soundDownForms: downForms,
             soundLevel: soundLevel,
@@ -254,12 +255,15 @@ extension Shortcut {
     }()
 
     /// The one tool call that does what was asked, or nil when the model has to work it out.
-    static func call(for task: String) -> ToolCall? {
+    static func call(for task: String, mode: Mode = .hostCurrent) -> ToolCall? {
         if let page = pageToOpen(task) ?? search(task) ?? site(task) { return ToolCall("open_app", page) }
         if let app = appToOpen(task) ?? appToSwitchTo(task) { return ToolCall("open_app", ["name": app]) }
         if let on = fullScreen(task) { return ToolCall("full_screen", ["on": on]) }
+        if closeTab(task) { return ToolCall("hotkey", ["keys": mode == .vmLinux ? "ctrl+w" : "cmd+w"]) }
         return sound(task).map { ToolCall("sound", $0) }
     }
+
+    static func closeTab(_ task: String) -> Bool { ask(task, phrases.closeTab) != nil }
 
     private static func ask(_ task: String, _ pattern: String) -> [String?]? {
         task.trimmed.match("(?i)^" + phrases.askPrefix + "(?:" + pattern + ")" + phrases.askSuffix + #"[.!?]*$"#)

@@ -302,5 +302,6 @@
   "lesson_address_bar": ["address", "smart search"],
   "lesson_address_bar_prefixes": [],
   "lesson_private_hosts": ["bank"],
-  "counter_of": ["out of", "of", "von"]
+  "counter_of": ["out of", "of", "von"],
+  "close_tab": ["close tab", "close this tab", "close the tab", "close current tab", "close the current tab"]
 }

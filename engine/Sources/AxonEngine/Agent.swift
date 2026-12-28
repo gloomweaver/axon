@@ -83,7 +83,7 @@ final class Agent {
     static func system(_ mode: Mode, programs: Bool = false) -> String {
         """
         You are Axon, an agent that operates a \(mode == .vmLinux ? "Linux desktop" : "Mac") through tools. Current target: \(mode.rawValue).\(mode == .vmLinux ? " Shortcuts here use ctrl, not cmd." : "")
-        Work in small steps: open_app, then click or type using ids from the screen, such as 14 for #14. Use get_ui_tree to read another app. If what you need is visual (such as a game, canvas, image or target) and does not appear in get_ui_tree, call screenshot to see the window and unlock click_seen instead of reloading.
+        Work in small steps: open_app, then click or type using ids from the screen, such as 14 for #14. Use get_ui_tree to read another app. If what you need is visual (such as a game, canvas, image or target) and does not appear in get_ui_tree, call screenshot to see the window and unlock click_seen instead of reloading. To close a tab, press \(mode == .vmLinux ? "ctrl+w" : "cmd+w"); CloseButton closes the whole window.
         You get the whole screen once, and after each action only what changed: "+" is new, "-" is gone, "~" is the new state of an element. Everything else is still there and keeps its id.
         "verified: unknown" means that no change was seen. The action may still have worked, so never repeat it blindly, above all not Send, Delete or Pay.
         One reply can hold several tool calls. When you already know the next steps, such as several buttons in a row, send them together.
@@ -124,7 +124,7 @@ final class Agent {
         done = []; start = history.count
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if self.private { Trace.cover() } // the model still sees it
-        if skillButtons.isEmpty, initialScreen == nil, let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
+        if skillButtons.isEmpty, initialScreen == nil, let call = Shortcut.call(for: task, mode: host.mode), let answer = try await direct(call, task) { return answer }
         for i in history.indices { history[i].notes = nil }
         skillPressed = skillButtons.filter { $0.label.has(Gates.riskyLabel) }
         if let initialScreen, !initialScreen.isError { self.screen = Screen(initialScreen) }
@@ -291,6 +291,12 @@ final class Agent {
         // "Open a waterfall video" also looks like the name of an app, so do not say that one opens before it did.
         let guess = call.name == "open_app" && call.args["url"] == nil, line = "\(call.name) \(json(call.args))"
         if !guess { host.log(line) }
+        if call.name == "hotkey" {
+            let lands = AppRef(try? await host.target().call("frontmost_app", [:]).structured)
+            if let q = Gates.question(Action(mode: host.mode, tool: call.name, args: call.args, app: lands)), try await !host.confirm(q) {
+                return "The user declined this action."
+            }
+        }
         guard let out = try? await use(call), !out.isError else { try Task.checkCancellation(); return nil }
         if guess { host.log(line) }
         history.append(Message(role: "user", content: task))

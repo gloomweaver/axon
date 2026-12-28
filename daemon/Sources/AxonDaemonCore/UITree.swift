@@ -220,6 +220,7 @@ public struct TreePruner {
         guard out.ids.insert(id).inserted else { return }
         var line = "\(pad)#\(id) \(Self.roleName(a))"
         if !label.isEmpty { line += " \(Self.quote(label, max: longest))" }
+        if a.subrole == "AXCloseButton" { line += " (closes the window)" }
         if a.subrole == "AXSecureTextField" {
             line += " (secure)"
         } else if !a.value.isEmpty && a.value != label && !["AXButton", "AXRow", "AXLink"].contains(a.role) {

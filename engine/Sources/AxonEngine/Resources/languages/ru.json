@@ -257,5 +257,6 @@
   "lesson_address_bar": [],
   "lesson_address_bar_prefixes": ["адрес"],
   "lesson_private_hosts": ["банк"],
-  "counter_of": ["из"]
+  "counter_of": ["из"],
+  "close_tab": ["закрой вкладку", "закрой эту вкладку", "закрой текущую вкладку"]
 }

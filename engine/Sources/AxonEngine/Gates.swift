@@ -246,6 +246,7 @@ struct LanguageConfig: Decodable {
     var memory_talk_empty_what: [String] = []
     var lesson_private_browsing: [String] = [], lesson_address_bar: [String] = [], lesson_address_bar_prefixes: [String] = [], lesson_private_hosts: [String] = []
     var counter_of: [String] = []
+    var close_tab: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 
