@@ -14,7 +14,10 @@ public final class LiveElement: UIElementSource {
     private var cachedChildren: [UIElementSource]?
     private var titleElement: AXUIElement?
 
-    public init(_ element: AXUIElement) { self.element = element }
+    /// All rows of a table, not only those in view.
+    private let whole: Bool
+
+    public init(_ element: AXUIElement, whole: Bool = false) { self.element = element; self.whole = whole }
 
     private static let names =
         [
@@ -55,9 +58,12 @@ public final class LiveElement: UIElementSource {
         let rows = Self.elements(v[13])
         let kids = Self.elements(v[12])
         if rows.isEmpty {
-            cachedChildren = kids.map(LiveElement.init)
+            cachedChildren = kids.map { LiveElement($0, whole: whole) }
+        } else if whole {
+            // The columns have the same cells once more.
+            cachedChildren = kids.filter { Self.role($0) != kAXColumnRole }.map { LiveElement($0, whole: true) }
         } else {
-            cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map(LiveElement.init)
+            cachedChildren = (rows + kids.filter { Self.role($0) != kAXRowRole }.prefix(20)).map { LiveElement($0) }
         }
         if a.subrole == kAXSecureTextFieldSubrole { cachedChildren = [] } // some apps repeat the contents there
         if CFGetTypeID(v[14]) == AXUIElementGetTypeID() { titleElement = (v[14] as! AXUIElement) }
@@ -346,7 +352,7 @@ public final class Accessibility {
         throw ToolError("\(app.name) cannot show this window in full screen.")
     }
 
-    public func tree(appName: String?) throws -> (text: String, structured: [String: Any]) {
+    public func tree(appName: String?, whole: Bool = false) throws -> (text: String, structured: [String: Any]) {
         try requireTrust()
         let app: AppInfo
         if let appName, !appName.isEmpty {
@@ -366,8 +372,10 @@ public final class Accessibility {
         let window = LiveElement.child(root, kAXFocusedWindowAttribute) ?? LiveElement.child(root, kAXMainWindowAttribute) ?? windows.first
         let menuBar = LiveElement.child(root, kAXMenuBarAttribute)
 
-        let pruner = TreePruner()
-        let win = pruner.prune(roots: window.map { [LiveElement($0)] } ?? []) { registry.id(for: ($0 as! LiveElement).element) }
+        var pruner = TreePruner()
+        if whole { pruner.longest = 20_000; pruner.clips = false; pruner.maxEntries = 2000; pruner.maxVisited = 20_000 }
+        // New ids handed out in this snapshot must be distinct before the registry is replaced.
+        let win = pruner.prune(roots: window.map { [LiveElement($0, whole: whole)] } ?? []) { registry.id(for: ($0 as! LiveElement).element) }
         let menu = pruner.prune(roots: menuBar.map { [LiveElement($0)] } ?? []) { registry.id(for: ($0 as! LiveElement).element) }
         let windowID = window.map { registry.id(for: $0) }
         registry.replace(with: win.entries + menu.entries, window: window.map { ($0, windowID!) }, app: app)
@@ -381,13 +389,15 @@ public final class Accessibility {
         lines += win.lines
         let others = windows.filter { w in window.map { !CFEqual($0, w) } ?? true }
             .compactMap { LiveElement.string($0, kAXTitleAttribute) }.filter { !$0.isEmpty }
-        if !others.isEmpty { lines.append("Other windows: " + others.prefix(8).map(TreePruner.quote).joined(separator: ", ")) }
+        if !others.isEmpty { lines.append("Other windows: " + others.prefix(8).map { TreePruner.quote($0) }.joined(separator: ", ")) }
         lines += menu.lines
         if win.truncated { lines.append("(tree truncated)") }
         if empty { lines.append("(no usable elements in the window; use screenshot)") }
 
         let elements: [[String: Any]] = (win.entries + menu.entries).map { e in
             var d: [String: Any] = ["id": e.id, "role": e.role, "label": e.label]
+            if whole, !e.value.isEmpty { d["value"] = e.value }
+            if !e.enabled { d["disabled"] = true }
             if let f = e.frame { d["frame"] = [Int(f.minX), Int(f.minY), Int(f.width), Int(f.height)] }
             return d
         }
@@ -395,7 +405,12 @@ public final class Accessibility {
             "app": app.json, "elements": elements, "empty": empty, "digest": win.digest ^ menu.digest,
             "truncated": win.truncated, "elapsed_ms": (ms * 10).rounded() / 10,
         ]
-        structured["window"] = windowID
+        if whole {
+            structured["texts"] = win.texts
+            if let f = Screen.window(of: app.pid)?.frame { structured["window"] = [f.minX, f.minY, f.width, f.height].map(Double.init) }
+        } else {
+            structured["window"] = windowID
+        }
         // For Axon itself. It is not in the text that the model reads.
         if let p = win.page as? LiveElement, let u = LiveElement.copy(p.element, kAXURLAttribute) as? URL { structured["page_url"] = u.absoluteString }
         return (lines.joined(separator: "\n"), structured)
@@ -474,23 +489,59 @@ public final class Accessibility {
     func mouseClick(_ r: ElementRegistry.Record, at p: CGPoint, count: Int = 1, right: Bool = false) throws {
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so it was not clicked.") }
         if let w = LiveElement.child(r.element, kAXWindowAttribute) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
-        // Never click through to another app's window lying on top. The window order settles shortly after activation.
-        var cover: pid_t = 0
-        for _ in 0..<10 {
-            var hit: AXUIElement?
+        try uncovered(p, r.app)
+        try Input.click(at: p, count: count, right: right)
+    }
+
+    /// Never click through to another app's window lying on top. The window order settles shortly after activation.
+    /// Returns what is at the point.
+    @discardableResult
+    private func uncovered(_ p: CGPoint, _ app: AppInfo, wait: Double = 0.5) throws -> LiveElement? {
+        var cover: pid_t = 0, hit: AXUIElement?
+        for _ in 0..<Int(wait / 0.05) {
+            hit = nil
             cover = 0
             if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, let hit {
                 AXUIElementGetPid(hit, &cover)
             }
             // The logo lets clicks through, but the confirmation panel does not.
-            if cover == 0 || cover == r.app.pid { break }
+            if cover == 0 || cover == app.pid { return hit.map { LiveElement($0) } }
             usleep(50_000)
         }
-        guard cover == 0 || cover == r.app.pid else {
-            let who = Apps.onMain { NSRunningApplication(processIdentifier: cover)?.localizedName } ?? "Another app"
-            throw ToolError("\(who) covers this element, so it was not clicked.")
+        let who = Apps.onMain { NSRunningApplication(processIdentifier: cover)?.localizedName } ?? "Another app"
+        throw ToolError("\(who) covers this place, so it was not clicked.")
+    }
+
+    /// The mouse of a program. Points count from the top left corner of the app's window, and never leave it.
+    /// With probe it only says what is at the first and the last point.
+    public func mouse(_ app: AppInfo, _ points: [CGPoint], ms: Double, scroll: Int?, probe: Bool, cancel: Cancellation) throws -> [String: Any] {
+        try requireTrust()
+        guard Apps.bringToFront(app.pid) else { throw ToolError("Could not bring \(app.name) to the front.") }
+        guard let f = Screen.window(of: app.pid)?.frame else { throw ToolError("\(app.name) has no window.") }
+        guard let first = points.first, let last = points.last else { throw ToolError("\"points\" is empty.") }
+        for p in points where !(p.x >= 0 && p.y >= 0 && p.x < f.width && p.y < f.height) {
+            throw ToolError("(\(Int(p.x)), \(Int(p.y))) is outside the window, which is \(Int(f.width)) x \(Int(f.height)).")
         }
-        try Input.click(at: p, count: count, right: right)
+        let path = points.map { CGPoint(x: f.minX + $0.x, y: f.minY + $0.y) }
+        var hits: [[String: Any]] = []
+        // A notification goes away after some seconds, and must not end a long program.
+        for p in first == last ? [path[0]] : [path[0], path[path.count - 1]] {
+            guard let e = try uncovered(p, app, wait: 7) else { continue }
+            guard probe else { continue } // reading labels would delay the click
+            let a = e.attributes()
+            hits.append(["role": TreePruner.roleName(a), "label": TreePruner.clean(TreePruner.firstNonEmpty(a.title, a.description, a.role == "AXStaticText" ? a.value : "", TreePruner.gatherText(e, limit: 3)))])
+        }
+        if probe { return ["elements": hits] }
+        let posted = FrameStream.now
+        if let scroll { try Input.scroll(at: path[0], by: scroll) } else { try Input.drag(path, ms: ms, cancel: cancel) }
+        // A drag at an edge or at the bar takes the window itself along, and every position would be wrong from then on.
+        if scroll == nil, path.count > 1, let now = Screen.window(of: app.pid)?.frame, now != f, let w = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedWindowAttribute) {
+            var at = f.origin, size = f.size
+            AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &at)!)
+            AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+            throw ToolError("This drag moved the window or changed its size, so that was undone. Do not drag from the edges or the bar of the window.")
+        }
+        return ["time": posted]
     }
 
     public func moveWindow(pid: pid_t, from: CGRect, to: CGPoint) throws -> String {
