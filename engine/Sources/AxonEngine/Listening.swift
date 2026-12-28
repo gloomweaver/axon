@@ -314,9 +314,10 @@ public final class Whisper: @unchecked Sendable {
         let (data, _) = try await URLSession.shared.upload(for: r, from: body)
         let reply = try JSONSerialization.jsonObject(with: data) as? JSON
         guard let text = reply?["text"] as? String else { throw AxonError("whisper-server gave no text.") }
-        // Whisper marks non-speech as [BLANK_AUDIO], (music) and so on.
-        return (text.replacing(#"\[[^\]]*\]|\([^)]*\)"#, with: "").replacing(#"\s+"#, with: " ").trimmed, reply?["language"] as? String ?? "")
+        return (Self.words(text), reply?["language"] as? String ?? "")
     }
+    /// Whisper marks non-speech as [BLANK_AUDIO], (music) and so on.
+    static func words(_ text: String) -> String { text.replacing(#"\[[^\]]*\]|\([^)]*\)"#, with: "").replacing(#"\s+"#, with: " ").trimmed }
     public func stop() { helper.stop() }
 }
 
