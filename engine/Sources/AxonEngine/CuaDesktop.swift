@@ -109,8 +109,11 @@ public final class CuaDesktop: ToolClient {
             if t.name == "open_app" { return Tool(name: t.name, description: "Open an app by name.", schema: ["type": "object", "properties": ["name": ["type": "string"]], "required": ["name"]]) }
             // Key presses without an element would need the real keyboard focus.
             guard t.name == "type" else { return t }
+            var fields = t.schema["properties"] as? JSON ?? [:]
+            fields["enter"] = nil
             return Tool(
-                name: t.name, description: "Type text into the element with this id. Text goes in at the cursor unless replace is true.", schema: t.schema.merging(["required": ["id", "text"]]) { $1 })
+                name: t.name, description: "Type text into the element with this id. Text goes in at the cursor unless replace is true.",
+                schema: t.schema.merging(["properties": fields, "required": ["id", "text"]]) { $1 })
         }
     }
     public func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
@@ -141,6 +144,7 @@ public final class CuaDesktop: ToolClient {
             try await drive("click", ["pid": e.pid, "window_id": e.window, "element_token": e.token])
             if display == nil { try await Task.sleep(for: .milliseconds(350)) } // GTK shows the press before it acts on it
             return ToolOutput("Clicked \(e.role) \"\(e.label)\".")
+        case "type" where args["enter"] as? Bool == true: throw AxonError("Type the text without enter, then press return with hotkey.")
         case "type":
             let e = try item(args["id"]), text = "\(args["text"] ?? "")"
             guard Self.texts.contains(e.role) else { throw AxonError("Element \(elementID(args["id"])) is a \(e.role), not a text field. Click it instead.") }
