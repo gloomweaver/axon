@@ -74,7 +74,7 @@ extension Shortcut {
         let allSiteNames = altOf(siteNamesByKey.values.flatMap { $0 })
         let tlds = alt(\.tlds)
         let tldSuffix = tlds.isEmpty ? "" : #"(?:\.(?:"# + tlds + "))?"
-        let siteGroup = allSiteNames.isEmpty ? "(?!)" : #"(?:www\.)?("# + allSiteNames + ")" + tldSuffix
+        let siteGroup = allSiteNames.isEmpty ? "(?!)" : #"(?:www\.|en\.)?("# + allSiteNames + ")" + tldSuffix
 
         let searchSiteVerbs = alt(\.search_site_verbs), searchFor = alt(\.search_for)
         let searchForVerbs = alt(\.search_for_verbs), searchOn = alt(\.search_on)

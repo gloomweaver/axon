@@ -39,7 +39,9 @@ final class FakeTarget: ToolClient {
                 structured: ["window": window, "app": app, "elements": buttons.enumerated().map { ["id": $0 + 1, "role": "Button", "label": $1] as JSON }, "empty": empty])
         case "frontmost_app": return ToolOutput("", structured: app)
         case "screenshot": return ToolOutput("shot", images: ["x"])
-        case "open_app": return args["name"] as? String == "Safari" ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
+        case "open_app":
+            let known = args["name"] as? String == "Safari" || args["name"] == nil && args["url"] != nil
+            return known ? ToolOutput("Safari is open and in front.") : ToolOutput("There is no such app.", isError: true)
         case "sound": return silent ? ToolOutput("Nothing is playing.", isError: true) : ToolOutput("Paused.")
         case "run_shell" where args["cmd"] as? String == "hang": try await Task.sleep(for: .seconds(60)); return ToolOutput("late")
         default: done += 1; return ToolOutput("ok")
@@ -137,6 +139,21 @@ struct EngineTests {
         let r = rig([.say("model")])
         #expect(try await r.engine.run("Open youtube.com in Safari") == "Safari is open and in front.")
         #expect(r.brain.seen.isEmpty && r.target.calls == [#"open_app {"name":"Safari","url":"youtube.com"}"#])
+    }
+    @Test func goesOnWhenTheModelDoesNotSayThatAllIsDone() async throws {
+        let r = rig([.call("find_online", ["kind": "pictures", "query": "red pandas"]), .call("open_app", ["name": "Safari"]), .say("Done.")])
+        r.engine.ask = neverAsk
+        #expect(try await r.engine.run("Show me red pandas and then bring Safari to the front") == "Done.")
+        #expect(r.target.calls.contains(#"open_app {"name":"Safari"}"#))
+    }
+    @Test func looksOnTheWebWhenNoAppHasThatName() async throws {
+        let r = rig([.call("find_online", ["kind": "pictures", "query": "red pandas", "only_wish": false]), .say("Here they are.")])
+        var steps: [String] = []
+        r.engine.onLog = { steps.append($0) }
+        r.engine.ask = neverAsk
+        #expect(try await r.engine.run("Open red panda pictures") == "Here they are.")
+        #expect(r.target.calls.prefix(2) == [#"open_app {"name":"red panda pictures"}"#, #"open_app {"url":"https://www.google.com/search?udm=2&q=red%20pandas"}"#])
+        #expect(!steps.contains { $0.contains("open_app") }) // nothing was opened under that name
     }
     @Test func pausesWithoutTheModelUnlessNothingIsPlaying() async throws {
         let r = rig([.say("model"), .say("model")])

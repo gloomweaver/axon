@@ -87,7 +87,7 @@ public enum Gates {
         }
         if a.mode.isVM { return nil }
         switch a.tool {
-        case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "list_apps", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
+        case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "list_apps", "find_online", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
         case "click", "type", "hotkey": break
         default: return "Use \(a.tool)"
@@ -160,6 +160,7 @@ struct LanguageConfig: Decodable {
     var sound_numbers: [String: Int] = [:]
     var popup_offers: [String: [String]] = [:]
     var popup_declines_prefix: [String] = [], popup_declines_word: [String] = []
+    var online_weather: [String] = [], online_play_button: [String] = [], online_pause_button: [String] = [], online_generic_browser: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

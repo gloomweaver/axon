@@ -122,5 +122,9 @@
     "accept": ["accept", "agree"]
   },
   "popup_declines_prefix": ["cancel", "no", "no thanks", "no, thanks", "skip", "close", "dismiss", "decline", "reject", "deny"],
-  "popup_declines_word": ["later", "not", "don't", "don’t", "never"]
+  "popup_declines_word": ["later", "not", "don't", "don’t", "never"],
+  "online_weather": ["weather", "forecast"],
+  "online_play_button": ["play"],
+  "online_pause_button": ["pause"],
+  "online_generic_browser": ["browser", "the browser", "my browser", "default browser", "the default browser", "my default browser"]
 }

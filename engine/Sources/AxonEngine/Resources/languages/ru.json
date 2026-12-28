@@ -103,5 +103,9 @@
     "accept": ["приня", "прими", "соглас"]
   },
   "popup_declines_prefix": ["отмена", "отменить", "нет", "пропустить", "закрыть", "отклонить"],
-  "popup_declines_word": ["позже", "не"]
+  "popup_declines_word": ["позже", "не"],
+  "online_weather": ["погод", "прогноз"],
+  "online_play_button": ["смотреть", "воспроизвести"],
+  "online_pause_button": ["пауза", "приостановить"],
+  "online_generic_browser": ["браузер", "браузере"]
 }
