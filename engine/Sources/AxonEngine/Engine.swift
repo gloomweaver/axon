@@ -657,6 +657,7 @@ public final class Engine: AgentHost {
         voice.stop()
         await disconnect()
         await leaveProfile()
+        await traces?.flush()
         Shell.killAll()
     }
 }

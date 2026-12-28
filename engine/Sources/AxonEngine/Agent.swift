@@ -268,6 +268,7 @@ final class Agent {
         if t.isError { throw AxonError(t.text) }
         let s = Screen(t)
         if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
+        Trace.screen(hasPassword: s.elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
         return s
     }
 
@@ -409,6 +410,7 @@ final class Agent {
         if name == "get_ui_tree", !out.isError {
             let s = Screen(out)
             if let app = s.app, app.bundleID.has(Gates.passwordApps) || app.name.has(Gates.passwordApps) { Trace.cover() }
+            Trace.screen(hasPassword: s.elements.values.contains { $0.role == "SecureTextField" } || !host.mode.isVM && IsSecureEventInputEnabled())
             screen = s
             out.screen = s
         }

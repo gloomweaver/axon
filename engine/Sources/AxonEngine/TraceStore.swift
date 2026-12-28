@@ -9,14 +9,25 @@ public final class TraceStore: @unchecked Sendable {
     public static let shared = TraceStore()
     public let folder: URL
     let isOn: @Sendable () -> Bool
-    private let days: Double, bytes: Int, lock = NSLock()
+    /// The requests that have ended but are not written yet.
+    let saving = DispatchGroup()
+    private let limits: @Sendable () -> (days: Double, bytes: Int), lock = NSLock()
     var file: URL { folder.appendingPathComponent("requests.sqlite") }
     init(
-        _ folder: URL = Config.state.appendingPathComponent("traces"), days: Double = 14, bytes: Int = 200_000_000,
+        _ folder: URL = Config.state.appendingPathComponent("traces"), days: Double? = nil, bytes: Int? = nil,
         isOn: @escaping @Sendable () -> Bool = { Preference.trace.value != "0" }
     ) {
-        self.folder = folder; self.days = days; self.bytes = bytes; self.isOn = isOn
+        self.folder = folder; self.isOn = isOn
+        limits = { (days ?? Double(Self.days) ?? 14, bytes ?? (Int(Self.megabytes) ?? 1000) * 1_000_000) }
     }
+
+    /// How long and how much is kept.
+    public static var days: String { Preference.traceDays.value ?? "14" }
+    public static var megabytes: String { Preference.traceSize.value ?? "1000" }
+    /// The space that the records take now.
+    public var used: Int { (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int ?? 0 }
+    /// Waits until every request that has ended is written.
+    func flush() async { await withCheckedContinuation { k in saving.notify(queue: .global()) { k.resume() } } }
 
     /// Goes up when a table is added.
     private static let version = 2
@@ -40,7 +51,7 @@ public final class TraceStore: @unchecked Sendable {
                     CREATE TABLE IF NOT EXISTS step (request TEXT NOT NULL REFERENCES request ON DELETE CASCADE, n INTEGER NOT NULL,
                     kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL, took REAL, PRIMARY KEY (request, n))
                     """)
-                // What belongs to a step but is no text. The person's voice belongs to the first one.
+                // Sounds, pictures and films. In the database rather than next to it, so that they are deleted with their request and overwritten.
                 try db.run(
                     """
                     CREATE TABLE IF NOT EXISTS media (request TEXT NOT NULL REFERENCES request ON DELETE CASCADE, n INTEGER NOT NULL,
@@ -60,14 +71,14 @@ public final class TraceStore: @unchecked Sendable {
         try f.setResourceValues(out)
     }
 
-    func save(_ steps: [Trace.Step], _ start: Date, _ voice: Data? = nil) throws {
+    func save(_ steps: [Trace.Step], _ start: Date, _ media: [Int: Media] = [:]) throws {
         guard !steps.isEmpty else { return }
         let id = "\(Int(start.timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(6))"
         try open(create: true) { db in
             try db.run("BEGIN IMMEDIATE")
-            try db.run("INSERT INTO request (id, bytes) VALUES (?, ?)", id, steps.reduce(voice?.count ?? 0) { $0 + $1.title.utf8.count + $1.text.utf8.count })
+            try db.run("INSERT INTO request (id, bytes) VALUES (?, ?)", id, steps.reduce(media.values.reduce(0) { $0 + $1.data.count }) { $0 + $1.title.utf8.count + $1.text.utf8.count })
             for (n, s) in steps.enumerated() { try db.run("INSERT INTO step VALUES (?, ?, ?, ?, ?, ?, ?)", id, n, s.kind.rawValue, s.title, s.text, s.at, s.took) }
-            if let voice { try db.run("INSERT INTO media VALUES (?, 0, 'audio/aac', ?)", id, voice) }
+            for (n, m) in media { try db.run("INSERT INTO media VALUES (?, ?, ?, ?)", id, n, m.kind.rawValue, m.data) }
             try prune(db)
             try db.run("COMMIT")
         }
@@ -97,9 +108,11 @@ public final class TraceStore: @unchecked Sendable {
         try open { db in
             var steps: [Trace.Step] = []
             try db.run("SELECT \(Self.columns) FROM step WHERE request = ? ORDER BY n", id) { steps.append(Self.step($0)) }
-            var voice: Data?
-            try db.run("SELECT data FROM media WHERE request = ? AND n = 0", id) { voice = $0.data(0) }
-            return steps.isEmpty ? nil : Trace(id: id, steps: steps, voice: voice)
+            var media: [Int: Media] = [:]
+            try db.run("SELECT n, type, data FROM media WHERE request = ?", id) { r in
+                if let k = Media.Kind(rawValue: r.text(1)) { media[Int(r.number(0) ?? 0)] = Media(kind: k, data: r.data(2)) }
+            }
+            return steps.isEmpty ? nil : Trace(id: id, steps: steps, media: media)
         } ?? nil
     }
     public func delete(_ id: String) throws { _ = try open { try $0.run("DELETE FROM request WHERE id = ?", id) } }
@@ -112,7 +125,7 @@ public final class TraceStore: @unchecked Sendable {
     /// Deletes what is too old, and the oldest ones when all together are too large.
     public func prune() throws { _ = try open(prune) }
     private func prune(_ db: Database) throws {
-        let oldest = "\(Int((Date().timeIntervalSince1970 - days * 86400) * 1000))"
+        let (days, bytes) = limits(), oldest = "\(Int((Date().timeIntervalSince1970 - days * 86400) * 1000))"
         try db.run("DELETE FROM request WHERE id < ? OR id IN (SELECT id FROM (SELECT id, sum(bytes) OVER (ORDER BY id DESC) AS all_newer FROM request) WHERE all_newer > ?)", oldest, bytes)
     }
 }

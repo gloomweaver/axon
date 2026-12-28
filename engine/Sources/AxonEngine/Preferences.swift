@@ -8,6 +8,9 @@ public enum Preference: String, CaseIterable, Sendable {
     case idleMinutes = "IdleMinutes"
     /// Whether requests are recorded for the Debug page.
     case trace = "Trace"
+    /// How many days and megabytes of them are kept.
+    case traceDays = "TraceDays"
+    case traceSize = "TraceSize"
 
     var variable: String {
         switch self {
@@ -16,6 +19,8 @@ public enum Preference: String, CaseIterable, Sendable {
         case .think: "AXON_THINK"
         case .idleMinutes: "AXON_IDLE_MINUTES"
         case .trace: "AXON_TRACE"
+        case .traceDays: "AXON_TRACE_DAYS"
+        case .traceSize: "AXON_TRACE_MB"
         }
     }
     private static let app = "dev.axon.app"
