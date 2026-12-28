@@ -252,5 +252,9 @@
   "memory_talk_remember_not": [],
   "memory_talk_remember_verbs": ["запомни"],
   "memory_talk_remember_that": ["что"],
-  "memory_talk_empty_what": ["это"]
+  "memory_talk_empty_what": ["это"],
+  "lesson_private_browsing": ["инкогнито", "частный доступ"],
+  "lesson_address_bar": [],
+  "lesson_address_bar_prefixes": ["адрес"],
+  "lesson_private_hosts": ["банк"]
 }

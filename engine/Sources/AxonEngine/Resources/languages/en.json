@@ -297,5 +297,9 @@
   "memory_talk_remember_not": ["remember to"],
   "memory_talk_remember_verbs": ["remember", "memorize", "memorise", "keep in mind"],
   "memory_talk_remember_that": ["that"],
-  "memory_talk_empty_what": ["that", "this", "it"]
+  "memory_talk_empty_what": ["that", "this", "it"],
+  "lesson_private_browsing": ["incognito", "private browsing", "inprivate"],
+  "lesson_address_bar": ["address", "smart search"],
+  "lesson_address_bar_prefixes": [],
+  "lesson_private_hosts": ["bank"]
 }
