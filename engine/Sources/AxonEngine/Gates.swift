@@ -3,6 +3,7 @@ import Foundation
 public struct AppRef: Equatable {
     public var name: String, bundleID: String
     public init(name: String, bundleID: String) { self.name = name; self.bundleID = bundleID }
+    init?(_ s: JSON?) { guard let name = s?["name"] as? String else { return nil }; self.init(name: name, bundleID: s?["bundle_id"] as? String ?? "") }
 }
 public struct Element: Equatable {
     public var role: String, label: String
@@ -61,6 +62,20 @@ public enum Gates {
         // Return presses the main button, unless the cursor can be in a text field.
         guard a.tool == "hotkey", "\(a.args["keys"] ?? "")".trimmed.has("(?i)^(return|enter|space)$"), !screen.contains(where: { $0.role.has("Text(Field|Area)|SearchField|ComboBox") }) else { return nil }
         return buttons.first(where: isUnasked)?.label
+    }
+
+    /// Names an action that cannot be taken back, such as pressing Send, or returns nil. The same name means the same action.
+    static func irreversible(_ a: Action) -> String? {
+        let app = a.app?.name ?? "the app", keys = "\(a.args["keys"] ?? "")".lowercased().replacingOccurrences(of: " ", with: "")
+        let chat = a.app.map { $0.bundleID.has(messaging) || $0.name.has(messaging) } ?? false
+        switch a.tool {
+        case "click": return a.element.flatMap { $0.label.has(riskyLabel) ? "Click \($0.role) \"\($0.label)\" in \(app)" : nil }
+        case "hotkey" where keys.has(#"(^|\+)(return|enter)$"#): return chat || keys.contains("+") ? "Press \(keys) in \(app)" : nil
+        case "hotkey" where keys.has(#"(^|\+)(delete|backspace|forwarddelete)$"#): return keys.contains("+") ? "Press \(keys) in \(app)" : nil
+        case "type" where chat && ((a.args["enter"].map { $0 as? Bool != false } ?? false) || "\(a.args["text"] ?? "")".contains(where: \.isNewline)):
+            return "Type \"\(a.args["text"] ?? "")\" in \(app)"
+        default: return nil
+        }
     }
 
     /// Returns what to ask, or nil when the action may simply run.

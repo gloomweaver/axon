@@ -11,6 +11,8 @@ public struct Tool {
 
 public struct ToolOutput {
     public var text: String, structured: JSON?, images: [String], isError: Bool
+    /// The screen after the call, for the agent.
+    var screen: Screen?
     public init(_ text: String, structured: JSON? = nil, images: [String] = [], isError: Bool = false) { self.text = text; self.structured = structured; self.images = images; self.isError = isError }
     /// From an MCP tool result.
     init(content: [JSON], structured: JSON?, isError: Bool) {
