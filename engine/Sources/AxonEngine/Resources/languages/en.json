@@ -36,5 +36,15 @@
   "in_browser": ["in", "with", "using"],
   "stop_app": ["and", "then", "in", "on", "with", "a", "an", "my", "new"],
   "stop_browser": ["and", "then", "a", "an", "the", "my", "new"],
-  "tlds": ["com", "org", "net", "edu", "gov", "info", "dev"]
+  "tlds": ["com", "org", "net", "edu", "gov", "info", "dev"],
+  "popup_offers": {
+    "install": ["install", "download"],
+    "update": ["updat", "upgrad"],
+    "restart": ["restart", "reboot"],
+    "allow": ["allow", "enabl", "turn on"],
+    "subscribe": ["subscrib", "sign up"],
+    "accept": ["accept", "agree"]
+  },
+  "popup_declines_prefix": ["cancel", "no", "no thanks", "no, thanks", "skip", "close", "dismiss", "decline", "reject", "deny"],
+  "popup_declines_word": ["later", "not", "don't", "don’t", "never"]
 }
