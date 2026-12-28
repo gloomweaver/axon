@@ -57,11 +57,8 @@ public struct ModelSpec: Sendable {
                 .init("\(words)/tokenizer_config.json", "tokenizer_config.json", 282_843, "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389"),
             ]), optional: true),
         .init(
-            name: "qwen3:8b", version: "3", uses: [.thinking], size: 5_225_388_164, license: "Apache 2.0",
-            source: .ollama(digest: "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41")),
-        .init(
-            name: "qwen2.5vl:7b", version: "2.5", uses: [.seeing], size: 5_969_245_856, license: "Apache 2.0",
-            source: .ollama(digest: "5ced39dfa4bac325dc183dd1e4febaa1c46b3ea28bce48896c8e69c1e79611cc"), optional: true),
+            name: "qwen3.6:35b-a3b", version: "3.6", uses: [.thinking, .seeing], size: 23_105_798_956, license: "Apache 2.0",
+            source: .ollama(digest: "0ce5ff81f9ffdf89dd8192ca7b5d34cefd8996a875b3aaaaafaf5c4813569eba")),
     ]
     static let neuralSpeech = "whisper-large-v3-turbo-neural"
     private static let neural = "https://huggingface.co/argmaxinc/whisperkit-coreml/resolve/0f63a7800b00dd0226abd051b906c246e1907482/openai_whisper-large-v3-v20240930_turbo_632MB"

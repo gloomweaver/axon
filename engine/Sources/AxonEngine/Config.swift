@@ -38,7 +38,7 @@ public enum Config {
         get { Preference.model.value ?? defaultModel }
         set { Preference.model.value = newValue }
     }
-    public static let defaultModel = "qwen3.5:9b"
+    public static let defaultModel = "qwen3.6:35b-a3b"
     /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
     public static var think: Bool { (Preference.think.value ?? "0") == "1" }
     public static var visionModel: String { Preference.visionModel.value ?? model }
