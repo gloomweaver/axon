@@ -175,6 +175,11 @@ struct LanguageConfig: Decodable {
     var fullscreen_on: [String] = [], fullscreen_off: [String] = []
     var spoken_yes: [String] = [], spoken_no: [String] = []
     var steer_lead: [String] = [], steer_stop: [String] = [], steer_filler: [String] = []
+    var trigger_sounds: [String: [String]] = [:]
+    var trigger_filler: [String] = [], trigger_lead: [String] = []
+    var trigger_hear_subject: [String] = [], trigger_hear_verb: [String] = []
+    var trigger_times: [String] = [], trigger_when: [String] = [], trigger_then: [String] = []
+    var trigger_joins: [String] = [], trigger_repeat: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

@@ -34,17 +34,16 @@ public final class TriggerStore {
 
 /// Finds the sound that a person describes.
 enum SoundName {
-    /// How people say the common ones. The words before and after them are cut off first.
-    private static let said: [(String, String)] = [
-        (#"(?:fingers? )?snap\w*(?: fingers?)?|click\w* fingers?|щ[её]лк\w*(?: пальц\w+)?|щелч\w+(?: пальц\w+)?"#, "finger_snapping"),
-        (#"clap\w*(?: hands?)?|хлоп\w+(?: в ладоши| руками| ладонями)?"#, "clapping"),
-        (#"knock\w*(?: on (?:the |my )?(?:door|desk|table|wood))?|(?:по)?стуч\w+|стук"#, "knock"), (#"whistl\w*|(?:по)?свист\w*"#, "whistling"),
-        (#"cough\w*|кашл\w+"#, "cough"), (#"sneez\w*|чиха\w+"#, "sneeze"), (#"snor(?:e|es|ing)"#, "snoring"), (#"laugh\w*"#, "laughter"), (#"scream\w*"#, "screaming"),
-        (#"dogs? bark\w*|barking(?: dog)?|соба\w+ (?:за)?ла\w+"#, "dog_bark"), (#"cats? meow\w*|meowing"#, "cat_meow"), (#"baby (?:cry|cries|crying|starts? crying)|crying baby"#, "baby_crying"),
-        (#"(?:door ?bell|bell at the door)(?: rings?| ringing)?|звон\w+ в дверь"#, "door_bell"), (#"(?:tele)?phone (?:rings?|ringing)"#, "telephone_bell_ringing"),
-        (#"(?:smoke|fire) (?:detector|alarm)(?: \w+)?"#, "smoke_detector"), (#"glass (?:breaks?|breaking|shatters?|shattering)|breaking glass"#, "glass_breaking"),
-        (#"door slams?|slamming door"#, "door_slam"), (#"alarm clock(?: \w+)?"#, "alarm_clock"),
-    ]
+    /// How people say the common ones, loaded from `languages/<lang>.json` (`trigger_sounds`).
+    private static let said: [String: String] = {
+        var map: [String: String] = [:]
+        for cfg in LanguageConfig.all {
+            for (sound, phrases) in cfg.trigger_sounds {
+                for phrase in phrases { map[words(phrase).joined(separator: " ")] = sound }
+            }
+        }
+        return map
+    }()
     enum Found: Equatable {
         case sound(String)
         /// Clearly a sound, but not one the classifier knows.
@@ -53,11 +52,27 @@ enum SoundName {
         case counted(String)
     }
 
-    private static let filler: Set<String> = ["a", "an", "the", "my", "your", "his", "her", "their", "our", "some", "any", "of", "sound", "sounds", "noise", "with", "once", "one", "time"]
-    private static let lead = #"(?i)^(?:(?:i|you|we|someone|somebody|anyone|anybody|there(?:'s| is| are)|я|кто-то|кто-нибудь)\s+)+"#
-    private static let hear = #"(?i)^(?:(?:i|you|axon|ты|я)\s+)?(?:hears?|detects?|recogni[sz]es?|notices?|услыш\w+|слыш\w+)\s+(?!from\b|back\b|about\b|that\b|me say\b)(?:me\s+)?(.+)$"#
+    private static func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+        let unique = Array(Set(LanguageConfig.all.flatMap { $0[keyPath: key] })).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+        return unique.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+    }
+    private static let filler: Set<String> = Set(LanguageConfig.all.flatMap(\.trigger_filler).map { $0.lowercased() })
+    private static let lead: String = {
+        let p = alt(\.trigger_lead)
+        return p.isEmpty ? "(?!)" : #"(?i)^(?:(?:"# + p + #")\s+)+"#
+    }()
+    private static let hear: String = {
+        let subj = alt(\.trigger_hear_subject), verb = alt(\.trigger_hear_verb)
+        guard !verb.isEmpty else { return "(?!)" }
+        let optSubj = subj.isEmpty ? "" : #"(?:(?:"# + subj + #")\s+)?"#
+        return #"(?i)^"# + optSubj + #"(?:"# + verb + #")\s+(?!from\b|back\b|about\b|that\b|me say\b)(?:me\s+)?(.+)$"#
+    }()
     private static let make = #"(?i)^(?:(?:i|someone|somebody)\s+makes?|there(?:'s| is))\s+(?:an?|the|some)\s+(.+?)\s+(?:sound|noise)$"#
-    private static let times = #"(?i)[\s,]+(?:twice|thrice|(?:two|three|four|\d) times|дважды|трижды|два раза|три раза)$"#
+    private static let times: String = {
+        let p = alt(\.trigger_times)
+        let extra = #"\d+ times"#
+        return #"(?i)[\s,]+(?:"# + (p.isEmpty ? extra : p + "|" + extra) + ")$"
+    }()
 
     static func words(_ s: String) -> [String] { s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty } }
     private static func stem(_ w: String) -> String {
@@ -81,7 +96,7 @@ enum SoundName {
         let p = words(phrase).filter { !filler.contains($0) }.joined(separator: " ")
         // "in the door" and similar need their small words, so the phrase is tried with and without them.
         for t in [p, words(phrase).joined(separator: " ")] {
-            if let hit = said.first(where: { t.has("^(?:\($0.0))$") }), SoundWatch.known.contains(hit.1) { return .sound(hit.1) }
+            if let hit = said[t], SoundWatch.known.contains(hit) { return .sound(hit) }
         }
         return nil
     }
@@ -114,10 +129,33 @@ enum TriggerCommand: Equatable {
     case forget(SoundName.Found?)
     case turn(on: Bool, SoundName.Found?)
 
-    private static let start = #"(?i)^(?:please\s+)?(?:if|when|whenever|every time|each time|any ?time|as soon as|если|когда|как только|каждый раз,? когда)\s+(.+)$"#
-    private static let inside = #"(?i)^(.+?),?\s+(?:if|when|whenever|every time|each time|any ?time|as soon as|если|когда|как только)\s+(.+)$"#
+    private static func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+        let unique = Array(Set(LanguageConfig.all.flatMap { $0[keyPath: key] })).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+        return unique.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+    }
+    private static let start: String = {
+        let w = alt(\.trigger_when), polite = alt(\.polite)
+        guard !w.isEmpty else { return "(?!)" }
+        let optPolite = polite.isEmpty ? "" : #"(?:(?:"# + polite + #")\s+)?"#
+        return #"(?i)^"# + optPolite + #"(?:"# + w + #")\s+(.+)$"#
+    }()
+    private static let inside: String = {
+        let w = alt(\.trigger_when)
+        return w.isEmpty ? "(?!)" : #"(?i)^(.+?),?\s+(?:"# + w + #")\s+(.+)$"#
+    }()
     /// What a request does not start with: "if I knock on wood", "when I clap out the beat".
-    private static let joins = #"(?i)^(?:out|down|off|on|in|at|to|for|over|and|or|is|are|was|of|with|my|the|a|an|too|very|при|на|в|и)\b"#
+    private static let joins: String = {
+        let j = alt(\.trigger_joins)
+        return j.isEmpty ? "(?!)" : #"(?i)^(?:"# + j + #")\b"#
+    }()
+    private static let thenCut: String = {
+        let t = alt(\.trigger_then)
+        return t.isEmpty ? "(?!)" : #"\s*,?\s+(?:"# + t + #")\s+"#
+    }()
+    private static let thenLead: String = {
+        let parts = [alt(\.trigger_then), alt(\.polite)].filter { !$0.isEmpty }.joined(separator: "|")
+        return parts.isEmpty ? "(?!)" : #"(?i)^(?:"# + parts + #")\s+"#
+    }()
 
     static func parse(_ text: String) -> TriggerCommand? {
         let t = text.trimmed.replacing(#"[.!?\s]+$"#, with: "")
@@ -139,9 +177,9 @@ enum TriggerCommand: Equatable {
             if let f = SoundName.find(m[1]!) ?? (m[2] == nil ? nil : SoundName.label(m[1]!).map { .sound($0) } ?? .unknown(m[1]!)) { return .forget(f) }
         }
         if let rest = t.match(start)?[1] {
-            for cut in [#"\s*,?\s+(?:then|то|тогда)\s+"#, #"\s*[,:;]\s*"#] {
+            for cut in [thenCut, #"\s*[,:;]\s*"#] {
                 guard let r = rest.range(of: "(?i)" + cut, options: .regularExpression), let f = SoundName.find(String(rest[..<r.lowerBound])) else { continue }
-                return .add(f, task: String(rest[r.upperBound...]).replacing(#"(?i)^(?:then|please|то|тогда)\s+"#, with: ""))
+                return .add(f, task: String(rest[r.upperBound...]).replacing(thenLead, with: ""))
             }
             // Speech recognition can leave the comma out. The sound is the longest start that is one.
             let w = rest.components(separatedBy: " ")
@@ -191,10 +229,17 @@ extension Engine {
             let name = SoundTrigger(sound: s, task: "").name
             if Self.useless.contains(s) { return "I can't wait for \(name), because I would hear it all the time." }
             // "Do this" means what was just done.
-            let this = said.isEmpty || said.has(#"(?i)^(?:do |run |repeat )?(?:this|that|it|the same)(?: again)?\W*$|^(?:сделай |делай |повтори )?(?:это|то же самое)\W*$"#)
+            let repeatWords = Set(LanguageConfig.all.flatMap(\.trigger_repeat).map { $0.lowercased() })
+            let normalized = said.trimmed.trimmingCharacters(in: CharacterSet.alphanumerics.inverted).lowercased()
+            let this = said.isEmpty || repeatWords.contains(normalized)
             let task = this ? lastTask : said
             if task.isEmpty { return "What should I do then? Say \"Axon, if you hear \(name),\" and what to do." }
-            if task.has(#"(?i)^(?:please )?(?:stop|cancel|abort|yes|no|стоп|отмена|да|нет)\W*$"#) { return "A sound can't stop a task or answer a question. Say \"Axon, stop\" for that." }
+            let blockedWords = Array(Set(LanguageConfig.all.flatMap { $0.spoken_yes + $0.spoken_no + $0.steer_stop })).sorted { $0.count > $1.count }.map { NSRegularExpression.escapedPattern(for: $0) }
+            let politeWords = Array(Set(LanguageConfig.all.flatMap(\.polite))).map { NSRegularExpression.escapedPattern(for: $0) }
+            let optPolite = politeWords.isEmpty ? "" : #"(?:(?:"# + politeWords.joined(separator: "|") + #")\s+)?"#
+            if !blockedWords.isEmpty, task.has(#"(?i)^"# + optPolite + #"(?:"# + blockedWords.joined(separator: "|") + #")\W*$"#) {
+                return "A sound can't stop a task or answer a question. Say \"Axon, stop\" for that."
+            }
             let before = triggers.all.first { $0.sound == s }
             try setTrigger(SoundTrigger(sound: s, task: task))
             return "When I hear \(name), I will: \(task)." + (before.map { " Before, it was: \($0.task)." } ?? "") + " To remove it, say \"Axon, forget the \(name) trigger\"."

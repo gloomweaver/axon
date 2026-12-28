@@ -281,9 +281,9 @@ public final class Engine: AgentHost {
             return said
         }
         // Before anything else, because the request in it may name a target of its own.
-        if let answer = try triggerAnswer(text) {
+        if TriggerCommand.parse(text) != nil {
             if running != nil { throw AxonError("Axon is already working. Stop it first.") }
-            log(answer); return answer
+            if let answer = try triggerAnswer(text) { log(answer); return answer }
         }
         if !bySound { lastTask = text }
         self.bySound = bySound

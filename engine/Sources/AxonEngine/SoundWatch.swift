@@ -79,7 +79,7 @@ public final class SoundWatch: @unchecked Sendable {
     /// Whether the Mac made this sound itself. In doubt it did, because a missed snap costs less than one nobody made.
     private func own(_ sound: String, _ end: AVAudioFramePosition) throws -> Bool {
         if blind { return true }
-        let late = Int(at - end), length = Int((Self.window + 0.5) * 16_000)
+        let late = max(0, Int(at - end)), length = Int((Self.window + 0.5) * 16_000)
         let part = Array(played.dropLast(late).suffix(length))
         guard part.contains(where: { abs($0) > 30 }) else { return false } // -60 dB
         let seen = Results()

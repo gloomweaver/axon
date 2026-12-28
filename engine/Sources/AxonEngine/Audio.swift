@@ -156,7 +156,7 @@ public final class Microphone: @unchecked Sendable {
     /// Gets the same sound as the wake word, so there is only one microphone stream.
     private let sounds: SoundWatch?
     /// Whether the Mac's own sound was ever seen. Without the permission for it, macOS gives silence instead.
-    private var sounded = false
+    private var sawSpeaker = false
     public init(
         access: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { AVCaptureDevice.requestAccess(for: .audio, completionHandler: $0) },
         source: @escaping () -> RoomAudio.Source? = { RoomAudio.defaultInput.map { .device($0) } }, sounds: SoundWatch? = nil
@@ -254,8 +254,8 @@ public final class Microphone: @unchecked Sendable {
     }
     private func take(_ s: PCM, _ speaker: [Float]? = nil) {
         if let sounds {
-            if !sounded { sounded = speaker?.contains { abs($0) > 30 } ?? false }
-            sounds.push(s, speaker: speaker, playing: !(speaker != nil && sounded) && RoomAudio.outputRuns)
+            if !sawSpeaker { sawSpeaker = speaker?.contains { abs($0) > 30 } ?? false }
+            sounds.push(s, speaker: speaker, playing: !(speaker != nil && sawSpeaker) && RoomAudio.outputRuns)
         }
         pending += s
         while pending.count >= Embedder.chunk { out?.yield(Array(pending.prefix(Embedder.chunk))); pending.removeFirst(Embedder.chunk) }
