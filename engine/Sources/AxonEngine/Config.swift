@@ -41,7 +41,10 @@ public enum Config {
     public static let defaultModel = "qwen3.6:35b-a3b"
     /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
     public static var think: Bool { (Preference.think.value ?? "0") == "1" }
-    public static var visionModel: String { Preference.visionModel.value ?? model }
+    public static var visionModel: String {
+        if let v = Preference.visionModel.value { return v }
+        return OpenRouter.isOpenRouter(model) ? defaultModel : model
+    }
     public static var visionThink: Bool { (Preference.visionThink.value ?? "0") == "1" }
     /// Writes the programs for tasks where single steps are too slow.
     public static var codeModel: String { Preference.codeModel.value ?? model }

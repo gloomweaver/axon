@@ -1,26 +1,77 @@
 import AxonEngine
 import SwiftUI
 
+@MainActor
+private final class OpenRouterKeyBox: ObservableObject {
+    @Published var key = ""
+    @Published var hasKey = OpenRouter.hasAPIKey
+    @Published var status = ""
+
+    func refresh() { hasKey = OpenRouter.hasAPIKey }
+    func save() {
+        do {
+            try OpenRouter.saveAPIKey(key)
+            key = ""
+            hasKey = OpenRouter.hasAPIKey
+            status = hasKey ? "Saved in Keychain." : "Removed."
+        } catch { status = error.localizedDescription }
+    }
+    func remove() {
+        do {
+            try OpenRouter.saveAPIKey("")
+            hasKey = false
+            status = "Removed from Keychain."
+        } catch { status = error.localizedDescription }
+    }
+}
+
 /// Which models Axon uses, and what is on this Mac.
 struct ModelSettings: View {
     @ObservedObject var model: Model
     @ObservedObject var store: ModelStore
+    @StateObject private var openRouter = OpenRouterKeyBox()
 
     var body: some View {
         Section {
-            choice("Working out what to do", .model, .thinking, now: Config.model)
+            choice("Working out what to do", .model, .thinking, now: Config.model, allowCloud: true)
             thinkToggle("Think before each step", .think, on: Config.think, modelName: Config.model)
-            choice("Looking at pictures", .visionModel, .seeing, now: Config.visionModel)
+            choice("Looking at pictures", .visionModel, .seeing, now: Config.visionModel, allowCloud: false)
             thinkToggle("Think when looking at pictures", .visionThink, on: Config.visionThink, modelName: Config.visionModel)
-            choice("Writing programs", .codeModel, .seeing, now: Config.codeModel)
+            choice("Writing programs", .codeModel, .seeing, now: Config.codeModel, allowCloud: true)
             thinkToggle("Think before writing programs", .codeThink, on: Config.codeThink, modelName: Config.codeModel)
         } header: {
             Text("Models to use")
         } footer: {
-            note("Every model runs on this Mac. The list shows the models in Ollama that can do the job.")
+            note("Local models run in Ollama on this Mac. Pictures always stay local, even when OpenRouter is selected for thinking or coding.")
         }
         .disabled(model.engine.busy || store.busy)
-        .task { await store.check() }
+        .task {
+            openRouter.refresh()
+            await store.check()
+        }
+
+        Section {
+            LabeledContent("API key") {
+                HStack(spacing: 8) {
+                    SecureField(openRouter.hasKey ? "Saved in Keychain" : "sk-or-v1-…", text: $openRouter.key)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 220)
+                    Button("Save") { openRouter.save() }
+                        .disabled(openRouter.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if openRouter.hasKey {
+                        Button("Remove", role: .destructive) { openRouter.remove() }
+                    }
+                }
+            }
+            if !openRouter.status.isEmpty {
+                Text(openRouter.status).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("OpenRouter (Zero Data Retention)")
+        } footer: {
+            note("Enforces Zero Data Retention (data_collection: deny). Screenshots, personal memories, emails, phone numbers, usernames, paths, tokens, and password/secure fields are never sent — sensitive contexts fall back to local Ollama automatically.")
+        }
+        .disabled(model.engine.busy)
 
         Section("Axon’s own models") {
             ForEach(ModelSpec.Use.allCases.filter { !models(for: $0).isEmpty }, id: \.self) { use in
@@ -73,8 +124,10 @@ struct ModelSettings: View {
         }.disabled(p.fixedBy != nil || !store.thinks(modelName))
     }
     /// The first entry follows Axon's own list, so a new version of Axon can bring a newer model.
-    private func choice(_ title: String, _ p: Preference, _ use: ModelSpec.Use, now: String) -> some View {
-        let own = p == .model ? Config.defaultModel : Config.model, others = Set(store.choices(for: use) + [now]).subtracting([own]).sorted()
+    private func choice(_ title: String, _ p: Preference, _ use: ModelSpec.Use, now: String, allowCloud: Bool) -> some View {
+        let own = p == .model ? Config.defaultModel : (!allowCloud && OpenRouter.isOpenRouter(Config.model) ? Config.defaultModel : Config.model)
+        let cloud = allowCloud && openRouter.hasKey ? OpenRouter.presets : []
+        let others = Set(store.choices(for: use) + cloud + [now]).subtracting([own]).sorted()
         return Picker(selection: Binding(get: { now == own ? "" : now }, set: { model.choose(p, $0.isEmpty ? nil : $0) })) {
             Text("\(own) (recommended)").tag("")
             ForEach(others, id: \.self) { Text($0).tag($0) }

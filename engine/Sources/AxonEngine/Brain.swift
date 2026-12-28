@@ -43,8 +43,9 @@ extension Brain {
     public func chat(_ messages: [Message], tools: [Tool], onThought _: @escaping @MainActor (String) -> Void) async throws -> Message { try await chat(messages, tools: tools) }
 }
 
-/// The runtime for a model name. AXON_MODEL picks it: "apple" for the model built into macOS, anything else for Ollama.
+/// The runtime for a model name. AXON_MODEL picks it: "apple" for macOS's model, "openrouter/<id>" for privacy-filtered OpenRouter, anything else for Ollama.
 public func makeBrain(_ model: String = Config.model) -> Brain {
+    if OpenRouter.isOpenRouter(model) { return OpenRouter(model: model, think: Config.think) }
     guard model == "apple" else { return Ollama(model: model) }
     if #available(macOS 27, *) { return AppleBrain() }
     return Missing(reason: "Apple's model needs macOS 27 or later. Set AXON_MODEL to an Ollama model instead.")
@@ -84,6 +85,7 @@ public struct ChosenCoder: Brain {
 
 /// The model that writes programs. They are longer than a step, and need room for pictures.
 public func makeCoder(_ model: String = Config.codeModel, think: Bool = Config.codeThink) -> Brain {
+    if OpenRouter.isOpenRouter(model) { return OpenRouter(model: model, think: think, limit: think ? 16_384 : 6000) }
     var o = Ollama(model: model)
     o.think = think; o.context = 65_536; o.limit = think ? 30_000 : 6000
     // Without thinking a model tends to go on after its program with the next one. It should see what the first one did instead.
