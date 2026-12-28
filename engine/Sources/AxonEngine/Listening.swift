@@ -335,7 +335,7 @@ extension Engine {
         to source: S, chime: Bool = true, pause: @escaping (Bool) -> Void = { _ in }, playing: @escaping @Sendable () -> Bool = { true },
         look: @escaping @Sendable () async -> Pointed? = Pointed.look, transcribe: (@Sendable (PCM) async throws -> String)? = nil
     ) async throws where S.Element == PCM {
-        let recognizer = transcribe == nil ? try await startRecognizer(Config.speech, log: { log($0) }) : nil, apps = AppNames.installed()
+        let recognizer = transcribe == nil ? try await startRecognizer(Config.speech, log: { log($0) }) : nil, apps = SpokenAppNames.installed()
         let whisper = recognizer as? Whisper
         let recognize: @Sendable (PCM) async throws -> String = transcribe ?? { try await recognizer!.transcribe($0) }
         let show: @Sendable (String) -> Void = { [weak self] t in Task { @MainActor in self?.live = newest(t) } }

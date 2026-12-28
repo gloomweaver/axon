@@ -202,6 +202,7 @@ struct LanguageConfig: Decodable {
     var pointed_that: [String] = [], pointed_that_nouns: [String] = [], pointed_phrases: [String] = []
     var sandbox_put_verbs: [String] = [], sandbox_put_prep: [String] = [], sandbox_put_dest: [String] = [], sandbox_put_phrases: [String] = []
     var wake_greetings: [String] = []
+    var app_fix_verbs: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

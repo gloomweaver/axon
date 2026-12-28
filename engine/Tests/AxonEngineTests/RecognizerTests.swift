@@ -55,7 +55,7 @@ struct ComparisonTests {
     @Test func compares() async throws {
         let clips = try await Self.clips()
         var all: [(String, any Recognizer)] = []
-        let apps = AppNames(["Ghostty", "Calculator", "Visual Studio Code", "Telegram", "System Settings", "Notes", "Mail", "Safari"])
+        let apps = SpokenAppNames(["Ghostty", "Calculator", "Visual Studio Code", "Telegram", "System Settings", "Notes", "Mail", "Safari"])
         let only = ProcessInfo.processInfo.environment["AXON_ONLY"]
         if only != "apple" { all.append(("whisper", try await Whisper.start())) }
         if #available(macOS 26, *), only != "whisper" { all.append(("apple", try await AppleSpeech.start(Locale(identifier: "en-US")))) }
@@ -81,7 +81,7 @@ struct ComparisonTests {
 }
 
 @Test func fixesAppNames() {
-    let apps = AppNames(["Ghostty", "Visual Studio Code", "Notes", "Mail", "Maps", "Google Chrome", "Telegram"])
+    let apps = SpokenAppNames(["Ghostty", "Visual Studio Code", "Notes", "Mail", "Maps", "Google Chrome", "Telegram"])
     for heard in ["Ghosti", "Gosti", "ghost tea", "goes tea", "Ghosty"] { #expect(apps.fix("Axon, open \(heard).") == "Axon, open Ghostty.") }
     #expect(apps.fix("Axon, open Visual Studio Cone and the terminal") == "Axon, open Visual Studio Code and the terminal")
     #expect(apps.fix("open the notes") == "open the Notes")

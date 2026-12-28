@@ -191,5 +191,6 @@
   "sandbox_put_prep": ["in", "into", "to", "inside"],
   "sandbox_put_dest": ["sandbox", "vm", "virtual machine", "shared folder", "linux sandbox", "linux vm", "linux virtual machine"],
   "sandbox_put_phrases": [],
-  "wake_greetings": ["hey", "ok", "okay", "hi"]
+  "wake_greetings": ["hey", "ok", "okay", "hi"],
+  "app_fix_verbs": ["open", "launch", "start", "quit", "close", "switch to", "go to"]
 }

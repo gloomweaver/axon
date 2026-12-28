@@ -2,18 +2,30 @@ import Foundation
 
 /// Speech recognition does not know the names of the person's apps: "Ghostty" comes out as "ghost tea". After a word such
 /// as "open", this replaces words that sound like an installed app with its real name.
-public struct AppNames: Sendable {
+public struct SpokenAppNames: Sendable {
     private let names: [(name: String, key: String)]
     public init(_ names: [String]) { self.names = names.map { ($0, Self.key($0)) }.filter { $0.1.count > 2 } }
 
-    public static func installed() -> AppNames {
+    public static func installed() -> SpokenAppNames {
         let folders = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
         let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }
-        return AppNames(files.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) })
+        return SpokenAppNames(files.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) })
     }
 
+    private static let verbPattern: String = {
+        let verbs = Array(Set(LanguageConfig.all.flatMap(\.app_fix_verbs)))
+            .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+        guard !verbs.isEmpty else { return "(?!)" }
+        let articles = Array(Set(LanguageConfig.all.flatMap(\.article)))
+            .sorted { $0.count > $1.count }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+        let optArticle = articles.isEmpty ? "" : #"(?:(?:"# + articles.joined(separator: "|") + #")\s+)?"#
+        return #"(?i)\b(?:"# + verbs.joined(separator: "|") + #")\b\W+"# + optArticle
+    }()
+
     public func fix(_ text: String) -> String {
-        guard let verb = text.range(of: #"(?i)\b(?:open|launch|start|quit|close|switch to|go to)\b\W+(?:the\s+)?"#, options: .regularExpression) else { return text }
+        guard let verb = text.range(of: Self.verbPattern, options: .regularExpression) else { return text }
         var words: [Range<String.Index>] = []
         text.enumerateSubstrings(in: verb.upperBound..., options: .byWords) { _, r, _, stop in
             words.append(r); stop = words.count == 4
