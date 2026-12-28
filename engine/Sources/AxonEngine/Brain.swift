@@ -11,8 +11,14 @@ public struct Message {
 }
 public protocol Brain {
     func chat(_ messages: [Message], tools: [Tool]) async throws -> Message
+    /// The same, for a model that can pass on its reasoning while it writes it.
+    func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message
     /// Describes a base64 image.
     func look(_ image: String, _ question: String) async throws -> String
+}
+
+extension Brain {
+    public func chat(_ messages: [Message], tools: [Tool], onThought _: @escaping @MainActor (String) -> Void) async throws -> Message { try await chat(messages, tools: tools) }
 }
 
 public struct Ollama: Brain {
@@ -24,16 +30,27 @@ public struct Ollama: Brain {
     }()
     public init() {}
 
-    private func post(_ body: JSON) async throws -> JSON {
+    /// With onThought the answer comes in pieces, and the reasoning is passed on at once.
+    private func post(_ body: JSON, onThought: (@MainActor (String) -> Void)? = nil) async throws -> JSON {
         var r = URLRequest(url: url.appendingPathComponent("api/chat"))
         r.httpMethod = "POST"
-        r.httpBody = try JSONSerialization.data(withJSONObject: body.merging(["stream": false, "keep_alive": "15m"]) { a, _ in a })
-        let data: Data, reply: URLResponse
-        do { (data, reply) = try await Self.session.data(for: r) } catch let e as URLError where e.code == .cancelled { throw CancellationError() } catch let e as URLError
-            where e.code == .cannotConnectToHost
-        { throw AxonError("Ollama is not running. Start it with: ollama serve") }
-        let j = try? JSONSerialization.jsonObject(with: data) as? JSON
-        guard (reply as? HTTPURLResponse)?.statusCode == 200, let m = j?["message"] as? JSON else { throw AxonError("Ollama: \(j?["error"] as? String ?? "no answer")") }
+        r.httpBody = try JSONSerialization.data(withJSONObject: body.merging(["stream": onThought != nil, "keep_alive": "15m"]) { a, _ in a })
+        var all: JSON?, content = "", calls: [JSON] = []
+        do {
+            let (bytes, reply) = try await Self.session.bytes(for: r)
+            for try await line in bytes.lines {
+                let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? JSON
+                guard (reply as? HTTPURLResponse)?.statusCode == 200, let m = j?["message"] as? JSON else { throw AxonError("Ollama: \(j?["error"] as? String ?? "no answer")") }
+                all = m
+                content += m["content"] as? String ?? ""
+                calls += m["tool_calls"] as? [JSON] ?? []
+                if let t = m["thinking"] as? String, !t.isEmpty { await onThought?(t) }
+            }
+        } catch let e as URLError where e.code == .cancelled { throw CancellationError() } catch let e as URLError where e.code == .cannotConnectToHost {
+            throw AxonError("Ollama is not running. Start it with: ollama serve")
+        }
+        guard var m = all else { throw AxonError("Ollama: no answer") }
+        m["content"] = content; m["tool_calls"] = calls
         return m
     }
     static func encode(_ m: Message) -> JSON {
@@ -42,11 +59,13 @@ public struct Ollama: Brain {
         if let t = m.toolName { j["tool_name"] = t }
         return j
     }
-    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message {
-        let m = try await post([
+    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await chat(messages, tools: tools) { _ in } }
+    public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
+        let request: JSON = [
             "model": model, "messages": messages.map(Self.encode), "think": think, "options": ["temperature": 0, "num_ctx": 16_384, "num_predict": 4096] as JSON,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema] as JSON] as JSON },
-        ])
+        ]
+        let m = try await post(request, onThought: onThought)
         let calls = (m["tool_calls"] as? [JSON] ?? []).compactMap { $0["function"] as? JSON }.map { ToolCall($0["name"] as? String ?? "", $0["arguments"] as? JSON ?? [:]) }
         return Message(role: "assistant", content: m["content"] as? String ?? "", calls: calls)
     }

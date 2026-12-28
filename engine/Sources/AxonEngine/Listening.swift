@@ -192,10 +192,10 @@ extension Engine {
         let whisper = transcribe == nil ? try await Whisper.start() : nil
         defer { whisper?.stop(); hearing = nil }
         let listener = Listener(
-            ears: try ModelEars(), onState: { s in Task { @MainActor [weak self] in self?.hearing = s } },
+            ears: try ModelEars(), onState: { [weak self] s in Task { @MainActor in self?.hearing = s } },
             onWake: { if chime { Task { @MainActor in NSSound(named: "Tink")?.play() } } },
-            onText: { t, named in
-                Task { @MainActor [weak self] in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
+            onText: { [weak self] t, named in
+                Task { @MainActor in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
             },
             transcribe: transcribe ?? { try await whisper!.transcribe($0) })
         onPanic = { Task { await listener.sleep() } }

@@ -16,12 +16,12 @@ public protocol ToolProvider: AnyObject {
     func call(_ name: String, _ args: [String: Any], cancel: Cancellation) throws -> ToolResult?
 }
 
-public final class AxonTools: ToolProvider {
+public final class AxonTools: ToolProvider, @unchecked Sendable {
     let ax = Accessibility()
     /// UI work is serialized. Shell commands are not, so a long one does not block the UI.
     private let ui = NSLock()
 
-    public init(highlight: Bool) { if highlight { ax.highlight = Highlighter.flash } }
+    public init(highlight: Bool) { if highlight { ax.highlight = Pointer.move } }
 
     static func tool(_ name: String, _ desc: String, _ props: [String: Any] = [:], required: [String] = [], readOnly: Bool = false) -> [String: Any] {
         [

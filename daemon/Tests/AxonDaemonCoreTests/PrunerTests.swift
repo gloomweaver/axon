@@ -91,3 +91,19 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     #expect(Apps.closest("Calculater", in: all).first == "Calculator")
     #expect(Apps.closest("Photoshop", in: all).isEmpty)
 }
+@Test func pointerFlightAreaContainsWholeCurvedPath() {
+    let cases: [(CGPoint, CGRect)] = [
+        (CGPoint(x: 100, y: 200), CGRect(x: 1100, y: 188, width: 40, height: 24)),
+        (CGPoint(x: 1100, y: 200), CGRect(x: 100, y: 188, width: 40, height: 24)),
+        (CGPoint(x: 300, y: 100), CGRect(x: 280, y: 1000, width: 40, height: 24)),
+        (CGPoint(x: 200, y: 100), CGRect(x: 700, y: 2100, width: 40, height: 24)),
+    ]
+    for (from, target) in cases {
+        let f = Flight(from: from, target: target)
+        let inner = f.area.insetBy(dx: 24, dy: 24)
+        for i in 0...20 {
+            let p = f.position(Flight.duration * Double(i) / 20)
+            #expect(inner.contains(p), "point \(p) outside \(inner)")
+        }
+    }
+}

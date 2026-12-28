@@ -225,7 +225,7 @@ public final class ElementRegistry {
 
 public final class Accessibility {
     let registry = ElementRegistry()
-    /// Draws a box around a target before acting on it (host mode).
+    /// Shows the person what is about to be used (host mode).
     public var highlight: ((CGRect) -> Void)?
 
     public init() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0) }

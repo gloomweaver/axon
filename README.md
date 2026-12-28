@@ -24,7 +24,12 @@ Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report 
 **Dictation** types what you say straight into the app you are in, without the language model. Say "Axon, start dictation"
 and end with "stop dictation", or press Option-Command-D.
 
-The logo at the top of the screen shows what Axon is doing. It never takes the focus, and clicks go through it.
+The logo at the top of the screen shows what Axon is doing. The line under it names the step, such as "Pressing 7 in
+Calculator", with the gist of its reasoning while it thinks. Neither takes the focus, and clicks go through them. For every
+step with the full reasoning, choose "Show steps and reasoning" in the menu bar.
+
+**Axon has its own pointer.** It moves to each element that Axon uses, while your cursor stays where it is. A few apps
+accept only a real mouse click. For those your cursor jumps there and straight back.
 
 ![The logo while listening, thinking, acting and waiting for a yes](docs/logo.jpg)
 

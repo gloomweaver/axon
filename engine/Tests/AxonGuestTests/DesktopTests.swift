@@ -90,6 +90,25 @@ struct DesktopTests {
         try #require(Data(base64Encoded: image)).write(to: shots.appendingPathComponent("axon-sees.png"))
         try await screen(shot("person-sees.png"))
     }
+    @Test func showsItsStepsAndItsOwnPointerAndLeavesTheCursorAlone() async throws {
+        try await g.sh("pkill -x Calculator; true")
+        let cursor = try await g.pointer()
+        _ = try await api("/task", ["text": "press: 1, 2, Multiply, 7, Equals in Calculator"])
+        try await sees("the request") { $0.step.hasPrefix("“press") }
+        try await sees("the gist of the reasoning") { $0.step == "Thinking…" && $0.gist == "I need to open Calculator first" }
+        try await screen(shot("step-thinking.png"))
+        try await sees("the first press") { $0.step == "Pressing 1 in Calculator" }
+        try await screen(["wait", "150"] + shot("step-pressing.png"))
+        try await sees("the last press") { $0.step == "Pressing Equals in Calculator" }
+        let seen = try ok(try await g.call("screenshot", ["window_only": false]))
+        let image = try #require(seen.images.first)
+        try #require(Data(base64Encoded: image)).write(to: shots.appendingPathComponent("step-axon-sees.png"))
+        #expect(try await sees("the result") { $0.status == .idle }.step == "Pressed 5 buttons in Calculator.")
+        try await screen(shot("step-result.png"))
+        #expect(try await g.tree("Calculator").text.has(#"\b84\b"#))
+        #expect(try await g.pointer() == cursor)
+        try await sees("the end of the line") { $0.step.isEmpty }
+    }
     @Test func theShortcutEndsARunningCommandAndMutes() async throws {
         _ = try await api("/task", ["text": "shell: sleep 47"])
         try await sees("a question") { $0.status == .confirming }
@@ -147,9 +166,6 @@ struct DesktopTests {
     private func openHidden() async throws -> CuaDesktop {
         try await CuaDesktop.hidden(cua: try await MCPClient.stdio("tart", ["exec", "-i", g.name, driver, "mcp", "--legacy-mcp"]), own: try await g.open())
     }
-    private func pointer() async throws -> String {
-        try await g.sh("osascript -l JavaScript -e 'ObjC.import(\"CoreGraphics\"); const p = $.CGEventGetLocation($.CGEventCreate(null)); p.x + \",\" + p.y'")
-    }
 
     @Test func hidden1_calculatesWhileThePointerAndFocusStayPut() async throws {
         let archive = try #require(ProcessInfo.processInfo.environment["AXON_CUA_ARCHIVE"], "Set AXON_CUA_ARCHIVE to cua-driver-rs-0.86.0-darwin-arm64.tar.gz.")
@@ -164,12 +180,12 @@ struct DesktopTests {
         try await g.fresh("TextEdit", "com.apple.TextEdit")
         try await g.sh("pkill -x Calculator; sleep 0.5; open -a TextEdit /tmp/notes.txt; sleep 2; open -a TextEdit; sleep 0.5")
         shared.hidden = try await openHidden()
-        let v = shared.hidden!, p = try await pointer()
+        let v = shared.hidden!, p = try await g.pointer()
         #expect(try await g.front() == "TextEdit")
         _ = try ok(try await v.call("open_app", ["name": "Calculator"]))
         for key in ["1", "2", "Multiply", "7", "Equals"] { _ = try ok(try await v.call("click", ["id": try id(try ok(try await v.call("get_ui_tree", [:])), key, "Button")])) }
         #expect(try ok(try await v.call("get_ui_tree", [:])).text.has(#"\b84\b"#))
-        #expect(try await pointer() == p)
+        #expect(try await g.pointer() == p)
         #expect(try await g.front() == "TextEdit")
     }
     @Test func hidden2_typesIntoItsOwnCopyOfAnAppThePersonIsUsing() async throws {
@@ -198,9 +214,9 @@ struct DesktopTests {
         e.ask = {
             asked.append($0); return false
         }
-        let p = try await pointer(), a = Int.random(in: 12...91), b = Int.random(in: 3...9)
+        let p = try await g.pointer(), a = Int.random(in: 12...91), b = Int.random(in: 3...9)
         #expect(try await e.run("Use the Calculator app to work out \(a) times \(b) and tell me the result.").contains("\(a * b)"))
-        #expect(try await pointer() == p)
+        #expect(try await g.pointer() == p)
         #expect(try await g.front() == "TextEdit")
         #expect(asked.isEmpty)
         try await e.run("Use the shell to run the command: date")

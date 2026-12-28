@@ -60,6 +60,10 @@ final class Guest: @unchecked Sendable {
     func tree(_ app: String = "axon-testapp") async throws -> ToolOutput { try ok(try await call("get_ui_tree", ["app_name": app])) }
     func front() async throws -> String { try await call("frontmost_app").text }
     func events() async throws -> [String] { try await sh("cat /tmp/axon-testapp.log").trimmed.components(separatedBy: "\n") }
+    /// Where the person's cursor is.
+    func pointer() async throws -> String {
+        try await sh("osascript -l JavaScript -e 'ObjC.import(\"CoreGraphics\"); const p = $.CGEventGetLocation($.CGEventCreate(null)); Math.round(p.x) + \",\" + Math.round(p.y)'")
+    }
     func launch(_ args: String = "") async throws {
         try await sh(
             "pkill -x axon-testapp; rm -f /tmp/axon-testapp.log; (nohup /tmp/axon-testapp \(args) >/dev/null 2>&1 &); for i in {1..80}; do grep -q ready /tmp/axon-testapp.log 2>/dev/null && exit 0; sleep 0.1; done; exit 1"
