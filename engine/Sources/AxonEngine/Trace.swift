@@ -112,9 +112,21 @@ final class Recorder: @unchecked Sendable {
         }
     }
     private func clean(_ s: String) -> String { secrets.reduce(Self.masked(s)) { $0.replacingOccurrences(of: $1, with: "•••") } }
+    private static let secretPattern: String = {
+        func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+            Array(Set(LanguageConfig.all.flatMap { $0[keyPath: key] }))
+                .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+                .map { NSRegularExpression.escapedPattern(for: $0) }
+                .joined(separator: "|")
+        }
+        let labels = alt(\.secret_labels), connectors = alt(\.secret_connectors)
+        guard !labels.isEmpty else { return "(?!)" }
+        let sep = connectors.isEmpty ? "[:=]" : "(?:[:=]|(?:\(connectors))\\b)"
+        return #"(?i)\b("# + labels + #")("?\s*"# + sep + #"\s*"?)[^\s"]+"#
+    }()
     /// Takes out what is plainly a password or a key, wherever it stands.
     static func masked(_ s: String) -> String {
-        s.replacing(#"(?i)\b(pass(?:word|code|phrase)?|pwd|pin|secret|token|api[_ -]?key|пароль)("?\s*(?:[:=]|is\b|это\b)\s*"?)[^\s"]+"#, with: "$1$2•••")
+        s.replacing(secretPattern, with: "$1$2•••")
             .replacing(#"(?i)(--?(?:password|passwd|token|secret)[ =])\S+"#, with: "$1•••")
             .replacing(#"(?i)\b(bearer )\S+"#, with: "$1•••")
             .replacing(#"\b(?:sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA|hf_)[\w-]{12,}"#, with: "•••")

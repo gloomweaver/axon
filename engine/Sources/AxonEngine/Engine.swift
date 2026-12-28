@@ -67,7 +67,6 @@ public final class Engine: AgentHost {
     var onPanic: () -> Void = {}, onDictate: () -> Void = {}, onMute: (Bool) -> Void = { _ in }, hearing: Status?
     var phase = Status.thinking
 
-<<<<<<< HEAD
     public let settings: Settings, voice: Voice
     /// A wake phrase and the model that hears it. The id tells the listener that it changed.
     struct Wake { let phrase: WakePhrase, head: WakeHead?, id = UUID() }
@@ -94,10 +93,8 @@ public final class Engine: AgentHost {
     private(set) var aloud = false
     /// The request has read something aloud already.
     private var hasRead = false
-=======
     /// Where requests are recorded. Nil records nothing.
     public var traces: TraceStore?
->>>>>>> cf0e3a9 (feat: record every request and show it on a Debug page)
 
     /// The macOS and Linux VMs.
     public let mac: SandboxControl, linux: SandboxControl
