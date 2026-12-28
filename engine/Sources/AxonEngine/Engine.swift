@@ -357,11 +357,12 @@ public final class Engine: AgentHost {
 
     /// Runs one request in the person's own words and returns the answer. `aloud` also speaks the answer, unless the person
     /// switched that off. A request that ends in "read it aloud" is read in any case.
+    /// `byPerson` is false when another program sent it. Such a request cannot change the memories.
     @discardableResult
-    public func run(_ text: String, spoken: Bool = false, aloud: Bool = false, sound: PCM = [], seen: Task<Pointed?, Never>? = nil) async throws -> String {
-        try await run(text, spoken: spoken || aloud, aloud: aloud, sound: sound, bySound: false, seen: seen)
+    public func run(_ text: String, spoken: Bool = false, aloud: Bool = false, sound: PCM = [], byPerson: Bool = true, seen: Task<Pointed?, Never>? = nil) async throws -> String {
+        try await run(text, spoken: spoken || aloud, aloud: aloud, sound: sound, bySound: false, byPerson: byPerson, seen: seen)
     }
-    func run(_ text: String, spoken: Bool = false, aloud: Bool = false, sound: PCM = [], bySound: Bool, seen: Task<Pointed?, Never>? = nil) async throws -> String {
+    func run(_ text: String, spoken: Bool = false, aloud: Bool = false, sound: PCM = [], bySound: Bool, byPerson: Bool = true, seen: Task<Pointed?, Never>? = nil) async throws -> String {
         if let change = settings.hear(text) {
             let said = change()
             log(said)
@@ -376,10 +377,10 @@ public final class Engine: AgentHost {
         if !bySound { lastTask = text }
         self.bySound = bySound
         defer { self.bySound = false }
-        return try await run(Intent.parse(text, profile: profiles.find), spoken: spoken || aloud, aloud: aloud, sound: sound, raw: text, seen: seen)
+        return try await run(Intent.parse(text, profile: profiles.find), spoken: spoken || aloud, aloud: aloud, sound: sound, byPerson: byPerson && !bySound, raw: text, seen: seen)
     }
     /// The note goes in front of the answer.
-    func run(_ intent: Intent, spoken: Bool = false, aloud: Bool = false, sound: PCM = [], note: String = "", raw: String? = nil, seen: Task<Pointed?, Never>? = nil) async throws -> String {
+    func run(_ intent: Intent, spoken: Bool = false, aloud: Bool = false, sound: PCM = [], byPerson: Bool = true, note: String = "", raw: String? = nil, seen: Task<Pointed?, Never>? = nil) async throws -> String {
         await visitors.yield()
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         voice.stop()
@@ -390,7 +391,7 @@ public final class Engine: AgentHost {
         cachedGist = ""
         trailVersion += 1
         let recorded = raw ?? intent.task
-        let work = Task { try await Trace.record(recorded, spoken: spoken || aloud, sound: sound, in: traces) { try await perform(intent, note, raw: recorded, seen: seen) } }
+        let work = Task { try await Trace.record(recorded, spoken: spoken || aloud, sound: sound, in: traces) { try await perform(intent, note, raw: recorded, byPerson: byPerson, seen: seen) } }
         running = work
         defer { running = nil; touch() }
         do {
@@ -436,7 +437,11 @@ public final class Engine: AgentHost {
     /// Ends what Axon is saying and nothing else.
     public func hush() { voice.stop() }
     static let stopped = "Stopped."
-    private func perform(_ intent: Intent, _ note: String, raw: String, seen: Task<Pointed?, Never>?) async throws -> String {
+    private func perform(_ intent: Intent, _ note: String, raw: String, byPerson: Bool, seen: Task<Pointed?, Never>?) async throws -> String {
+        if byPerson, memories != nil, let answer = try await talk(raw) {
+            log(answer)
+            return answer
+        }
         pointed = Pointed.isMeant(in: raw) ? await seen?.value : nil
         defer { pointed = nil }
         if let pointed, pointed.hasSelection, Intent.putsInSandbox(raw) {
@@ -458,11 +463,73 @@ public final class Engine: AgentHost {
             "On \(mode.rawValue), \(intent.mode == nil ? "which was chosen before" : "which the request names"). Thinking is \(Config.think ? "on" : "off").")
         if intent.task.isEmpty { return "Now using \(profileName.map { "the \($0) profile" } ?? mode.rawValue)." }
         if !note.isEmpty { log(note) }
+        previous = (intent.task, Date())
         let body = if let a = try await skillAnswer(intent.task) { a } else { try await agent.run(intent.task, note: pointed?.note(mode)) }
         let answer = (note.isEmpty ? "" : note + " ") + body
         log(answer)
         return answer
     }
+
+    private var previous: (task: String, at: Date)?
+    /// The memory that was saved last, for "forget that".
+    private var saved: String?
+    /// The request that went wrong, while Axon waits to hear what was meant.
+    private var unclear: String?
+    /// Handles what a person says about memories, and corrections of the last request. Nil when the text is a request like any other.
+    private func talk(_ text: String) async throws -> String? {
+        let last = previous.flatMap { $0.at.timeIntervalSinceNow > -900 ? $0.task : nil }
+        let said = MemoryTalk.parse(text, afterRequest: last != nil)
+        if let task = unclear {
+            unclear = nil
+            if text.has(#"(?i)^(?:never ?mind|cancel|stop|nothing|неважно|отмена|ничего|не надо)[\s.!]*$"#) { return "All right." }
+            switch said {
+            case nil: return try await correct(task, text.trimmed)
+            case .correct(let meant, _): return try await correct(task, meant.isEmpty ? text.trimmed : meant)
+            default: break
+            }
+        }
+        switch said {
+        case nil: return nil
+        case .forget:
+            guard let id = saved, let memories else { return nil }
+            try await Task.detached { try memories.delete(id) }.value
+            saved = nil
+            return "I forgot it."
+        case .remember(let what):
+            let here = what.has(#"(?i)\b(?:here|in this app|on this (?:site|page)|здесь|тут|в этом приложении|на этом сайте)\b"#)
+            return await keep(Memory(own: true, place: here ? agent.where : nil, text: what))
+        case .correct(let meant, let remember):
+            // Whatever Axon learned that led here gets less trust.
+            if let memories, remembers {
+                let ids = Set(agent.given.map(\.id))
+                try? await Task.detached { try memories.used(ids, helped: false) }.value
+            }
+            guard remember, let last else { return nil }
+            if meant.isEmpty {
+                unclear = last
+                return "What did you mean? I will do that and remember it."
+            }
+            return try await correct(last, meant)
+        }
+    }
+    private func correct(_ task: String, _ meant: String) async throws -> String {
+        let short = task.count > 120 ? "\(task.prefix(120))…" : task
+        // Before the work, so that a request that is stopped does not lose it.
+        let kept = await keep(Memory(own: true, text: meant.has(#"(?i)\b(?:by|when i say)\b.+\bi mean\b|имею в\s?виду"#) ? meant : "By “\(short)” I mean: \(meant)"))
+        previous = (task, Date())
+        let answer = try await agent.run("That was not what I asked for with “\(task)”. I meant: \(meant). Look at what is there now, and put it right.")
+        return "\(answer) \(kept)"
+    }
+    /// Saves one of the person's own and says so, or says why not.
+    private func keep(_ m: Memory) async -> String {
+        guard let memories, memories.isOn else { return "Memories are switched off in the settings, so I did not save this." }
+        do { try await Task.detached { try memories.save(m) }.value } catch {
+            return "I did not save this as a memory. \(error.localizedDescription)\(error as? Keys.Problem == .refused ? " You can unlock it on the Memories page of the settings." : "")"
+        }
+        saved = m.id
+        return "I will remember: \(m.text). Say “forget that” to undo it."
+    }
+
     public func fail(_ e: Error) { errorUntil = Date(timeIntervalSinceNow: 4); log("Error: \(e.localizedDescription)") }
 
     /// Speech goes straight into the focused field, always on the current display.
@@ -605,7 +672,7 @@ public final class Engine: AgentHost {
         // Said by voice this needs no question, but a sound can be a mistake.
         if bySound, try await !confirm("Delete the sandbox and start a clean one") { throw AxonError("The sandbox was not reset.") }
         await disconnect()
-        agent.forget()
+        agent.forget(); previous = nil; unclear = nil
         try await sandbox.reset()
     }
 
@@ -713,7 +780,7 @@ public final class ControlServer {
             await e.setTarget(m); return ok()
         case "POST /task":
             guard !e.busy || e.visitors.working else { return ok(false) }
-            Task { _ = try? await e.run(j["text"] as? String ?? "") } // run() records its own errors
+            Task { _ = try? await e.run(j["text"] as? String ?? "", byPerson: false) } // run() records its own errors
             return ok()
         default: return (404, Data("{\"ok\":false}".utf8))
         }

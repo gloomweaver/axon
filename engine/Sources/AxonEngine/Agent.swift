@@ -207,6 +207,8 @@ final class Agent {
         return Self.asking
     }
 
+    /// Where the last screen was.
+    var `where`: Memory.Place? { app.map { place($0, site) } }
     private func place(_ app: AppRef, _ site: String?) -> Memory.Place {
         var p = Memory.Place(app: app.name, site: site)
         p.linux = host.mode == .vmLinux
