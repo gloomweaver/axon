@@ -59,6 +59,7 @@ final class Agent {
     private var part = ""
     /// The request, and the buttons it did not ask for that the model tried to press.
     private var task = "", tried: Set<String> = []
+    private var programAsked = Programmer.Asked()
     /// Tools for the engine, not for the model.
     static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard", "pointed_at", "record", "find_step", "do_step", "pixels", "mouse", "watch", "frame"]
     static let program = Tool(
@@ -117,7 +118,7 @@ final class Agent {
         for i in history.indices { history[i].notes = nil }
         skillPressed = skillButtons.filter { $0.label.has(Gates.riskyLabel) }
         if let initialScreen, !initialScreen.isError { self.screen = Screen(initialScreen) }
-        self.task = task; given = []; asked = nil; trail = Trail(task); tried = []; feed.forget(); pressed = [:]
+        self.task = task; given = []; asked = nil; programAsked = Programmer.Asked(); trail = Trail(task); tried = []; feed.forget(); pressed = [:]
         if !host.remembers { trail.close() }
         history.append(Message(role: "user", content: task, tree: initialScreen?.isError == false ? initialScreen?.text : nil))
         history[history.count - 1].note = note
@@ -499,7 +500,8 @@ final class Agent {
         host.show(part + Activity.describe(name, args, element: elements[elementID(args["id"])], app: lands, hasSecureField: elements.values.contains { $0.role == "SecureTextField" }))
         let element = elements[elementID(args["id"])]
         let again = name == "click" ? skillPressed.firstIndex { $0.label == element?.label } : nil
-        let action = Action(mode: host.mode, tool: name, args: args, app: lands, element: element)
+        var action = Action(mode: host.mode, tool: name, args: args, app: lands, element: element)
+        action.swayed = programAsked.count > 0 && name != Self.program.name // a program asks before each risky step itself
         let once = Gates.irreversible(action)
         var question = again.map { "Click \"\(skillPressed[$0].label)\" again. The skill already did" } ?? Gates.question(action)
         if let label = Gates.unasked(action, task, on: Array(elements.values)) {
@@ -572,7 +574,7 @@ final class Agent {
         if !mode.isVM, Gates.isSensitive(app) { return ToolOutput("Programs may not run in \(app.name).", isError: true) }
         let p = Programmer(
             brain: coder, judge: brain, store: programs, app: app, call: { try await target.call($0, $1) },
-            allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) })
+            allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) }, asked: programAsked)
         // The person's own words count. A small model puts them its own way after a look at a part of the page, and names only what it saw.
         let end = try await p.solve(task)
         return ToolOutput(end.text, isError: !end.done)
