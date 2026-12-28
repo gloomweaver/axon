@@ -118,7 +118,7 @@ final class Agent {
         history[history.count - 1].note = note
         if host.remembers { history[history.count - 1].notes = await recall((try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { AppRef($0) }.map { place($0, nil) }) }
         defer { for i in history.indices { history[i].note = nil }; skillPressed = [] }
-        var results: [String: Int] = [:], silent = 0, doubted = false, acted = false
+        var results: [String: Int] = [:], silent = 0, doubted = false, acted = false, edits = 0, counted = false
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
@@ -138,6 +138,13 @@ final class Agent {
             history.append(reply)
             if reply.calls.isEmpty {
                 let answer = Answer.plain(reply.content, ids: Set((screen?.elements ?? [:]).keys))
+                if edits >= 6, let gap = try await shortfall(task, answer, target) {
+                    if counted { return "It may not be finished. \(gap)" }
+                    counted = true
+                    host.log("Not done yet: \(gap)")
+                    history.append(Message(role: "user", content: "It does not look finished. \(gap)\nCompare that with the request. If something it asks for is missing, do the rest, and nothing beyond it. If you cannot, say how much is done and what is missing."))
+                    continue
+                }
                 guard !doubted, unseenNumber(in: answer) != nil else { return answer }
                 doubted = true
                 // The app may have been slower than the last look at it.
@@ -163,7 +170,10 @@ final class Agent {
                     try Task.checkCancellation()
                     out = ToolOutput("Error: \(error.localizedDescription)", isError: true)
                 }
-                if !out.isError { trail.did(c, touched, at: start) }
+                if !out.isError {
+                    trail.did(c, touched, at: start)
+                    if ["click", "type"].contains(c.name) { edits += 1 }
+                }
                 // The player showed that all of it worked, so there is nothing left to think about.
                 if c.name == "find_online", reply.calls.count == 1, let answer = out.structured?["answer"] as? String {
                     history += [Message(role: "tool", content: out.text, toolName: c.name), Message(role: "assistant", content: answer)]
@@ -269,6 +279,39 @@ final class Agent {
         }
         let new = numbers(answer).filter { !asked.contains($0) }
         return new.contains { seen.contains($0) || spelled($0) } ? nil : new.first
+    }
+
+    private static let counterPattern: String = {
+        let words = Array(Set(LanguageConfig.all.flatMap(\.counter_of))).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }.map { NSRegularExpression.escapedPattern(for: $0) }
+        guard !words.isEmpty else { return "(?!)" }
+        return #"(?i)(?<![\d.,])(\d{1,6}) (?:"# + words.joined(separator: "|") + #") (\d{1,6})(?![\d.,]*\d)"#
+    }()
+
+    /// A counter in the window that is not full, such as "8 of 28 selected", when the request asks for all of it. Models read such a line as a success.
+    static func unfilled(_ task: String, _ window: String, _ brain: Brain) async throws -> String? {
+        let open = window.components(separatedBy: "\n").filter { line in
+            guard let m = line.match(counterPattern), let a = m[1].flatMap({ Int($0) }), let b = m[2].flatMap({ Int($0) }) else { return false }
+            return a < b
+        }
+        for line in open.prefix(3) {
+            let says = line.replacing(#"^\s*(?:(?:\[\d+\]|#\d+)\s*)?"#, with: "").trimmed.prefix(200)
+            let ask = "The request: \(task)\nThe window now says: \(says)\nDoes the first number count things that the request wants done, and does the request want all of them done? The number of a page, a step or a search result does not count. Reply YES or NO."
+            guard try await brain.chat([Message(role: "user", content: ask)], tools: []).content.has(#"(?i)^\W*yes\b"#) else { continue }
+            // "Delete the two oldest" with "2 of 45 deleted" is done, and must not go on.
+            let kind = "The request: \(task)\nThe window now says: \(says)\nWhat does this line mean for the request?\nA: it counts exactly the things that the request wants done, and some are still missing\nB: the request is about fewer things than the second number\nC: it counts something else, such as pages, steps, search results or points\nReply with one letter."
+            if try await !brain.chat([Message(role: "user", content: kind)], tools: []).content.has(#"(?i)^\W*[BC]\b"#) { return "The window says: \(says)" }
+        }
+        return nil
+    }
+
+    /// What a long task still lacks, or nil. After many steps a model tends to call it done without counting.
+    private func shortfall(_ task: String, _ answer: String, _ target: ToolClient) async throws -> String? {
+        // Also what is scrolled out of view, where forgotten things usually are.
+        guard let app, case let now = try await target.call("get_ui_tree", ["app_name": app.name, "whole": true]), !now.isError else { return nil }
+        if let gap = try await Self.unfilled(task, now.text, brain) { return gap }
+        let ask = "The request: \(task)\nAn agent worked on it and says: \(answer.trimmed.prefix(600))\nThe window of \(app.name) now, with what is scrolled out of view:\n\(now.text.prefix(16_000))\n\nCompare what was asked for with what the window shows, in numbers where it has any, such as 7 of 9. What the window does not show does not count as missing. Say in one short sentence how much is done. Then write DONE: YES, or DONE: NO when the window shows that something asked for is missing."
+        let reply = try await brain.chat([Message(role: "user", content: ask)], tools: []).content.trimmed
+        return reply.has(#"DONE\W+NO\b"#) ? String(reply.replacing(#"[\s*]*DONE\W+NO\W*"#, with: " ").trimmed.prefix(300)) : nil
     }
 
     /// A long number or an address in a text to type that nobody gave: it is neither in the request nor on a screen or in a result so far.
