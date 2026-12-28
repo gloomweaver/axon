@@ -79,10 +79,18 @@ let big = CGRect(x: 0, y: 0, width: 400, height: 300)
     @Test func parsesChords() throws {
         #expect(try Input.parse("cmd+k") == Chord(key: 40, modifiers: [.command]))
         #expect(try Input.parse("Command + Shift + Left") == Chord(key: 123, modifiers: [.command, .shift]))
+        #expect(try Input.parse("shift command N") == Chord(key: 45, modifiers: [.shift, .command]))
         #expect(try Input.parse("cmd+plus") == Chord(key: 24, modifiers: [.command, .shift]))
         #expect(throws: ToolError.self) { try Input.parse("cmd") }
         #expect(throws: ToolError.self) { try Input.parse("cmd+a+b") }
         #expect(throws: ToolError.self) { try Input.parse("cmd+wat") }
+    }
+}
+@Test func opensOnlyWebAddresses() throws {
+    #expect(try AxonTools.webAddress("youtube.com").absoluteString == "https://youtube.com")
+    #expect(try AxonTools.webAddress(" http://example.com/a?b=1 ").absoluteString == "http://example.com/a?b=1")
+    for bad in ["file:///etc/passwd", "javascript://x/%0aalert(1)", "javascript:alert(1)", "ssh://example.com", "https://", "https://user:secret@example.com", "-a Terminal"] {
+        #expect(throws: ToolError.self, "\(bad)") { try AxonTools.webAddress(bad) }
     }
 }
 @Test func suggestsAppsThatSoundAlike() {

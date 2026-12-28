@@ -9,7 +9,10 @@ public struct Message {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }
 }
+/// A model runtime. The agent keeps the history and runs the tools, so a brain only answers one step.
 public protocol Brain {
+    /// One step: the calls to make next, or text without calls when the task is over. The first message is the system prompt.
+    /// A brain with a small context shortens the messages itself.
     func chat(_ messages: [Message], tools: [Tool]) async throws -> Message
     /// The same, for a model that can pass on its reasoning while it writes it.
     func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message
@@ -21,14 +24,19 @@ extension Brain {
     public func chat(_ messages: [Message], tools: [Tool], onThought _: @escaping @MainActor (String) -> Void) async throws -> Message { try await chat(messages, tools: tools) }
 }
 
+/// The runtime for a model name. AXON_MODEL picks it.
+public func makeBrain(_ model: String = Config.model) -> Brain {
+    Ollama(model: model)
+}
+
 public struct Ollama: Brain {
-    var url = Config.ollama, model = Config.model, vision = Config.visionModel, think = Config.think
+    var url = Config.ollama, model: String, vision = Config.visionModel, think = Config.think
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 300; c.connectionProxyDictionary = [:]
         return URLSession(configuration: c)
     }()
-    public init() {}
+    public init(model: String = Config.model) { self.model = model }
 
     /// With onThought the answer comes in pieces, and the reasoning is passed on at once.
     private func post(_ body: JSON, onThought: (@MainActor (String) -> Void)? = nil) async throws -> JSON {

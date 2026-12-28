@@ -23,24 +23,12 @@ public enum Gates {
         #"(?i)^com\.apple\.(terminal|keychainaccess|passwords|systempreferences|securityagent|scripteditor2)$|^com\.googlecode\.iterm2$|^com\.mitchellh\.ghostty$|^dev\.warp\.|^net\.kovidgoyal\.kitty$|^(io|org)\.alacritty|^com\.github\.wez\.wezterm$|1password|bitwarden|dashlane|lastpass|keepass|enpass|protonpass|nordpass"#
     static let sensitiveNames = #"(?i)\b(terminal|iterm|ghostty|warp|kitty|1password|bitwarden|passwords|keychain|wallet|bank(ing)?|revolut|paypal|wise|coinbase|binance|metamask|ledger)\b"#
     static let messaging = #"(?i)^com\.apple\.(mail|mobilesms)$|slack|telegram|whatsapp|discord|signal|outlook|teams|spark|messenger|viber|zoom"#
-    /// Labels that send, publish, pay for, or destroy something, loaded from per-language `risky-buttons/<lang>.txt` files.
-    static let riskyLabel: String = loadRiskyLabels(from: Bundle.module.url(forResource: "risky-buttons", withExtension: nil))
-
-    static func loadRiskyLabels(from dir: URL?) -> String {
-        guard let dir, let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return "(?!)" }
-        let words = files
-            .filter { $0.pathExtension == "txt" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .flatMap { url -> [String] in
-                (try? String(contentsOf: url, encoding: .utf8))?
-                    .components(separatedBy: .newlines)
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty && !$0.hasPrefix("#") } ?? []
-            }
-            .map { NSRegularExpression.escapedPattern(for: $0) }
+    /// Labels that send, publish, pay for, or destroy something, loaded from `languages/<lang>.json` (`risky_buttons`).
+    static let riskyLabel: String = {
+        let words = LanguageConfig.all.flatMap(\.risky_buttons).map { NSRegularExpression.escapedPattern(for: $0) }
         guard !words.isEmpty else { return "(?!)" }
         return #"(?i)\b(?:"# + words.joined(separator: "|") + #")\b"#
-    }
+    }()
 
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {
@@ -94,5 +82,71 @@ public struct Intent: Equatable {
         task = task.replacingCharacters(in: r, with: " ").replacing(#"\s+([,.!?])"#, with: "$1").replacing(#"\s{2,}"#, with: " ").trimmed
         if task.has(#"(?i)^(?:please )?(?:switch to|use|go|work|run(?: this| it)?|open(?: this| it)?|do(?: this| it)?|switch)?[\s,.!:]*$"#) { task = "" }
         return Intent(mode: mode, task: task)
+    }
+}
+
+/// Per-language word lists loaded from bundled `Resources/languages/<lang>.json` files.
+struct LanguageConfig: Decodable {
+    var risky_buttons: [String] = []
+    var polite: [String] = [], open_app: [String] = [], open_page: [String] = []
+    var particle: [String] = [], article: [String] = [], app_suffix: [String] = []
+    var in_browser: [String] = [], stop_app: [String] = [], stop_browser: [String] = [], tlds: [String] = []
+
+    static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
+
+    static func load(from dir: URL?) -> [LanguageConfig] {
+        guard let dir, let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
+        return files
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .compactMap { try? JSONDecoder().decode(LanguageConfig.self, from: Data(contentsOf: $0)) }
+    }
+}
+
+/// Requests that need no model. Phrase lists are loaded from per-language `languages/<lang>.json` files.
+enum Shortcut {
+    private struct Patterns {
+        var openApp, stopApp, openPage, sites, stopBrowser: String
+    }
+    private static let patterns: Patterns? = build(from: LanguageConfig.all)
+
+    private static func build(from lists: [LanguageConfig]) -> Patterns? {
+        func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+            let unique = Array(Set(lists.flatMap { $0[keyPath: key] })).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+            return unique.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+        }
+        let openAppVerbs = alt(\.open_app), openPageVerbs = alt(\.open_page)
+        guard !openAppVerbs.isEmpty, !openPageVerbs.isEmpty else { return nil }
+        let polite = alt(\.polite), particle = alt(\.particle), article = alt(\.article), appSuffix = alt(\.app_suffix)
+        let inBrowser = alt(\.in_browser), stopApp = alt(\.stop_app), stopBrowser = alt(\.stop_browser), tlds = alt(\.tlds)
+        let optPrefix = polite.isEmpty ? "" : "(?:(?:\(polite)) )?"
+        let optParticle = particle.isEmpty ? "" : "(?: (?:\(particle)))?"
+        let optArticle = article.isEmpty ? "" : "(?: (?:\(article)))?"
+        let suffixParts = [appSuffix, polite].filter { !$0.isEmpty }.joined(separator: "|")
+        let optAppSuffix = suffixParts.isEmpty ? "" : "(?: (?:\(suffixParts)))?"
+        let optPageSuffix = polite.isEmpty ? "" : "(?: (?:\(polite)))?"
+        let page = #"((?:https?://)?(?:[\p{L}\p{N}-]+\.)+([\p{L}]{2,})(/\S*?)?)"#
+        let browserClause = inBrowser.isEmpty ? "" : #"(?: (?:"# + inBrowser + #") (\p{L}[\p{L}\p{N} ]*?))?"#
+        return Patterns(
+            openApp: #"(?i)^"# + optPrefix + #"(?:"# + openAppVerbs + #")"# + optParticle + optArticle + #" ([\p{L}\p{N}][\p{L}\p{N} +&'-]*?)"# + optAppSuffix + #"[.!]?$"#,
+            stopApp: stopApp.isEmpty ? "(?!)" : #"(?i)(^| )("# + stopApp + #")( |$)"#,
+            openPage: #"(?i)^"# + optPrefix + #"(?:"# + openPageVerbs + #")"# + optParticle + #" "# + page + browserClause + optPageSuffix + #"[.!]?$"#,
+            // "report.pdf" is a file. Countries that share their letters with a kind of file are left to the model.
+            sites: #"(?i)^("# + (tlds.isEmpty ? "" : tlds + "|") + #"(?!md|rs|py|sh|pl|ps|js|ts|cs|cc|so|gz|rb|go|ml|db)[a-z]{2})$"#,
+            stopBrowser: stopBrowser.isEmpty ? "(?!)" : #"(?i)(^| )("# + stopBrowser + #")( |$)"#
+        )
+    }
+
+    /// The name in "open Safari" and nothing longer. It may turn out not to be an app.
+    static func appToOpen(_ task: String) -> String? {
+        guard let p = patterns, let name = task.trimmed.match(p.openApp)?[1], name.split(separator: " ").count <= 4, !name.has(p.stopApp) else { return nil }
+        return name
+    }
+    /// The arguments of open_app for "open example.com in Safari" and nothing longer. Without a browser the default one is used.
+    static func pageToOpen(_ task: String) -> [String: String]? {
+        guard let p = patterns, let m = task.trimmed.match(p.openPage), let url = m[1], let end = m[2] else { return nil }
+        guard end.has(p.sites) || url.has("(?i)^(https?://|www\\.)") else { return nil }
+        if let app = m[4] { return app.split(separator: " ").count <= 3 && !app.has(p.stopBrowser) ? ["name": app, "url": url] : nil }
+        return ["url": url]
     }
 }
