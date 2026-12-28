@@ -19,6 +19,10 @@ Thinking is shown at 4× speed.
 
 Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report and unzip it."
 
+**Show it once.** Say "Axon, learn how I export weekly reports", do the steps, and say "Axon, done". Check the list of
+steps and save it. From then on, "Axon, export weekly reports" repeats them without the language model. See
+[Skills](#skills).
+
 **Websites are read as pages, not as pictures.** In a sandbox, Axon works in Chrome over its DevTools protocol. The model gets a
 short text with numbered links, buttons and fields, also from inside shadow roots and frames of the same site. Clicks and typing arrive
 as real input. Password and card fields are left to you, and Axon stops at a page that asks whether you are human.
@@ -260,6 +264,25 @@ Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.
 /Applications/CuaDriver.app/Contents/MacOS/cua-driver telemetry disable
 /Applications/CuaDriver.app/Contents/MacOS/cua-driver permissions grant
 ```
+
+## Skills
+
+A skill is a recording of what you clicked, chose and typed, kept by name: the app, the menu path, the button's role and
+title. Positions on the screen are not used. It works on this screen and in the macOS sandbox.
+
+- **While it records**, a red line at the top of the screen says so. "Axon, done", *Finish recording* in the menu and
+  Command-Shift-Escape all end it, and it ends by itself after 15 minutes. It needs no permission beyond Accessibility.
+- **Never recorded:** password fields, fields named like a password or card number, and anything in terminals and password
+  managers. A replay waits for you to type a password yourself.
+- **Before it is saved**, you see every step. You can change the text, leave steps out, or press *Ask each time*
+  for a text that differs, such as a file name.
+- **Dates move along.** "Report – 24 Dec", recorded on 24 December, means the day of the replay.
+- **When the screen does not match**, because a button is missing or a dialog says something else, the replay stops and the
+  model goes on from there. It is told which steps are done, and nothing is pressed a second time without asking you.
+- **Confirmations stay.** On your own desktop, a skill that sends or deletes something asks every time.
+
+Drags cannot be recorded. Say "list my skills" or "forget how to export weekly reports", or use *Skills* in the menu.
+Skills are JSON files in `~/.axon/skills`.
 
 ## Settings
 
