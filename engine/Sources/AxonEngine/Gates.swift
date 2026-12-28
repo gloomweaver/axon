@@ -23,9 +23,24 @@ public enum Gates {
         #"(?i)^com\.apple\.(terminal|keychainaccess|passwords|systempreferences|securityagent|scripteditor2)$|^com\.googlecode\.iterm2$|^com\.mitchellh\.ghostty$|^dev\.warp\.|^net\.kovidgoyal\.kitty$|^(io|org)\.alacritty|^com\.github\.wez\.wezterm$|1password|bitwarden|dashlane|lastpass|keepass|enpass|protonpass|nordpass"#
     static let sensitiveNames = #"(?i)\b(terminal|iterm|ghostty|warp|kitty|1password|bitwarden|passwords|keychain|wallet|bank(ing)?|revolut|paypal|wise|coinbase|binance|metamask|ledger)\b"#
     static let messaging = #"(?i)^com\.apple\.(mail|mobilesms)$|slack|telegram|whatsapp|discord|signal|outlook|teams|spark|messenger|viber|zoom"#
-    /// Labels that send, publish, pay for, or destroy something.
-    static let riskyLabel =
-        #"(?i)\b(send|reply|post|publish|submit|share|tweet|pay|buy|purchase|order|checkout|check out|transfer|withdraw|confirm|approve|authori[sz]e|delete|erase|remove|empty|install|sign|unsubscribe)\b"#
+    /// Labels that send, publish, pay for, or destroy something, loaded from per-language `risky-buttons/<lang>.txt` files.
+    static let riskyLabel: String = loadRiskyLabels(from: Bundle.module.url(forResource: "risky-buttons", withExtension: nil))
+
+    static func loadRiskyLabels(from dir: URL?) -> String {
+        guard let dir, let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return "(?!)" }
+        let words = files
+            .filter { $0.pathExtension == "txt" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .flatMap { url -> [String] in
+                (try? String(contentsOf: url, encoding: .utf8))?
+                    .components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty && !$0.hasPrefix("#") } ?? []
+            }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+        guard !words.isEmpty else { return "(?!)" }
+        return #"(?i)\b(?:"# + words.joined(separator: "|") + #")\b"#
+    }
 
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {

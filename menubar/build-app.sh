@@ -15,6 +15,7 @@ mkdir -p "$app/Contents/"{MacOS,Helpers,Resources}
 cp .build/release/axon-app "$app/Contents/MacOS/Axon"
 cp ../engine/.build/release/axon "$app/Contents/Helpers/axon"
 res="$app/Contents/Resources"
+cp -R .build/release/axon-engine_AxonEngine.bundle "$res/"
 cp ../daemon/.build/release/axon-daemon "$res/"
 # -L follows the version symlink, -c shares disk blocks with the originals.
 cp -L ../vendor/onnxruntime-osx-arm64-1.32.0/lib/libonnxruntime.dylib "$res/"
