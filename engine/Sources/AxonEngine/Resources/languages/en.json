@@ -192,5 +192,7 @@
   "sandbox_put_dest": ["sandbox", "vm", "virtual machine", "shared folder", "linux sandbox", "linux vm", "linux virtual machine"],
   "sandbox_put_phrases": [],
   "wake_greetings": ["hey", "ok", "okay", "hi"],
-  "app_fix_verbs": ["open", "launch", "start", "quit", "close", "switch to", "go to"]
+  "app_fix_verbs": ["open", "launch", "start", "quit", "close", "switch to", "go to"],
+  "secret_labels": ["password", "passcode", "passphrase", "pass", "pwd", "pin", "secret", "token", "api_key", "api-key", "api key"],
+  "secret_connectors": ["is"]
 }

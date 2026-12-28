@@ -141,6 +141,7 @@ func line(_ prompt: String) async -> String? {
         }
     }
     let engine = Engine(mode: mode)
+    engine.traces = .shared
     engine.onLog = { FileHandle.standardError.write(Data("  \($0)\n".utf8)) }
     engine.ask = { q in (await line("\(q)\nAllow? [y/N] "))?.lowercased().hasPrefix("y") ?? false }
     engine.askText = { q in await line("\(q) ") }

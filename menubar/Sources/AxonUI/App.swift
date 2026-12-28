@@ -42,7 +42,7 @@ public final class Model: ObservableObject {
     /// The value of every setting, so that the menu follows changes made by voice.
     @Published var choices: [String: String] = [:]
     public let engine: Engine
-    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow()
+    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces()
     public let gaze = GazeTracker()
     /// Shows what has to be downloaded, and asks.
     var onModels: () -> Void = {}
@@ -63,6 +63,7 @@ public final class Model: ObservableObject {
         box.windows = linuxWindows; box.screen = LinuxWindows.pixels
         box.onAttach = { [linuxWindows] in linuxWindows.attach($0) }
         engine = Engine(linux: box)
+        engine.traces = .shared
         let now = engine.snapshot
         state = now; mood = now.status; previous = now.status
         follow()
@@ -91,6 +92,9 @@ public final class Model: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
+        Task.detached { [store = traces.store] in
+            while true { try? store.prune(); try? await Task.sleep(for: .seconds(3600)) } // the old ones go, also when no new one comes
+        }
         models.working = { [engine] in engine.busy }
         Task { await prepareModels() }
         listenMic()
@@ -118,7 +122,7 @@ public final class Model: ObservableObject {
             Task { await models.follow() }
         case .visionModel: Task { await models.follow() }
         case .idleMinutes: engine.idleSuspend = Config.idleSuspend
-        case .think: break
+        case .think, .trace: break
         }
     }
     /// Downloads what is missing once the person has agreed. Everything that does not need a missing model works meanwhile.
