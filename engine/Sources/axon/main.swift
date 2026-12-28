@@ -159,13 +159,17 @@ func line(_ prompt: String) async -> String? {
         }
     }
     stop.resume()
+    func close() async {
+        await engine.close()
+        if let f = TraceStore.shared.failure { FileHandle.standardError.write(Data("This was not recorded. \(f)\n".utf8)) }
+    }
     if let profile { try await engine.setProfile(profile) }
     if !args.isEmpty {
         do {
             print(try await engine.run(args.joined(separator: " ")))
             try await engine.voice.quiet() // it may still be reading something aloud
-        } catch { await engine.close(); throw error }
-        return await engine.close()
+        } catch { await close(); throw error }
+        return await close()
     }
     while let l = await line("axon> "), l != "exit" {
         if l.isEmpty { continue }

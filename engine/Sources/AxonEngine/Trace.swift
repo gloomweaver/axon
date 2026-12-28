@@ -18,6 +18,8 @@ public struct Trace: Identifiable, Equatable, Sendable {
     public let steps: [Step]
     /// The sounds, pictures and films, by the number of their step.
     public var media: [Int: Media] = [:]
+    /// It is encrypted, and Axon has no key for it now.
+    public var hidden = false
     /// What the person said.
     public var voice: Data? { media[0]?.data }
     public var started: Date { Self.date(id) }
@@ -180,7 +182,7 @@ final class Recorder: @unchecked Sendable {
         queue.async { [self] in
             // A request must not fail because its record does.
             endFilm()
-            if on { do { try store.save(steps, start, media) } catch { NSLog("%@", error.localizedDescription) } }
+            if on { do { try store.save(steps, start, media); store.finished(nil) } catch { store.finished(error) } }
             steps = []; media = [:]
             store.saving.leave()
         }
