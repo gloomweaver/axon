@@ -106,6 +106,8 @@ public final class Engine: AgentHost {
     private var awake: Set<Mode> = []
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
+    /// The newest words of the phrase being spoken to Axon right now, short enough for one line. Empty when nobody speaks, and always with whisper.
+    public internal(set) var live = ""
     /// What the person was pointing at when they gave the running request, if it refers to that.
     private var pointed: Pointed?
     /// Coding agents that use Axon through `axon mcp`.

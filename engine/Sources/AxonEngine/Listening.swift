@@ -22,8 +22,8 @@ public enum Heard: Equatable, Sendable {
     case answer(String, named: Bool, short: Bool)
 }
 
-/// How whisper spells the name.
-let names = "axons?|axel|axen|axan|axxon|achsen|akson|aksen|exx?on|аксон|аксен|аксель"
+/// How speech recognition spells the name.
+let names = "axons?|axel|axen|axan|axxon|achsen|akson|aksen|accent|exx?one?|ekson|аксон|аксен|аксель|эксон|эксен"
 /// The text after "Axon", or nil when the name was not said. Accepts common ways whisper spells it.
 public func afterName(_ text: String) -> String? {
     guard let r = text.range(of: #"(?i)^\W*(?:(?:hey|ok|okay|hi)\W+)?(?:\#(names))\b\W*"#, options: .regularExpression) else {
@@ -55,14 +55,19 @@ public actor Listener {
     private let look: @Sendable () async -> Pointed?
     private var seen: Task<Pointed?, Never>?
     private var reported: Status?
+    /// Gets the words of a phrase for Axon while it is spoken, and "" once it ends. Nil when the recognizer is too slow for that.
+    private let onLive: (@Sendable (String) -> Void)?
+    private var phrases = 0, reading = false, unread = 0
+    private let liveEvery = 4
 
     public init(
-        ears: Ears, phrase: WakePhrase = .axon, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onTalk: @escaping @Sendable () -> Void = {},
+        ears: Ears, phrase: WakePhrase = .axon, onLive: (@Sendable (String) -> Void)? = nil,
+        onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onTalk: @escaping @Sendable () -> Void = {},
         onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
         look: @escaping @Sendable () async -> Pointed? = { nil },
         transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.phrase = phrase; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.look = look; self.transcribe = transcribe
+        self.ears = ears; self.phrase = phrase; self.onLive = onLive; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.look = look; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -70,9 +75,9 @@ public actor Listener {
     }
 
     /// Keeps the microphone open for a while without the wake word.
-    public func followUp() { state = .waiting; named = false; waited = 0; speech = []; ring = []; quiet = 0; mixed = false; report() }
+    public func followUp() { state = .waiting; named = false; waited = 0; speech = []; ring = []; quiet = 0; mixed = false; endLive(); report() }
     public func toggleDictation() { dictating.toggle(); if dictating { followUp() } else { sleep() } }
-    public func sleep() { state = .asleep; probe = nil; speech = []; ring = []; seen = nil; dictating = false; ears.reset(); report() }
+    public func sleep() { state = .asleep; probe = nil; speech = []; ring = []; seen = nil; dictating = false; endLive(); ears.reset(); report() }
     private func glance() { seen = Task.detached(priority: .userInitiated) { [look] in await look() } }
     /// Hands over what came with the last command and forgets it.
     public func takeSeen() -> Task<Pointed?, Never>? { defer { seen = nil }; return seen }
@@ -120,10 +125,25 @@ public actor Listener {
                 if n == 6, !goesOn { margin *= 1.15; interruptions -= 1; sleep(); return nil }
             }
             quiet = voice ? 0 : quiet + 1
-            if quiet < silence, speech.count < longest { return nil }
+            if quiet < silence, speech.count < longest { readAloud(); return nil }
             return try await finish()
         }
     }
+
+    /// Reads what was said so far without holding up the microphone. One reading at a time, and a late one is dropped.
+    private func readAloud() {
+        unread += 1
+        guard let onLive, !reading, unread >= liveEvery, quiet < liveEvery else { return }
+        reading = true; unread = 0
+        let n = phrases, wasNamed = named, pcm = speech.flatMap { $0 }
+        Task {
+            let text = (try? await transcribe(pcm))?.trimmed ?? ""
+            reading = false
+            let said = wasNamed ? phrase.after(text) ?? "" : text
+            if n == phrases, !said.isEmpty { onLive(said) }
+        }
+    }
+    private func endLive() { phrases += 1; unread = 0; onLive?("") }
 
     /// Over Axon's voice the wake model rarely recognizes the name. So anybody who is clearly louder than what is left of that voice
     /// makes it pause, and the words then decide. After a few times without the name it reads on, since people are just talking.
@@ -300,6 +320,13 @@ public final class Whisper: @unchecked Sendable {
     public func stop() { helper.stop() }
 }
 
+/// The end of a long phrase, from a whole word on, so that one line shows the newest words.
+func newest(_ text: String, _ length: Int = 55) -> String {
+    guard text.count > length else { return text }
+    let end = text.suffix(length)
+    return "…" + (end.firstIndex(of: " ").map { end[end.index(after: $0)...] } ?? end)
+}
+
 extension Engine {
     /// Connects a source of audio, normally the microphone, to the engine. Runs until the audio ends.
     /// `pause` closes the source while Axon is muted, and opens it again after that.
@@ -308,12 +335,14 @@ extension Engine {
         to source: S, chime: Bool = true, pause: @escaping (Bool) -> Void = { _ in }, playing: @escaping @Sendable () -> Bool = { true },
         look: @escaping @Sendable () async -> Pointed? = Pointed.look, transcribe: (@Sendable (PCM) async throws -> String)? = nil
     ) async throws where S.Element == PCM {
-        let whisper = transcribe == nil ? try await Whisper.start() : nil
-        let recognize: @Sendable (PCM) async throws -> String = transcribe ?? { try await whisper!.transcribe($0) }
+        let recognizer = transcribe == nil ? try await startRecognizer(Config.speech, log: { log($0) }) : nil, apps = SpokenAppNames.installed()
+        let whisper = recognizer as? Whisper
+        let recognize: @Sendable (PCM) async throws -> String = transcribe ?? { try await recognizer!.transcribe($0) }
+        let show: @Sendable (String) -> Void = { [weak self] t in Task { @MainActor in self?.live = newest(t) } }
         func makeListener(_ v: Wake) throws -> Listener {
             whisper?.phrase = v.phrase
             let l = Listener(
-                ears: try ModelEars(v.head), phrase: v.phrase,
+                ears: try ModelEars(v.head), phrase: v.phrase, onLive: recognizer?.live == true ? show : nil,
                 onState: { [weak self] s in
                     Task { @MainActor in
                         self?.hearing = s; if s == .dictating { self?.hush() }
@@ -342,7 +371,7 @@ extension Engine {
             whisper?.phrase = phrase
             return try await recognize(pcm)
         }
-        defer { whisper?.stop(); hearing = nil; hears = false; speech = nil }
+        defer { recognizer?.stop(); hearing = nil; hears = false; speech = nil; live = "" }
         if muted { pause(true) }
         // Each piece gets its time here, because the loop below falls behind while speech is recognized.
         let (sounds, out) = AsyncThrowingStream<Sound, Error>.makeStream(bufferingPolicy: .bufferingNewest(1000))
@@ -378,7 +407,8 @@ extension Engine {
             case .answer(let text, let named, let short):
                 if named, steer(text, ears) { continue }
                 if let open { heardAnswer(open, text, named: named, short: short, at: sound.at) }
-            case .command(let text):
+            case .command(let said):
+                let text = apps.fix(said)
                 let seen = await ears.takeSeen()
                 await command(text, ears, overheard: ears.overheard, seen: seen)
             }
