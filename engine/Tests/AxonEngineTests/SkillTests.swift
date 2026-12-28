@@ -24,6 +24,7 @@ private final class SkillTarget: ToolClient {
             return ToolOutput("ok", structured: ["acted": true], isError: dead.contains(current))
         case "get_ui_tree":
             return ToolOutput("[1] Button \"Send\"", structured: ["app": ["name": "Pages", "bundle_id": "x.pages"], "elements": [["id": 1, "role": "Button", "label": "Send"]]])
+        case "guard": return ToolOutput("Allowed.", structured: ["asking": false])
         default: calls.append("\(name) \(json(args))"); return ToolOutput("ok")
         }
     }
@@ -37,7 +38,7 @@ private final class SkillTarget: ToolClient {
     func type(_ t: String) -> SkillStep { var s = SkillStep(.type, app: app); s.role = "TextField"; s.label = "Name"; s.text = t; return s }
     private func rig(_ steps: [Step] = [], _ mode: Mode = .hostCurrent) -> (Engine, SkillTarget, Script) {
         let t = SkillTarget(), b = Script(steps)
-        return (Engine(mode: mode, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: b, skills: store) { _, _ in t }, t, b)
+        return (Engine(mode: mode, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: b, settings: .temporary(), speaker: SilentSpeaker(), skills: store) { _, _ in t }, t, b)
     }
     let day = ISO8601DateFormatter().date(from: "2026-12-24T12:00:00Z")!, later = ISO8601DateFormatter().date(from: "2026-12-31T12:00:00Z")!
 

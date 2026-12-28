@@ -155,4 +155,9 @@ public enum Input {
             usleep(20_000)
         }
     }
+
+    /// The name parse() reads for this key, or nil for a key it does not know.
+    static func name(_ code: CGKeyCode) -> String? { names[code] }
+    private static let names: [CGKeyCode: String] = Dictionary(
+        keyCodes.map { ($1, $0) }, uniquingKeysWith: { a, b in ["return", "delete", "escape", "=", "-"].contains(a) ? a : b })
 }

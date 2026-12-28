@@ -149,7 +149,9 @@ public final class Recorder {
         if let a = NSRunningApplication(processIdentifier: pid), a.activationPolicy != .prohibited { return Apps.info(a) }
         return NSWorkspace.shared.frontmostApplication.map(Apps.info)
     }
-    private func isPrivate(_ app: AppInfo) -> Bool { !privateApps.isEmpty && app.bundleID.range(of: privateApps, options: .regularExpression) != nil }
+    private func isPrivate(_ app: AppInfo) -> Bool {
+        Guard.hides(app.pid) || (!privateApps.isEmpty && app.bundleID.range(of: privateApps, options: .regularExpression) != nil)
+    }
 
     private func entry(_ s: SkillStep, _ app: AppInfo, _ e: AXUIElement?, before: Int? = nil, waking: Bool = false, time: Date = Date()) -> Entry {
         Entry(step: s, element: e, pid: app.pid, time: time, before: before ?? current(app), waking: waking, serial: serial)
