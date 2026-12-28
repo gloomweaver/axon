@@ -10,8 +10,15 @@ public struct WakePhrase: Codable, Equatable, Sendable {
     public init(_ text: String, spellings: [String] = []) { self.text = text.replacing(#"\s+"#, with: " ").trimmed; self.spellings = spellings }
     public static let axon = WakePhrase("Axon")
 
-    private static let greeting = #"(?i)^\W*(?:(?:hey|ok|okay|hi|эй|окей)\b\W*)?"#
-    public var greets: Bool { text.has(#"(?i)^(?:hey|ok|okay|hi|эй|окей)\b\W*\w"#) }
+    private static func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+        Array(Set(LanguageConfig.all.flatMap { $0[keyPath: key] }))
+            .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+            .joined(separator: "|")
+    }
+    private static let greetingWords: String = alt(\.wake_greetings)
+    private static let greeting: String = greetingWords.isEmpty ? "(?!)" : #"(?i)^\W*(?:(?:"# + greetingWords + #")\b\W*)?"#
+    public var greets: Bool { !Self.greetingWords.isEmpty && text.has(#"(?i)^(?:"# + Self.greetingWords + #")\b\W*\w"#) }
 
     /// The text after the phrase, or nil when it was not said. A longer phrase may be off by a letter or two, but not by its first.
     public func after(_ said: String) -> String? {
@@ -63,12 +70,16 @@ public struct WakePhrase: Codable, Equatable, Sendable {
 
     public var cyrillic: Bool { text.has(#"\p{Cyrillic}"#) }
     /// The language to read unclear speech in. Latin letters say little about it, so those stay English.
-    var language: String {
-        if cyrillic { return Whisper.languages.intersection(["ru", "uk", "bg", "be", "kk", "sr", "mk"]).sorted { a, _ in a == "ru" }.first ?? "ru" }
+    func language(in known: Set<String> = ["en", "ru"]) -> String {
+        if cyrillic { return known.intersection(["ru", "uk", "bg", "be", "kk", "sr", "mk"]).sorted { a, _ in a == "ru" }.first ?? "ru" }
         return text.has(#"\p{Latin}"#) ? "en" : NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue ?? "en"
     }
 
     public struct Advice: Equatable, Sendable { public let text: String, blocks: Bool }
+    private static let reservedPattern: String = {
+        let parts = [greetingWords, alt(\.steer_stop), #"(?:start |stop )?dictat(?:e|ion)"#].filter { !$0.isEmpty }
+        return #"(?i)^(?:"# + parts.joined(separator: "|") + ")$"
+    }()
     /// What is wrong with a phrase, before anyone spends time recording it.
     public var advice: Advice? {
         let letters = text.filter(\.isLetter).count, words = text.split(separator: " ")
@@ -76,7 +87,7 @@ public struct WakePhrase: Codable, Equatable, Sendable {
         if text.has(#"[^\p{L}\p{M}\s'’-]"#) { return Advice(text: "Use only letters. Write numbers as words.", blocks: true) }
         if letters < 3 { return Advice(text: "This is too short to tell apart from other speech.", blocks: true) }
         if words.count > 4 || letters > 24 { return Advice(text: "This is too long. Use one to three words.", blocks: true) }
-        if text.has(#"(?i)^(?:(?:hey|ok|okay|hi|эй|окей)|(?:stop|cancel|abort|halt|стоп|отмена)|(?:start |stop )?dictat(?:e|ion))$"#) {
+        if text.has(Self.reservedPattern) {
             return Advice(text: "Axon already uses this as a command or a greeting.", blocks: true)
         }
         let sounds = (text.applyingTransform(.toLatin, reverse: false) ?? text).folding(options: .diacriticInsensitive, locale: nil).lowercased()
@@ -84,7 +95,8 @@ public struct WakePhrase: Codable, Equatable, Sendable {
             return Advice(text: "One short syllable is easy to mistake for other words. Two or more work better.", blocks: false)
         }
         let checker = NSSpellChecker.shared
-        if words.allSatisfy({ checker.checkSpelling(of: $0.lowercased(), startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound }) {
+        let lang = language()
+        if words.allSatisfy({ checker.checkSpelling(of: $0.lowercased(), startingAt: 0, language: lang, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound }) {
             return Advice(text: "These are everyday words, so Axon may also wake up when you say them in conversation.", blocks: false)
         }
         return nil

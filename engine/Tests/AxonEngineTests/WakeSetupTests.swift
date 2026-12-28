@@ -25,8 +25,8 @@ struct WakeSetupTests {
     }
     private func hear(_ text: String, as said: String? = nil) async throws {
         room.said = said ?? text
-        let v = try #require(Speaker.voices.first { $0.name.hasPrefix("Samantha") })
-        for c in chunks(await Speaker.say(text, v, rate: 0.5, with: AVSpeechSynthesizer()) + gap) { mic.yield(c) }
+        let v = try #require(SynthSpeaker.voices.first { $0.name.hasPrefix("Samantha") })
+        for c in chunks(await SynthSpeaker.say(text, v, rate: 0.5, with: AVSpeechSynthesizer()) + gap) { mic.yield(c) }
     }
     private func setup() -> WakeSetup {
         let s = WakeSetup(engine)

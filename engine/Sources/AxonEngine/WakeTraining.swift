@@ -36,7 +36,7 @@ final class RealSound: @unchecked Sendable {
 }
 
 /// Says texts with the voices of macOS, straight into memory.
-enum Speaker {
+enum SynthSpeaker {
     static var voices: [AVSpeechSynthesisVoice] { AVSpeechSynthesisVoice.speechVoices().filter { !$0.voiceTraits.contains(.isNoveltyVoice) } }
 
     private final class Reply: @unchecked Sendable {
@@ -139,10 +139,11 @@ public struct WakeTrainer: Sendable {
         let latin = phrase.text.applyingTransform(.toLatin, reverse: false)?.applyingTransform(.stripDiacritics, reverse: false) ?? phrase.text
         let near = Self.similar(to: phrase.text)
         var out: [Line] = []
-        for (g, v) in Speaker.voices.filter({ !skip($0) }).enumerated() {
+        for (g, v) in SynthSpeaker.voices.filter({ !skip($0) }).enumerated() {
             let slavic = ["ru", "uk", "bg", "kk"].contains { v.language.hasPrefix($0) }
             // A voice reads a foreign script badly or not at all, so it gets the phrase in Latin letters.
-            let home = phrase.cyrillic ? slavic : v.language.hasPrefix("en") || phrase.language != "en" && v.language.hasPrefix(phrase.language)
+            let lang = phrase.language()
+            let home = phrase.cyrillic ? slavic : v.language.hasPrefix("en") || lang != "en" && v.language.hasPrefix(lang)
             func spelled(_ s: String) -> String { phrase.cyrillic && !slavic ? s.applyingTransform(.toLatin, reverse: false)?.applyingTransform(.stripDiacritics, reverse: false) ?? s : s }
             let name = phrase.cyrillic && !slavic ? latin : phrase.text, hey = phrase.cyrillic && slavic ? "Эй, " : "Hey "
             let ways = [name, name + "?", name + "!"] + (phrase.greets ? [] : [hey + name])
@@ -226,7 +227,7 @@ public struct WakeTrainer: Sendable {
                     var out: [Clip] = []
                     for (i, l) in script.enumerated() where l.group % width == w {
                         try Task.checkCancellation()
-                        if let p = Self.trimmed(await Speaker.say(l.text, l.voice, rate: l.rate, with: synth)) {
+                        if let p = Self.trimmed(await SynthSpeaker.say(l.text, l.voice, rate: l.rate, with: synth)) {
                             out.append(Clip(pcm: p, positive: l.positive, ordinary: l.ordinary, group: l.group, own: false))
                         }
                         if w == 0 { progress(0.35 * Double(i) / Double(script.count)) }

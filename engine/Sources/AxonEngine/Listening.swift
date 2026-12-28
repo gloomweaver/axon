@@ -273,9 +273,9 @@ public final class Whisper: @unchecked Sendable {
     public func transcribe(_ pcm: PCM) async throws -> String {
         let (text, language) = try await transcribe(pcm, "auto")
         let code = Self.codes[language] ?? language
-        let own = phrase.language
-        let known = await Self.languages.contains(code)
-        return language.isEmpty || code == own || known ? text : try await transcribe(pcm, own).0
+        let langs = await Self.languages
+        let own = phrase.language(in: langs)
+        return language.isEmpty || code == own || langs.contains(code) ? text : try await transcribe(pcm, own).0
     }
     /// Whisper answers with English names.
     private static let codes: [String: String] = Dictionary(
@@ -284,7 +284,7 @@ public final class Whisper: @unchecked Sendable {
     private func transcribe(_ pcm: PCM, _ language: String) async throws -> (String, String) {
         let b = "axon-\(UUID().uuidString)"
         var body = Data()
-        for (k, v) in [("response_format", "verbose_json"), ("temperature", "0"), ("language", language), ("prompt", phrase.prompt)] {
+        for (k, v) in [("response_format", "verbose_json"), ("temperature", "0"), ("language", language), ("prompt", phrase.text + ".")] {
             body += Data("--\(b)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n".utf8)
         }
         body += Data("--\(b)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8) + Wav.encode(pcm) + Data("\r\n--\(b)--\r\n".utf8)

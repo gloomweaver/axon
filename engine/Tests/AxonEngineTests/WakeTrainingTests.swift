@@ -18,19 +18,19 @@ struct WakeTrainingTests {
             return try chunks(noisy).map { try w.push($0) }.max() ?? 0
         }
     }
-    private func say(_ t: String, _ v: AVSpeechSynthesisVoice, _ rate: Float) async -> PCM { await Speaker.say(t, v, rate: rate, with: AVSpeechSynthesizer()) }
+    private func say(_ t: String, _ v: AVSpeechSynthesisVoice, _ rate: Float) async -> PCM { await SynthSpeaker.say(t, v, rate: rate, with: AVSpeechSynthesizer()) }
     private func share(_ s: [Float]) -> Double { Double(s.count { $0 >= 0.5 }) / Double(max(1, s.count)) }
 
     @Test(arguments: (ProcessInfo.processInfo.environment["AXON_TRAIN_PHRASES"] ?? "Jarvis:Samantha,Джарвис:Milena").split(separator: ",").map(String.init))
     func learnsAPhrase(_ pair: String) async throws {
         let parts = pair.split(separator: ":").map(String.init), text = parts[0]
-        let person = try #require(Speaker.voices.first { $0.name.hasPrefix(parts[1]) })
+        let person = try #require(SynthSpeaker.voices.first { $0.name.hasPrefix(parts[1]) })
         let phrase = WakePhrase(text), rates: [Float] = [0.4, 0.44, 0.48, 0.5, 0.53, 0.56]
         var own: [PCM] = [], ordinary: [PCM] = []
         for r in rates { own.append(await say(text, person, r)) }
         for t in (phrase.cyrillic ? WakeTrainer.russian : WakeTrainer.english).prefix(2) { ordinary.append(await say(t, person, 0.5)) }
         // The person's voice and every fifth other voice never appear among the training voices.
-        let rest = Speaker.voices.filter { $0.identifier != person.identifier }
+        let rest = SynthSpeaker.voices.filter { $0.identifier != person.identifier }
         let held = Set(rest.enumerated().filter { $0.offset % 5 == 0 }.map(\.element.identifier) + [person.identifier])
         var report: [String] = []
         for withOwn in [true, false] {
