@@ -55,6 +55,7 @@ struct AxonApp: App {
         } label: {
             MenuLabel(store: model.models, icon: Preview.menuBar(model.mood))
         }
+        .menuBarExtraStyle(.window)
     }
 }
 AxonApp.main()

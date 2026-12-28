@@ -225,59 +225,332 @@ public final class Model: ObservableObject {
 public struct MenuView: View {
     @ObservedObject var model: Model
     let peek: (_ oneWindow: Bool) -> Void, reasoning: () -> Void
+    @Environment(\.dismiss) private var dismiss
     public init(model: Model, peek: @escaping (Bool) -> Void, reasoning: @escaping () -> Void) { self.model = model; self.peek = peek; self.reasoning = reasoning }
-    static let targets = [(Mode.hostCurrent, "This screen"), (.hostVirtual, "Hidden display"), (.vmMacOS, "macOS sandbox"), (.vmLinux, "Linux sandbox")]
+    static let targets: [(Mode, String, String)] = [
+        (.hostCurrent, "Screen", "display"),
+        (.hostVirtual, "Hidden", "rectangle.dashed"),
+        (.vmMacOS, "macOS", "macwindow"),
+        (.vmLinux, "Linux", "terminal"),
+    ]
 
-    /// Only what is needed often. Everything else has its place in the settings window.
+    private var moodColor: Color {
+        let h = Icons.hue(model.mood)
+        return Color(red: h.r, green: h.g, blue: h.b)
+    }
+    private var moodLabel: String {
+        if model.state.muted { return "Muted" }
+        switch model.mood {
+        case .idle: return "Ready"
+        case .listening: return "Listening"
+        case .dictating: return "Dictating"
+        case .thinking: return "Thinking"
+        case .acting: return "Acting"
+        case .confirming: return "Waiting"
+        case .recording: return "Recording"
+        case .error: return "Error"
+        case .stopped: return "Stopped"
+        }
+    }
+    private var activeModelShort: String {
+        let m = Config.model
+        if m == "apple" { return "Apple" }
+        if m.hasPrefix("openrouter/") { return String(m.dropFirst("openrouter/".count)).split(separator: "/").last.map(String.init) ?? m }
+        return m
+    }
+
     public var body: some View {
-        if !model.state.heard.isEmpty { Text(model.state.heard.prefix(80)) }
-        if !model.state.last.isEmpty { Text(model.state.last.prefix(80)) }
-        ModelsLine(store: model.models) { model.settings.open(model, .models) }
-        Divider()
-        Picker("Run on", selection: Binding(get: { model.state.mode }, set: { m in Task { await model.engine.setTarget(m) } })) {
-            ForEach(Self.targets, id: \.0) { Text($0.1).tag($0.0) }
-        }.disabled(model.engine.busy)
-        if #available(macOS 27, *) {
-            Picker("Model", selection: Binding(get: { Config.model == "apple" }, set: { Config.model = $0 ? "apple" : Config.defaultModel })) {
-                Text("Apple, built in").tag(true)
-                Text("Ollama").tag(false)
-            }.disabled(model.engine.busy)
-        }
-        if model.state.peek != nil {
-            Button("Peek at the sandbox") { peek(false) }
-            Button("Show only its front window") { peek(true) }
-        }
-        Button("Show steps and reasoning", action: reasoning)
-        Button("Type a request\(Shortcut(model.shortcut).map { "  \($0.text)" } ?? "")") { model.typing = true }
-        Picker("Shortcut for typing", selection: $model.shortcut) {
-            ForEach(Shortcut.choices + (Shortcut.choices.contains(model.shortcut) ? [] : [model.shortcut]), id: \.self) { Text(Shortcut($0)?.text ?? "None").tag($0) }
-        }
-        if model.shortcutTaken { Text("Another app already uses this shortcut. Choose another one.") }
-        if let app = model.rival { Text("\(app) opens on this shortcut too.") }
-        SkillsMenu(model: model)
-        TriggersMenu(model: model)
-        if model.state.speaking { Button("Stop speaking") { model.engine.hush() } }
-        Menu("Voice & Overlay") {
-            ForEach(model.engine.settings.list.filter(\.inMenu)) { s in
-                let options = model.engine.settings.options(s)
-                if options.map(\.value) == ["on", "off"] {
-                    Toggle(s.title, isOn: Binding(get: { model.choices[s.id] == "on" }, set: { model.choose(s, $0 ? "on" : "off") }))
-                } else {
-                    Picker(s.title, selection: Binding(get: { model.choices[s.id] ?? "" }, set: { model.choose(s, $0) })) {
-                        ForEach(options, id: \.value) { Text($0.title).tag($0.value) }
+        ZStack(alignment: .top) {
+            // Subtle ambient top glow matching the Liquid-Tethered Island mood
+            RadialGradient(colors: [moodColor.opacity(0.18), .clear], center: .top, startRadius: 4, endRadius: 170)
+                .frame(height: 110)
+                .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 10) {
+                // Header: Mood orb, title, status pill & active model chip
+                HStack(spacing: 9) {
+                    MoodOrb(mood: model.mood, size: 9)
+                    Text("Axon").font(.system(size: 14, weight: .semibold))
+                    Text(moodLabel)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(moodColor)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(moodColor.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().strokeBorder(moodColor.opacity(0.28), lineWidth: 0.6))
+                    Spacer(minLength: 4)
+                    Button {
+                        dismiss()
+                        model.settings.open(model, .models)
+                    } label: {
+                        Text(activeModelShort)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Change model in Settings")
+                }
+
+                // Missing models alert banner if needed
+                if let missing = ModelsLine.text(model.models) {
+                    Button {
+                        dismiss()
+                        model.settings.open(model, .models)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.orange)
+                            Text(missing).font(.system(size: 11.5, weight: .medium)).lineLimit(2)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.orange.opacity(0.3), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Primary Action Row: Ask Axon + Dictate + Mic Mute + Stop
+                HStack(spacing: 6) {
+                    Button {
+                        dismiss()
+                        model.typing = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles").font(.system(size: 11.5, weight: .semibold))
+                            Text("Ask Axon…").font(.system(size: 12.5, weight: .medium))
+                            Spacer(minLength: 4)
+                            if let sc = Shortcut(model.shortcut)?.text {
+                                Text(sc)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        dismiss()
+                        model.engine.toggleDictation()
+                    } label: {
+                        Image(systemName: model.mood == .dictating ? "waveform" : "mic.badge.plus")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(model.mood == .dictating ? moodColor : .primary)
+                            .frame(width: 32, height: 32)
+                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.listens)
+                    .help("Dictate (⌥⌘D)")
+
+                    Button {
+                        model.engine.muted.toggle()
+                    } label: {
+                        Image(systemName: model.state.muted ? "mic.slash.fill" : "mic.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(model.state.muted ? .red : .primary)
+                            .frame(width: 32, height: 32)
+                            .background((model.state.muted ? Color.red.opacity(0.14) : Color.primary.opacity(0.08)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder((model.state.muted ? Color.red.opacity(0.35) : Color.primary.opacity(0.12)), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.listens)
+                    .help(model.state.muted ? "Unmute microphone" : "Mute microphone")
+                }
+
+                if model.engine.busy || model.state.speaking {
+                    HStack(spacing: 6) {
+                        if model.state.speaking {
+                            Button {
+                                model.engine.hush()
+                            } label: {
+                                Label("Stop speaking", systemImage: "speaker.slash.fill")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }.buttonStyle(.plain)
+                        }
+                        if model.engine.busy {
+                            Button {
+                                dismiss()
+                                Task { await model.engine.panic() }
+                            } label: {
+                                Label("Stop task", systemImage: "stop.fill")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(Color.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }.buttonStyle(.plain)
+                        }
                     }
                 }
+
+                // Last heard / result snippet
+                if !model.state.heard.isEmpty || !model.state.last.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !model.state.heard.isEmpty {
+                            Text("“\(model.state.heard.prefix(90))”")
+                                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        if !model.state.last.isEmpty {
+                            Text(String(model.state.last.prefix(110)))
+                                .font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.9)).lineLimit(2)
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+
+                if model.shortcutTaken {
+                    Text("Shortcut conflict — pick another in Shortcut menu.")
+                        .font(.system(size: 11)).foregroundStyle(.orange)
+                } else if let app = model.rival {
+                    Text("\(app) also uses this shortcut.")
+                        .font(.system(size: 11)).foregroundStyle(.orange)
+                }
+
+                TendrilRule(accent: moodColor)
+
+                // Run on target segmented glass bar
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("RUN ON").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary).tracking(0.6)
+                    HStack(spacing: 4) {
+                        ForEach(Self.targets, id: \.0) { target, title, icon in
+                            let selected = model.state.mode == target
+                            Button {
+                                Task { await model.engine.setTarget(target) }
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Image(systemName: icon).font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                    Text(title).font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                                }
+                                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .foregroundStyle(selected ? moodColor : .secondary)
+                                .background(selected ? moodColor.opacity(0.15) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(selected ? moodColor.opacity(0.35) : Color.clear, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.engine.busy)
+                        }
+                    }
+                }
+
+                // Quick actions
+                VStack(spacing: 2) {
+                    if model.state.peek != nil {
+                        MenuRow(icon: "eye", title: "Peek at the sandbox") { dismiss(); peek(false) }
+                        MenuRow(icon: "macwindow", title: "Show only its front window") { dismiss(); peek(true) }
+                    }
+                    MenuRow(icon: "list.bullet.rectangle", title: "Steps & reasoning") { dismiss(); reasoning() }
+                    MenuRow(icon: "play.circle", title: "Play overlay demo", disabled: model.engine.busy) { dismiss(); model.playDemo() }
+                    MenuRow(icon: "waveform.badge.mic", title: "Change wake phrase…") { dismiss(); model.wakePhrase.open(model.engine) }
+                }
+
+                // Compact submenus row
+                HStack(spacing: 6) {
+                    Menu {
+                        ForEach(model.engine.settings.list.filter(\.inMenu)) { s in
+                            let options = model.engine.settings.options(s)
+                            if options.map(\.value) == ["on", "off"] {
+                                Toggle(s.title, isOn: Binding(get: { model.choices[s.id] == "on" }, set: { model.choose(s, $0 ? "on" : "off") }))
+                            } else {
+                                Picker(s.title, selection: Binding(get: { model.choices[s.id] ?? "" }, set: { model.choose(s, $0) })) {
+                                    ForEach(options, id: \.value) { Text($0.title).tag($0.value) }
+                                }
+                            }
+                        }
+                        Divider()
+                        Picker("Typing shortcut", selection: $model.shortcut) {
+                            ForEach(Shortcut.choices + (Shortcut.choices.contains(model.shortcut) ? [] : [model.shortcut]), id: \.self) {
+                                Text(Shortcut($0)?.text ?? "None").tag($0)
+                            }
+                        }
+                    } label: {
+                        Text("Overlay").font(.system(size: 11, weight: .medium))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                    SkillsMenu(model: model)
+                        .font(.system(size: 11, weight: .medium))
+                        .menuStyle(.borderlessButton)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                    TriggersMenu(model: model)
+                        .font(.system(size: 11, weight: .medium))
+                        .menuStyle(.borderlessButton)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+
+                TendrilRule(accent: moodColor)
+
+                // Footer: Settings + Quit
+                HStack {
+                    Button {
+                        dismiss()
+                        model.settings.open(model)
+                    } label: {
+                        Label("Settings…", systemImage: "gearshape")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(",", modifiers: .command)
+
+                    Spacer()
+
+                    Button {
+                        model.quit()
+                    } label: {
+                        Text("Quit")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("q", modifiers: .command)
+                }
             }
+            .padding(14)
         }
-        Button("Play a demo of the overlay") { model.playDemo() }.disabled(model.engine.busy)
-        Button("Change the wake phrase…") { model.wakePhrase.open(model.engine) }
-        Divider()
-        Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command]).disabled(!model.listens)
-        Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }.disabled(!model.listens)
-        Button("Stop everything") { Task { await model.engine.panic() } }.keyboardShortcut(.escape, modifiers: [.command, .shift])
-        Divider()
-        Button("Settings…") { model.settings.open(model) }.keyboardShortcut(",")
-        Button("Quit Axon") { model.quit() }.keyboardShortcut("q")
+        .frame(width: 312)
+    }
+}
+
+private struct MenuRow: View {
+    let icon: String, title: String
+    var disabled = false
+    let action: () -> Void
+    @StateObject private var hover = Editing(false)
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                Text(title).font(.system(size: 12.5))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(hover.value ? Color.primary.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { hover.value = $0 }
     }
 }
 
