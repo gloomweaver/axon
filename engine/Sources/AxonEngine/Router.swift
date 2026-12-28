@@ -19,32 +19,33 @@ public struct RouteDecision: Equatable, Sendable {
 
 /// Classifies a user request before the main model runs. Returning nil falls back to default settings and `needsProgram`.
 public protocol TaskRouter: Sendable {
-    func route(_ task: String, app: String?) async -> RouteDecision?
+    func route(_ task: String, app: String?, window: String?) async -> RouteDecision?
 }
 
 /// Fast on-device routing layer powered by Apple Intelligence (`SystemLanguageModel`).
-/// Runs on the Neural Engine in ~0.1–0.3 s without touching Ollama; returns nil when Apple Intelligence is unavailable.
+/// Runs on the Neural Engine without touching Ollama; returns nil when Apple Intelligence is unavailable.
 public struct AppleRouter: TaskRouter {
     public init() {}
 
-    public func route(_ task: String, app: String?) async -> RouteDecision? {
+    public func route(_ task: String, app: String?, window: String? = nil) async -> RouteDecision? {
         if #available(macOS 27, *) {
-            return await Self.classify(task, app: app)
+            return await Self.classify(task, app: app, window: window)
         }
         return nil
     }
 
     @available(macOS 27, *)
-    private static func classify(_ task: String, app: String?) async -> RouteDecision? {
+    private static func classify(_ task: String, app: String?, window: String?) async -> RouteDecision? {
         let model = SystemLanguageModel.default
         guard case .available = model.availability else { return nil }
         let asked = Date()
         do {
             let schema = try Self.schema()
-            var prompt = "User request: \"\(task)\""
-            if let app, !app.isEmpty { prompt += "\nFrontmost app: \(app)" }
+            var prompt = "Request: \"\(task)\""
+            if let app, !app.isEmpty { prompt += "\nApp: \(app)" }
+            if let window, !window.isEmpty { prompt += "\nWindow: \(window)" }
             let r = try await LanguageModelSession(model: model, instructions: Self.instructions)
-                .respond(to: prompt, schema: schema, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 120))
+                .respond(to: prompt, schema: schema, options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 70))
             guard let j = Self.json(r.content) else { return nil }
             let needsProgram = j["needs_program"] as? Bool ?? false
             let think = j["think"] as? Bool ?? false
@@ -70,28 +71,28 @@ public struct AppleRouter: TaskRouter {
             properties: [
                 .init(
                     name: "needs_program",
-                    description: "True ONLY for games, aim/reaction/memory tests, drawing, dragging, repeating an action for each of many items in a list/table/album, or waiting for an event then acting. False for opening/navigating to a page, tab, section or app, closing tabs, searching, reading, summarizing, or a few simple clicks/edits.",
+                    description: "True if the request OR the current Window is a game, benchmark, aim/reaction/memory/typing test, drawing/dragging, repeating an action on many list/table items, or waiting for an event. False for simple navigation (open, close, go to, switch), searching, reading, or a few clicks.",
                     schema: bool),
                 .init(
                     name: "think",
-                    description: "True ONLY when step-by-step execution needs multi-step planning, comparison, debugging, or nuanced writing. False for simple direct actions (open, close, click, search, go to, toggle, play/pause, read).",
+                    description: "True for solving problems, puzzles, debugging, comparing options, writing/editing, or multi-step planning. False ONLY for simple one-shot commands (open, close, go to, click, search, mute, play/pause).",
                     schema: bool),
                 .init(
                     name: "code_think",
-                    description: "True ONLY when writing a program requires complex logic, puzzles, or state machines. False for straightforward target-clicking, waiting, or list-filtering programs.",
+                    description: "True if writing a program needs careful logic (memory/sequence games, puzzles, multi-stage UI). False for simple target-clicking or list filtering.",
                     schema: bool),
-                .init(name: "reason", description: "One very short phrase explaining the choice.", schema: text),
+                .init(name: "reason", description: "3-6 word summary.", schema: text),
             ])
         return try GenerationSchema(root: root, dependencies: [])
     }
 
     private static let instructions = """
-        You are a fast routing classifier for a macOS computer-use agent.
-        Given the user's request and frontmost app, decide:
-        1. needs_program: true for interactive games/tests (aim trainer, chimp test, reaction time), drawing/dragging, batch actions on many items, or waiting for a timed event. False for simple navigation ("go to my subscriptions", "open X", "close tab"), searching, or single/few-step tasks.
-        2. think: false for simple/direct tasks (keeps the agent fast); true only for complex reasoning, comparison, debugging, or careful multi-step work.
-        3. code_think: false for standard visual/click/batch programs; true only for hard puzzles or tricky algorithms.
-        Be conservative: default to false unless clearly needed.
+        Route a macOS agent request using the Request, App, and Window title.
+        - If the Request is vague ("solve this", "complete this", "do this"), look at the Window title to see what is on screen!
+        - needs_program=true for any interactive game or benchmark test (Aim Trainer, Chimp Test, Reaction Time, Typing Test, Memory Test), drawing/dragging, batch actions on many items, or waiting for an event.
+        - needs_program=false for navigation ("go to subscriptions", "open X", "close tab"), searching, reading, or comparing.
+        - think=true for solving, analyzing, debugging, comparing, writing, or multi-step tasks; think=false only for trivial direct commands.
+        - code_think=true for puzzle/memory/stateful games; code_think=false for fast simple loops.
         """
 
     @available(macOS 27, *)

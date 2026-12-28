@@ -135,11 +135,13 @@ final class Agent {
         if !host.remembers { trail.close() }
         history.append(Message(role: "user", content: task, tree: initialScreen?.isError == false ? initialScreen?.text : nil))
         history[history.count - 1].note = note
-        let frontApp = (try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { AppRef($0) }
+        let frontStructured = (try? await host.target().call("frontmost_app", [:]))?.structured
+        let frontApp = frontStructured.flatMap { AppRef($0) }
+        let frontWindow = frontStructured?["window"] as? String
         if host.remembers { history[history.count - 1].notes = await recall(frontApp.map { place($0, nil) }) }
         defer { for i in history.indices { history[i].note = nil }; skillPressed = []; activeBrain = brain; activeCoder = coder }
         var results: [String: Int] = [:], silent = 0, doubted = false, acted = false, edits = 0, counted = false
-        let decision = await router?.route(task, app: frontApp?.name)
+        let decision = await router?.route(task, app: frontApp?.name, window: frontWindow)
         activeBrain = decision.map { brain.withThinking($0.think) } ?? brain
         activeCoder = decision.map { coder.withThinking($0.codeThink) } ?? coder
         var forProgram: Bool

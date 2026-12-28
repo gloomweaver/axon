@@ -5,7 +5,7 @@ import Testing
 
 private struct StubRouter: TaskRouter {
     let decision: RouteDecision?
-    func route(_: String, app _: String?) async -> RouteDecision? { decision }
+    func route(_: String, app _: String?, window _: String?) async -> RouteDecision? { decision }
 }
 
 private final class ThinkRecordingBrain: Brain, @unchecked Sendable {
@@ -46,11 +46,15 @@ private final class DummyTools: ToolClient {
         guard #available(macOS 27, *) else { return }
         let router = AppleRouter()
         // If Apple Intelligence is not enabled on the machine running tests, route() returns nil gracefully.
-        guard let simple = await router.route("Go to my subscriptions", app: "Brave Browser") else { return }
-        #expect(!simple.needsProgram, "simple navigation should not need a program: \(simple)")
+        guard let simple = await router.route("Go to my subscriptions", app: "Brave Browser", window: "YouTube - Brave") else { return }
+        #expect(!simple.needsProgram && !simple.think, "simple navigation should be fast: \(simple)")
 
-        if let game = await router.route("Complete this aim trainer", app: "Brave Browser") {
-            #expect(game.needsProgram, "aim trainer should need a program: \(game)")
+        if let vagueGame = await router.route("Please solve this for me", app: "Brave Browser", window: "Human Benchmark - Chimp Test - Brave") {
+            #expect(vagueGame.needsProgram, "vague solve on Chimp Test window should need a program: \(vagueGame)")
+        }
+
+        if let complex = await router.route("Compare the pricing of these three plans and write a recommendation email", app: "Brave Browser", window: "Pricing") {
+            #expect(!complex.needsProgram && complex.think, "comparison/writing should enable think: \(complex)")
         }
     }
 }

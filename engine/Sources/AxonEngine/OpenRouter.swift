@@ -140,7 +140,15 @@ public struct OpenRouter: Brain {
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let asked = Date()
-        let (data, status) = try await transport(req)
+        var (data, status) = try await transport(req)
+        if status == 400, think == false,
+           String(decoding: data, as: UTF8.self).has(#"(?i)reasoning.*mandatory|cannot be disabled"#)
+        {
+            var retryBody = body
+            retryBody["reasoning"] = ["effort": "low", "exclude": true] as JSON
+            req.httpBody = try JSONSerialization.data(withJSONObject: retryBody)
+            (data, status) = try await transport(req)
+        }
         let parsed = try Self.parseResponse(data: data, status: status, session: privacy)
         if !parsed.reasoning.isEmpty {
             await onThought(parsed.reasoning)
@@ -213,7 +221,7 @@ public struct OpenRouter: Brain {
             "provider": ["zdr": true, "data_collection": "deny"] as JSON,
         ]
         if let think {
-            body["reasoning"] = think ? ["effort": "medium"] as JSON : ["exclude": true, "effort": "none"] as JSON
+            body["reasoning"] = think ? ["effort": "medium"] as JSON : ["effort": "none", "exclude": true] as JSON
         }
         if !tools.isEmpty {
             body["tools"] = tools.map {
