@@ -177,8 +177,8 @@ final class Agent {
         var missing = (tool.schema["required"] as? [String] ?? []).filter { args[$0] == nil }
         // Small models leave out the browser of a web page. It is the one in the request, or the default one.
         var args = args
-        if name == "open_app", missing == ["name"], args["url"] is String {
-            args["name"] = history.last { $0.role == "user" }.flatMap { Shortcut.browser(in: $0.content) }
+        if name == "open_app", missing == ["name"], let url = args["url"] as? String, !url.trimmed.isEmpty {
+            args["name"] = Shortcut.browser(in: task)
             missing = []
         }
         if !missing.isEmpty { return ToolOutput("\(name) needs: \(missing.joined(separator: ", ")).", isError: true) }

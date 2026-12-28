@@ -94,11 +94,21 @@ struct EngineTests {
         #expect(try await r.engine.run("close it") == "model")
         #expect(r.brain.seen[0].contains { $0.content == "Safari is open and in front." })
     }
-    @Test(arguments: [("Open a.com in Safari and take the test", #"{"name":"Safari","url":"a.com"}"#), ("Take the test on a.com", #"{"url":"a.com"}"#)])
+    @Test(arguments: [
+        ("Open a.com in Safari and take the test", #"{"name":"Safari","url":"a.com"}"#),
+        ("Открой a.com через Google Chrome и проверь", #"{"name":"Google Chrome","url":"a.com"}"#),
+        ("Take the test on a.com", #"{"url":"a.com"}"#),
+    ])
     func aWebPageWithoutABrowserOpensInTheOneOfTheRequest(_ task: String, _ args: String) async throws {
-        let r = rig([.call("open_app", ["url": "a.com"]), .say("done")])
+        let r = rig([.say(""), .call("open_app", ["url": "a.com"]), .say("done")])
         _ = try await r.engine.run(task)
         #expect(r.target.calls.first == "open_app \(args)")
+    }
+    @Test func openAppWithEmptyUrlStillNeedsName() async throws {
+        let r = rig([.call("open_app", ["url": "   "]), .say("done")])
+        _ = try await r.engine.run("Open a.com in Safari and take the test")
+        #expect(r.target.calls.isEmpty)
+        #expect(r.brain.seen[1].last!.content.contains("open_app needs: name"))
     }
     @Test func asksTheModelWhenThereIsNoSuchApp() async throws {
         let r = rig([.say("model")])
