@@ -124,7 +124,7 @@ struct LanguageConfig: Decodable {
     var risky_buttons: [String] = []
     var polite: [String] = [], open_app: [String] = [], open_page: [String] = []
     var particle: [String] = [], article: [String] = [], app_suffix: [String] = []
-    var in_browser: [String] = [], stop_app: [String] = [], stop_browser: [String] = [], tlds: [String] = []
+    var in_browser: [String] = [], browsers: [String] = [], stop_app: [String] = [], stop_browser: [String] = [], tlds: [String] = []
     var popup_offers: [String: [String]] = [:]
     var popup_declines_prefix: [String] = [], popup_declines_word: [String] = []
 
@@ -142,7 +142,7 @@ struct LanguageConfig: Decodable {
 /// Requests that need no model. Phrase lists are loaded from per-language `languages/<lang>.json` files.
 enum Shortcut {
     private struct Patterns {
-        var openApp, stopApp, openPage, sites, stopBrowser: String
+        var openApp, stopApp, openPage, sites, stopBrowser, browser: String
     }
     private static let patterns: Patterns? = build(from: LanguageConfig.all)
 
@@ -154,7 +154,7 @@ enum Shortcut {
         let openAppVerbs = alt(\.open_app), openPageVerbs = alt(\.open_page)
         guard !openAppVerbs.isEmpty, !openPageVerbs.isEmpty else { return nil }
         let polite = alt(\.polite), particle = alt(\.particle), article = alt(\.article), appSuffix = alt(\.app_suffix)
-        let inBrowser = alt(\.in_browser), stopApp = alt(\.stop_app), stopBrowser = alt(\.stop_browser), tlds = alt(\.tlds)
+        let inBrowser = alt(\.in_browser), browsers = alt(\.browsers), stopApp = alt(\.stop_app), stopBrowser = alt(\.stop_browser), tlds = alt(\.tlds)
         let optPrefix = polite.isEmpty ? "" : "(?:(?:\(polite)) )?"
         let optParticle = particle.isEmpty ? "" : "(?: (?:\(particle)))?"
         let optArticle = article.isEmpty ? "" : "(?: (?:\(article)))?"
@@ -169,7 +169,8 @@ enum Shortcut {
             openPage: #"(?i)^"# + optPrefix + #"(?:"# + openPageVerbs + #")"# + optParticle + #" "# + page + browserClause + optPageSuffix + #"[.!]?$"#,
             // "report.pdf" is a file. Countries that share their letters with a kind of file are left to the model.
             sites: #"(?i)^("# + (tlds.isEmpty ? "" : tlds + "|") + #"(?!md|rs|py|sh|pl|ps|js|ts|cs|cc|so|gz|rb|go|ml|db)[a-z]{2})$"#,
-            stopBrowser: stopBrowser.isEmpty ? "(?!)" : #"(?i)(^| )("# + stopBrowser + #")( |$)"#
+            stopBrowser: stopBrowser.isEmpty ? "(?!)" : #"(?i)(^| )("# + stopBrowser + #")( |$)"#,
+            browser: inBrowser.isEmpty || browsers.isEmpty ? "(?!)" : #"(?i)\b(?:"# + inBrowser + #") ("# + browsers + #")\b"#
         )
     }
 
@@ -177,6 +178,10 @@ enum Shortcut {
     static func appToOpen(_ task: String) -> String? {
         guard let p = patterns, let name = task.trimmed.match(p.openApp)?[1], name.split(separator: " ").count <= 4, !name.has(p.stopApp) else { return nil }
         return name
+    }
+    /// The browser that a request names, as in "in Safari".
+    static func browser(in task: String) -> String? {
+        patterns.flatMap { task.match($0.browser)?[1] }
     }
     /// The arguments of open_app for "open example.com in Safari" and nothing longer. Without a browser the default one is used.
     static func pageToOpen(_ task: String) -> [String: String]? {

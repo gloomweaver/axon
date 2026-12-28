@@ -34,6 +34,7 @@
   "article": ["the"],
   "app_suffix": ["app"],
   "in_browser": ["in", "with", "using"],
+  "browsers": ["Safari", "Google Chrome", "Chrome", "Firefox", "Microsoft Edge", "Edge", "Arc", "Brave", "Opera", "Vivaldi", "Orion"],
   "stop_app": ["and", "then", "in", "on", "with", "a", "an", "my", "new"],
   "stop_browser": ["and", "then", "a", "an", "the", "my", "new"],
   "tlds": ["com", "org", "net", "edu", "gov", "info", "dev"],

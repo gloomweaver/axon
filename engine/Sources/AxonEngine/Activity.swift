@@ -13,7 +13,9 @@ public struct Activity: Equatable, Sendable {
         func arg(_ k: String) -> String { short("\(args[k] ?? "")") }
         let place = app.map { " in \($0.name)" } ?? ""
         switch tool {
-        case "open_app": return "Opening \(arg("name"))"
+        case "open_app":
+            let name = arg("name")
+            return "Opening \(name.isEmpty ? arg("url") : name)"
         case "click":
             guard let e = element else { return "Pressing something\(place)" }
             return "Pressing \(e.label.isEmpty ? "a \(words(e.role))" : short(e.label))\(place)"
