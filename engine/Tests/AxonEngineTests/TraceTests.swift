@@ -248,8 +248,8 @@ struct PictureTests {
     func clean() { try? FileManager.default.removeItem(at: folder) }
 
     /// One request, with what `body` records in it.
-    func record(_ body: (Recorder) async throws -> Void) async throws -> Trace {
-        let s = TraceStore(folder, isOn: { true }), r = Recorder(s)
+    func record(_ body: (AxonEngine.Recorder) async throws -> Void) async throws -> Trace {
+        let s = TraceStore(folder, isOn: { true }), r = AxonEngine.Recorder(s)
         r.add(.request, "Typed", "look", nil)
         try await Trace.$current.withValue(r) { try await body(r) }
         r.finish()
