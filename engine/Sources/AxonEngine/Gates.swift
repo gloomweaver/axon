@@ -106,6 +106,8 @@ public enum Gates {
         case Pointed.replace.name: return nil // the engine asks, by the rules for typing on this screen
         case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "list_apps", "find_online", "full_screen", "sound", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files", "speak", "change_setting": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
+        // What a picture shows has no name that could be checked, so it is asked about like a button without a label.
+        case "click_seen": return "Click \"\(a.args["what"] ?? "")\" in \(a.app?.name ?? "an unknown app")"
         case "click", "type", "hotkey": break
         case "run_program": return "Let a program that Axon writes click, drag and type in \(a.app?.name ?? "the frontmost app"): \(a.args["goal"] ?? "")"
         default: return "Use \(a.tool)"

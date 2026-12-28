@@ -283,6 +283,16 @@ The rest is set in `~/.axon/profiles/billing/profile.json`:
 - Folders that hold passwords or accounts, such as `~/.ssh`, are refused in `mounts_ro` unless the entry says
   `"allow_sensitive": true`.
 
+### Finder (optional)
+
+Some windows show things that they do not describe to screen readers, such as drawings and games. Axon finds these in a
+picture of the window, normally with the same model as everything else, which takes one to two seconds. A small model
+made for this needs about half of that. It uses about 2 GB of disk and memory, and runs in a process of its own. As
+published, it points somewhere even when the thing is not in the window.
+
+[finder/convert.py](finder/convert.py) says how to get it into `~/.axon/finder`. It runs in `llama-server`, which comes
+with the Ollama app.
+
 ### Hidden display (optional)
 
 Install [cua-driver](https://github.com/trycua/cua) as `/Applications/CuaDriver.app`, then:
@@ -395,6 +405,8 @@ The `axon` command uses the same choices. These environment variables count more
 | `AXON_CODE_MODEL` | the same as `AXON_MODEL` | Writes programs. It must understand pictures |
 | `AXON_CODE_THINK` | `0` | `1` lets that model think before it writes |
 | `AXON_PROGRAM_DAYS` | `7` | A program is deleted when it was not used for this long |
+| `AXON_FINDER` | `~/.axon/finder` | The folder with the small model that finds things in pictures |
+| `AXON_LLAMA_SERVER` | the one in the Ollama app, or Homebrew's | Runs that model |
 | `AXON_TRACE` | `1` | `0` records no requests |
 | `AXON_TRACE_DAYS` | `14` | How long they are kept |
 | `AXON_TRACE_ENCRYPT` | `0` | `1` encrypts them, once the key was made on the Debug page |
@@ -415,6 +427,7 @@ uses whisper. `axon listen` shows what either one hears, for example with `AXON_
 | --- | --- |
 | `daemon/` | Reads and operates the screen. An MCP server, also used inside the macOS sandbox |
 | `engine/` | The agent loop, speech, sandboxes, and the `axon` command |
+| `finder/` | Converts the small model that finds things in pictures |
 | `menubar/` | The app, the overlay, Peek, and the Linux windows |
 | `wakeword/` | Trains the "Axon" wake word that comes with the app. New phrases are trained by `engine/` |
 

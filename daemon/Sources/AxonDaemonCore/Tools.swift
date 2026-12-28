@@ -126,6 +126,13 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
                 "ms": ["type": "number", "description": "How long a drag takes."], "scroll": ["type": "integer", "description": "Scroll down by this much instead of clicking."],
                 "probe": ["type": "boolean", "description": "Only return the elements at the first and the last point."],
             ], required: ["app_name", "points"]),
+        tool(
+            "click_at", "Click at a point in an app's window, for things that only a picture of it shows.",
+            [
+                "app_name": ["type": "string"], "x": ["type": "number", "description": "In thousandths of the window's width."],
+                "y": ["type": "number", "description": "In thousandths of its height."],
+            ],
+            required: ["app_name", "x", "y"]),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
         tool("pointed_at", "Return the selected text or Finder files and the element under the mouse pointer.", readOnly: true),
     ]
@@ -261,6 +268,12 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
             let points = (args["points"] as? [[NSNumber]] ?? []).filter { $0.count == 2 }.map { CGPoint(x: $0[0].doubleValue, y: $0[1].doubleValue) }
             let ms = min(5000, max(0, (args["ms"] as? NSNumber)?.doubleValue ?? 150)), scroll = try args["scroll"].map { _ in try Self.int(args, "scroll") }
             return .text("ok", structured: try locked { try ax.mouse(try Self.running(args), points, ms: ms, scroll: scroll, probe: args["probe"] as? Bool ?? false, cancel: cancel) })
+        case "click_at":
+            let app = try Self.running(args)
+            guard let x = (args["x"] as? NSNumber)?.doubleValue, let y = (args["y"] as? NSNumber)?.doubleValue, 0...1000 ~= x, 0...1000 ~= y else {
+                throw ToolError("\"x\" and \"y\" must be numbers from 0 to 1000.")
+            }
+            return .text(try locked { try ax.click(in: app, x: x / 1000, y: y / 1000) })
         case "frontmost_app":
             guard let a = Apps.frontmost() else { throw ToolError("No app is active.") }
             var about = a.json
