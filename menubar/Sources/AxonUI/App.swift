@@ -29,7 +29,10 @@ public final class Model: ObservableObject {
     /// The value of every setting, so that the menu follows changes made by voice.
     @Published var choices: [String: String] = [:]
     public let engine: Engine
+    public let models = ModelStore()
     public let gaze = GazeTracker()
+    /// Shows what has to be downloaded, and asks.
+    var onModels: () -> Void = {}
     /// Shows or hides the Peek window when the agent asks for it.
     var onPeek: (Bool) -> Void = { _ in }
     var onEditSkill: (Skill) -> Void = { _ in }, onReview: (Skill) -> Void = { _ in }
@@ -75,12 +78,36 @@ public final class Model: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
+        Task { await prepareModels() }
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if voice, UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
+            while !models.has(.hearing) { try? await Task.sleep(for: .milliseconds(500)) }
             let mic = Microphone(sounds: engine.sounds)
             do { try await engine.listen(to: mic.chunks(), pause: mic.pause, playing: { mic.playing }) } catch { engine.fail(error) }
         }
     }
+    /// Downloads what is missing once the person has agreed. Everything that does not need a missing model works meanwhile.
+    private func prepareModels() async {
+        await models.check()
+        var asked = false
+        while !models.ready {
+            if agreed {
+                if models.failure == nil { models.download() }
+            } else if !asked, !models.missing.isEmpty {
+                asked = true
+                onModels()
+            }
+            try? await Task.sleep(for: .seconds(5))
+            if !models.busy { await models.check() } // Ollama may have been opened, or a model pulled by hand
+        }
+    }
+    /// Kept, so that a download goes on by itself after a restart, but not after a pause.
+    private var agreed: Bool {
+        get { UserDefaults.standard.bool(forKey: "DownloadModels") }
+        set { UserDefaults.standard.set(newValue, forKey: "DownloadModels") }
+    }
+    func download() { agreed = true; models.download() }
+    func pauseDownload() { agreed = false; Task { await models.pause() } }
     func follow() {
         let now = Dictionary(uniqueKeysWithValues: engine.settings.list.map { ($0.id, engine.settings[$0.id]) })
         if now != choices { choices = now }
@@ -153,6 +180,7 @@ public struct MenuView: View {
     public var body: some View {
         if !model.state.heard.isEmpty { Text(model.state.heard.prefix(80)) }
         Text(model.state.last.prefix(80))
+        ModelsMenu(store: model.models, model: model)
         Divider()
         Picker("Run on", selection: Binding(get: { model.state.mode }, set: { m in Task { await model.engine.setTarget(m) } })) {
             ForEach(Self.targets, id: \.0) { Text($0.1).tag($0.0) }
@@ -270,6 +298,7 @@ public final class Panels {
     private var edge: Edge?, hides = false, podsRoom = Panels.all
     private var review: NSWindow?, reviewed: Skill?
     private var peek: NSPanel?
+    private var models: NSPanel?
     private var client: VNCClient?
     private var trail: NSPanel?
     private var follow: Task<Void, Never>?
@@ -319,6 +348,7 @@ public final class Panels {
         }
         field.closed = { [weak model] in model?.typing = false }
         field.resized = { [weak self] in self?.refresh(typed: true) }
+        model.onModels = { [weak self] in self?.askForModels() }
         model.onPeek = { [weak self] in $0 ? self?.openPeek() : self?.peek?.close() }
         model.onEditSkill = { [weak self] in self?.openReview($0, saved: true) }
         model.onReview = { [weak self] in self?.openReview($0, saved: false) }
@@ -494,6 +524,20 @@ public final class Panels {
         askRoom = CGRect(x: askRect.minX - 10, y: 0, width: askRect.width + 20, height: askRect.maxY + 10)
     }
 
+    private func askForModels() {
+        let p = Self.panel(clickThrough: false),
+            v = NSHostingView(
+                rootView: ModelsCard(store: model.models) { [weak self] yes in
+                    self?.models?.orderOut(nil); self?.models = nil
+                    if yes { self?.model.download() }
+                })
+        p.contentView = v
+        p.setContentSize(v.fittingSize)
+        guard let s = NSScreen.screens.first else { return }
+        p.setFrameTopLeftPoint(NSPoint(x: s.frame.midX - p.frame.width / 2, y: s.visibleFrame.maxY - 40))
+        p.orderFrontRegardless()
+        models = p
+    }
     private func openReview(_ skill: Skill, saved: Bool) {
         let w = review ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = saved ? "Edit skill" : "Review recorded skill"
