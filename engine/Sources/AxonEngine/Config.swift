@@ -49,13 +49,15 @@ public enum Config {
         return FileManager.default.fileExists(atPath: d.appendingPathComponent("daemon/Package.swift").path) ? d : nil
     }()
     /// Contents/Resources of Axon.app, for the app itself and for the command line tool inside it.
-    private static let app: URL? = {
+    private static let resources: URL? = {
         guard let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
         let c = exe.deletingLastPathComponent().deletingLastPathComponent()
         return c.lastPathComponent == "Contents" ? c.appendingPathComponent("Resources") : nil
     }()
+    /// Axon.app itself.
+    static var app: URL? { resources.map { $0.deletingLastPathComponent().deletingLastPathComponent() } }
     private static func find(_ bundled: String, _ local: String) -> URL {
-        if let app, case let r = app.appendingPathComponent(bundled), FileManager.default.fileExists(atPath: r.path) { return r }
+        if let resources, case let r = resources.appendingPathComponent(bundled), FileManager.default.fileExists(atPath: r.path) { return r }
         return (checkout ?? URL(fileURLWithPath: "/")).appendingPathComponent(local)
     }
     public static var daemon: URL { find("axon-daemon", "daemon/.build/release/axon-daemon") }

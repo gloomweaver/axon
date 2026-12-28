@@ -265,6 +265,8 @@ public final class Accessibility {
     /// What System Settings calls it.
     public static var permission: String { if #available(macOS 27, *) { "Device Control and Data Access" } else { "Accessibility" } }
     public static var trusted: Bool { AXIsProcessTrusted() }
+    /// Shows the system's own dialog when the permission is missing.
+    public static func askForPermission() { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
 
     func requireTrust() throws {
         guard Self.trusted else {

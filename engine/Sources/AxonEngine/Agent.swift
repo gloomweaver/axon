@@ -277,6 +277,18 @@ final class Agent {
     }
 
     private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
+        var out = try await perform(name, args, tools)
+        if name == "get_ui_tree", !out.isError, out.structured?["empty"] as? Bool == true {
+            let note = "\nWhat the window shows: \(try await see(try await host.target()))"
+            out.text += note
+            out.screen?.text += note
+            screen?.text += note
+        }
+        if let image = out.images.first { return ToolOutput("What the screenshot shows: \(try await brain.look(image, Self.look))") }
+        return out
+    }
+    /// One checked tool call, without any model. Whoever asks for it, the person's yes comes first where the gates want it.
+    func perform(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
         guard let tool = tools.first(where: { $0.name == name }) else { return ToolOutput("There is no tool named \(name).", isError: true) }
         // Checked before asking, so a question never shows an incomplete action.
         // A yes or no that was left out means no. Asking for it again made the model forget the rest of the request.
@@ -345,12 +357,10 @@ final class Agent {
         // A command that failed may still have changed something.
         if out.isError, step != nil, name != "run_shell" { done.removeLast() }
         if name == "get_ui_tree", !out.isError {
-            var s = Screen(out)
+            let s = Screen(out)
             screen = s
-            if s.empty { s.text += "\nWhat the window shows: \(try await see(target))" }
             out.screen = s
         }
-        if let image = out.images.first { return ToolOutput("What the screenshot shows: \(try await brain.look(image, Self.look))") }
         return out
     }
     private func see(_ target: ToolClient) async throws -> String {
