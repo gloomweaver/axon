@@ -234,7 +234,8 @@ struct StepRow: View {
                     if let t = step.took { Text(String(format: "%.1f s", t)).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
                 }
                 if !step.text.isEmpty {
-                    Text(step.text).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(whole ? nil : 6).frame(maxWidth: .infinity, alignment: .leading)
+                    (step.kind == .code ? Text(JSHighlight.highlight(step.text)) : Text(step.text))
+                        .font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(whole ? nil : 6).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let media { MediaView(media: media, whole: whole, toggle: toggle) }
                 if long { Button(whole ? "Show less" : "Show all", action: toggle).buttonStyle(.link).font(.caption) }

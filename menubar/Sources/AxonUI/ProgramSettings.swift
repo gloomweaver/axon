@@ -266,7 +266,11 @@ struct ProgramSettings: View {
                     HStack(alignment: .top, spacing: 8) {
                         Text(l.kind == .new ? "+" : l.kind == .old ? "−" : " ").font(.system(.callout, design: .monospaced)).accessibilityLabel(
                             l.kind == .new ? "Added" : l.kind == .old ? "Removed" : "")
-                        Self.code(DiffLine.visible(l.text))
+                        if l.kind == .gap {
+                            Text(l.text).font(.system(.callout, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Self.code(DiffLine.visible(l.text))
+                        }
                     }
                     .foregroundStyle(l.kind == .gap ? .secondary : .primary).padding(.horizontal, 4).padding(.vertical, 1)
                     .background((l.kind == .new ? Color.green : l.kind == .old ? .red : .clear).opacity(0.18))
@@ -290,7 +294,9 @@ struct ProgramSettings: View {
                     : "It does not run until you decide. The first line says for which task and app Axon offers the program.")
         }
     }
-    private static func code(_ s: String) -> some View { Text(s).font(.system(.callout, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+    private static func code(_ s: String) -> some View {
+        Text(JSHighlight.highlight(s)).font(.system(.callout, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+    }
     private func startOver() {
         if agrees("Make a new key?", "Recorded requests that were encrypted with the old key stay unreadable for good. You have to look at each saved program again before it runs.", "Make a new key")
         {
@@ -302,4 +308,37 @@ struct ProgramSettings: View {
     private static func name(_ d: Double) -> String { d == 1 ? "1 day" : "\(d.formatted()) days" }
     private static func own(_ k: Keep) -> Double? { if case .days(let d) = k { d } else { nil } }
     private static func days(with d: Double?) -> [Double] { Set([1, 7, 30, 90] + (d.map { [$0] } ?? [])).sorted() }
+}
+
+/// Lightweight JavaScript syntax highlighter for program code and diffs.
+enum JSHighlight {
+    private static let pattern = try! NSRegularExpression(
+        pattern:
+            #"(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\b(const|let|var|function|return|if|else|for|while|do|break|continue|switch|case|default|try|catch|finally|throw|new|typeof|in|of|true|false|null|undefined|async|await|class|this)\b|\b(screen|changes|objects|compare|watch|ui|click|drag|scroll|fill|waitFor|press|type|sleep|log|find|show|ask|answer|goal|last)\b|\b(\d+(?:\.\d+)?)\b"#
+    )
+
+    static func highlight(_ source: String) -> AttributedString {
+        var out = AttributedString(source)
+        let nsRange = NSRange(source.startIndex..., in: source)
+        for m in pattern.matches(in: source, range: nsRange) {
+            let color: Color
+            if m.range(at: 1).location != NSNotFound {
+                color = .secondary
+            } else if m.range(at: 2).location != NSNotFound {
+                color = .red
+            } else if m.range(at: 3).location != NSNotFound {
+                color = .purple
+            } else if m.range(at: 4).location != NSNotFound {
+                color = .blue
+            } else if m.range(at: 5).location != NSNotFound {
+                color = .teal
+            } else {
+                continue
+            }
+            if let r = Range(m.range, in: source), let ar = Range(r, in: out) {
+                out[ar].foregroundColor = color
+            }
+        }
+        return out
+    }
 }
