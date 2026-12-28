@@ -55,7 +55,7 @@ struct Programmer {
         1. NEVER hardcode coordinates estimated from a picture, NEVER guess RGB colors, and NEVER copy long texts from the window. Compute positions and colors from `ui().elements`, `find()`, or `screen().at(x, y)`.
         2. On web pages, `ui().elements.find(e => e.role === "Image")` is often an unrelated chart or icon — verify its position or use `find()` / pixel sampling instead.
         3. For fast visual or real-time tasks:
-           - Sample the active area bounds and exact background `[r, g, b]` from `screen()` (or locate the area once with `find()`), then `const w = watch({fps: 60, area})`.
+           - Sample the active area bounds and exact background `[r, g, b]` along an empty side margin (e.g. `x = Math.floor(s.width * 0.05)` — NEVER down the center column where tiles or text sit), or locate the area once with `find()`, then `const w = watch({fps: 60, area})`.
            - Act on `w.first` first if something is already visible, then loop `const f = w.next(ms)` + `objects(f, {background: bg})`. Deduplicate clicks on unchanged spots so incidental text/counter updates do not trigger duplicate clicks.
         4. When acting on the first item hides, moves, or changes the remaining items: locate and save ALL needed positions (via `find()` or `objects()`) FIRST while visible, THEN perform the actions in order.
         5. For lists/tables: filter `ui().elements` by rule (e.g. `e.role === "CheckBox" && e.row.includes(...)`) and call `click(e)`.

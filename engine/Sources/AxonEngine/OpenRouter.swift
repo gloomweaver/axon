@@ -146,6 +146,8 @@ public struct OpenRouter: Brain {
         {
             var retryBody = body
             retryBody["reasoning"] = ["effort": "low", "exclude": true] as JSON
+            // Mandatory-reasoning models spend output tokens on reasoning first; give brief() calls room to finish.
+            retryBody["max_tokens"] = max(limit, 1024)
             req.httpBody = try JSONSerialization.data(withJSONObject: retryBody)
             (data, status) = try await transport(req)
         }
