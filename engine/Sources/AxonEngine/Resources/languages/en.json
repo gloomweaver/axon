@@ -126,5 +126,24 @@
   "online_weather": ["weather", "forecast"],
   "online_play_button": ["play"],
   "online_pause_button": ["pause"],
-  "online_generic_browser": ["browser", "the browser", "my browser", "default browser", "the default browser", "my default browser"]
+  "online_generic_browser": ["browser", "the browser", "my browser", "default browser", "the default browser", "my default browser"],
+  "fullscreen_button": ["full screen", "fullscreen"],
+  "fullscreen_leave_button": ["exit", "leave"],
+  "fullscreen_on": [
+    "full screen", "fullscreen", "full-screen", "full screen mode", "fullscreen mode", "full-screen mode",
+    "go full screen", "go fullscreen", "go full-screen", "turn on full screen", "turn on fullscreen", "turn on full screen mode",
+    "make it full screen", "make it fullscreen", "make this full screen", "make this fullscreen",
+    "make the video full screen", "make the video fullscreen", "make this video full screen", "make the window full screen", "make the movie full screen", "make the player full screen",
+    "put it in full screen", "put it in fullscreen", "put it on full screen", "put it into full screen",
+    "put the video in full screen", "put the video in fullscreen", "put this video in full screen", "put the movie in full screen", "put the window in full screen",
+    "show it in full screen", "show it in fullscreen", "show the video in full screen", "show the video in fullscreen", "show the window in full screen",
+    "open it in full screen", "open the video in full screen"
+  ],
+  "fullscreen_off": [
+    "exit full screen", "exit fullscreen", "exit full-screen", "exit full screen mode", "exit fullscreen mode",
+    "leave full screen", "leave fullscreen", "leave full-screen", "leave full screen mode", "leave fullscreen mode",
+    "close full screen", "close fullscreen", "close full screen mode", "close fullscreen mode",
+    "turn off full screen", "turn off fullscreen", "turn off full screen mode", "turn off fullscreen mode",
+    "stop full screen", "stop fullscreen", "stop full screen mode", "stop fullscreen mode"
+  ]
 }

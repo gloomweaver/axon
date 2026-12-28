@@ -106,7 +106,8 @@ public final class CuaDesktop: ToolClient {
         return r
     }
     public func listTools() async throws -> [Tool] {
-        let names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "list_apps", "run_shell", "frontmost_app"]
+        var names: Set = ["get_ui_tree", "click", "type", "hotkey", "screenshot", "open_app", "list_apps", "run_shell", "frontmost_app"]
+        if display != nil { names.insert("sound") }
         let browser = display == nil ? try? await linuxApps().browser : nil
         return try await own.listTools().filter { names.contains($0.name) }.map { t in
             if t.name == "open_app", display == nil {

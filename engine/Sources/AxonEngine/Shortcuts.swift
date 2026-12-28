@@ -29,6 +29,7 @@ extension Shortcut {
         var searchMore: [String]
         var sitePattern: String
         var switchApp: String
+        var fullScreenOn, fullScreenOff: String
         var soundIfPlaying: String
         var soundUpForms: [String], soundDownForms: [String]
         var soundLevel: String
@@ -222,11 +223,15 @@ extension Shortcut {
             for (k, v) in cfg.sound_numbers { soundNumbers[k.lowercased()] = v }
         }
 
+        let fullScreenOn = alt(\.fullscreen_on), fullScreenOff = alt(\.fullscreen_off)
+
         return PhrasePatterns(
             askPrefix: askPrefix, askSuffix: askSuffix,
             siteMatchers: siteMatchers, searchForms: searchForms, searchMore: searchMore,
             sitePattern: sitePattern,
             switchApp: switchApp,
+            fullScreenOn: fullScreenOn.isEmpty ? "(?!)" : fullScreenOn,
+            fullScreenOff: fullScreenOff.isEmpty ? "(?!)" : fullScreenOff,
             soundIfPlaying: soundIfPlaying,
             soundUpForms: upForms, soundDownForms: downForms,
             soundLevel: soundLevel,
@@ -252,6 +257,7 @@ extension Shortcut {
     static func call(for task: String) -> ToolCall? {
         if let page = pageToOpen(task) ?? search(task) ?? site(task) { return ToolCall("open_app", page) }
         if let app = appToOpen(task) ?? appToSwitchTo(task) { return ToolCall("open_app", ["name": app]) }
+        if let on = fullScreen(task) { return ToolCall("full_screen", ["on": on]) }
         return sound(task).map { ToolCall("sound", $0) }
     }
 
@@ -294,6 +300,11 @@ extension Shortcut {
     static func appToSwitchTo(_ task: String) -> String? {
         guard let app = ask(task, phrases.switchApp)?.dropFirst().compactMap({ $0 }).first else { return nil }
         return isName(app) ? app : nil
+    }
+
+    static func fullScreen(_ task: String) -> Bool? {
+        if ask(task, phrases.fullScreenOff) != nil { return false }
+        return ask(task, phrases.fullScreenOn) != nil ? true : nil
     }
 
     // MARK: Sound
