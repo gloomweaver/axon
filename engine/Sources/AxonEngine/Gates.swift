@@ -134,11 +134,23 @@ public struct Intent: Equatable {
         text.has(#"(?i)^\W*(?:please )?(?:let me type|i(?:'ll| will|'d like to| want to)? (?:rather )?type(?: it| this)?|(?:open|show)(?: me)? (?:the |your )?(?:text|input) (?:field|box))\W*$"#)
     }
     /// "Put these in the sandbox" names the shared folder, not the place to work.
-    static func putsInSandbox(_ text: String) -> Bool {
-        text.has(
-            #"(?i)\b(?:put|copy|move|save|send|drop|place|add|upload|transfer|store|share|zip)\b.*\b(?:in|into|to|inside) (?:the |a |my )?(?:(?:linux )?(?:sandbox|vm|virtual machine)|shared folder)\b|\bв (?:общую папку|песочницу|виртуалку)\b"#
-        )
-    }
+    static func putsInSandbox(_ text: String) -> Bool { text.has(putsInSandboxPattern) }
+    private static let putsInSandboxPattern: String = {
+        func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+            Array(Set(LanguageConfig.all.flatMap { $0[keyPath: key] }))
+                .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+                .map { NSRegularExpression.escapedPattern(for: $0) }
+                .joined(separator: "|")
+        }
+        var parts: [String] = []
+        let verbs = alt(\.sandbox_put_verbs), prep = alt(\.sandbox_put_prep), dest = alt(\.sandbox_put_dest)
+        if !verbs.isEmpty, !prep.isEmpty, !dest.isEmpty {
+            parts.append(#"\b(?:"# + verbs + #")\b.*\b(?:"# + prep + #") (?:the |a |my )?(?:"# + dest + #")\b"#)
+        }
+        let phrases = alt(\.sandbox_put_phrases)
+        if !phrases.isEmpty { parts.append(#"\b(?:"# + phrases + #")\b"#) }
+        return parts.isEmpty ? "(?!)" : "(?i)" + parts.joined(separator: "|")
+    }()
     /// Finds "in the sandbox" and similar in the person's own words, which need no confirmation.
     public static func parse(_ text: String) -> Intent {
         var task = text.trimmed
@@ -186,6 +198,9 @@ struct LanguageConfig: Decodable {
     var trigger_hear_subject: [String] = [], trigger_hear_verb: [String] = []
     var trigger_times: [String] = [], trigger_when: [String] = [], trigger_then: [String] = []
     var trigger_joins: [String] = [], trigger_repeat: [String] = []
+    var pointed_this: [String] = [], pointed_this_not: [String] = [], pointed_words: [String] = [], pointed_prefixes: [String] = []
+    var pointed_that: [String] = [], pointed_that_nouns: [String] = [], pointed_phrases: [String] = []
+    var sandbox_put_verbs: [String] = [], sandbox_put_prep: [String] = [], sandbox_put_dest: [String] = [], sandbox_put_phrases: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

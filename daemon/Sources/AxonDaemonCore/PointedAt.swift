@@ -17,7 +17,7 @@ enum PointedAt {
         let mouse = CGEvent(source: nil)?.location
         let deadline = Date(timeIntervalSinceNow: 1)
         var out: [String: Any] = [:]
-        if let front = Apps.frontmost(), front.bundleID != Apps.ownUI, !isPrivate(front.bundleID) {
+        if let front = Apps.frontmost(), front.bundleID != Apps.ownUI, !isPrivate(front.bundleID), !Guard.hides(front.pid) {
             out["app"] = front.json
             let root = quick(AXUIElementCreateApplication(front.pid))
             if front.bundleID == "com.apple.finder" { addFiles(root, to: &out) } else { addText(root, deadline, to: &out) }
@@ -86,7 +86,7 @@ enum PointedAt {
         var hit: AXUIElement?, pid: pid_t = 0
         guard AXUIElementCopyElementAtPosition(quick(AXUIElementCreateSystemWide()), Float(p.x), Float(p.y), &hit) == .success, let hit,
             AXUIElementGetPid(hit, &pid) == .success, pid != getpid(), let app = Apps.onMain({ NSRunningApplication(processIdentifier: pid).map(Apps.info) }),
-            app.bundleID != Apps.ownUI, !isPrivate(app.bundleID)
+            app.bundleID != Apps.ownUI, !isPrivate(app.bundleID), !Guard.hides(pid)
         else { return nil }
         let e = LiveElement(quick(hit)), a = e.attributes() // leaves out the value of a password field
         let label = TreePruner.firstNonEmpty(a.title, a.description, e.externalLabel(), TreePruner.gatherText(e, limit: 4), a.placeholder, a.help)

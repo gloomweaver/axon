@@ -25,13 +25,32 @@ public struct Pointed: Equatable {
     var replaceable: Bool { editable && length == text.count }
 
     /// Whether a request needs this: "fix this", "zip these", "что здесь не так". Everything else goes to the model without it.
-    static func isMeant(in request: String) -> Bool {
-        let words =
-            #"(?i)\bth(?:is|ese)\b(?! (?:mac|computer|screen|display|desktop|morning|afternoon|evening|week|weekend|month|year|time)\b)|\b(?:those|here|selected|selection|highlighted)\b|\bthat\b(?=\W*$| (?:text|word|sentence|paragraph|error|message|file|folder|image|picture|button|line|code|link)\b)|\bunder (?:the|my) (?:mouse|cursor|pointer)\b"#
-        let russian =
-            #"(?i)\b(?:это|этот|эта|эту|эти|этого|этому|этом|этим|этой|этих|этими|здесь|тут|сюда|выделенн\p{L}*|выбранн\p{L}*)\b(?! (?:неделе|неделю|месяц|месяце|год|году|этапе|раз|утро|вечер)\b)|\bпод (?:курсором|мышкой|мышью)\b"#
-        return request.has(words) || request.has(russian)
-    }
+    static func isMeant(in request: String) -> Bool { request.has(meantPattern) }
+    private static let meantPattern: String = {
+        func alt(_ list: [String]) -> String {
+            Array(Set(list)).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+        }
+        var parts: [String] = []
+        for cfg in LanguageConfig.all {
+            let thisW = alt(cfg.pointed_this), notW = alt(cfg.pointed_this_not)
+            if !thisW.isEmpty {
+                let neg = notW.isEmpty ? "" : #"(?! (?:"# + notW + #")\b)"#
+                parts.append(#"\b(?:"# + thisW + #")\b"# + neg)
+            }
+            let words = alt(cfg.pointed_words)
+            if !words.isEmpty { parts.append(#"\b(?:"# + words + #")\b"#) }
+            let prefixes = alt(cfg.pointed_prefixes)
+            if !prefixes.isEmpty { parts.append(#"\b(?:"# + prefixes + #")\p{L}*\b"#) }
+            let thatW = alt(cfg.pointed_that), nouns = alt(cfg.pointed_that_nouns)
+            if !thatW.isEmpty {
+                let follow = nouns.isEmpty ? #"(?=\W*$)"# : #"(?=\W*$| (?:"# + nouns + #")\b)"#
+                parts.append(#"\b(?:"# + thatW + #")\b"# + follow)
+            }
+            let phrases = alt(cfg.pointed_phrases)
+            if !phrases.isEmpty { parts.append(#"\b(?:"# + phrases + #")\b"#) }
+        }
+        return parts.isEmpty ? "(?!)" : "(?i)" + parts.joined(separator: "|")
+    }()
 
     /// Goes along with the request, marked as content. Other people may have written it.
     func note(_ mode: Mode, workspace: String = VMConfig().workspace.path, toSandbox: Bool = false) -> String {

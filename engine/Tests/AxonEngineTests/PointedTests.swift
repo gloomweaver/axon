@@ -64,7 +64,7 @@ private func ready(_ p: Pointed?) -> Task<Pointed?, Never> { Task { p } }
         init(_ text: String) { now = ["app": ["name": "Notes", "bundle_id": "com.apple.Notes"], "text": text, "length": text.count, "editable": true] }
         func listTools() async throws -> [Tool] { ["run_shell", "pointed_at", "type_focused"].map { Tool(name: $0, description: "", schema: [:]) } }
         func call(_ name: String, _ args: JSON) async throws -> ToolOutput {
-            calls.append(name)
+            if name != "guard" { calls.append(name) }
             if name == "pointed_at" { return ToolOutput("", structured: now) }
             if name == "type_focused" { typed.append(args["text"] as? String ?? "") }
             return ToolOutput("ok")
@@ -81,7 +81,7 @@ private func ready(_ p: Pointed?) -> Task<Pointed?, Never> { Task { p } }
         let b = Tools(steps), s = Screen(now)
         final class Opened { var modes: [Mode] = [] }
         let o = Opened()
-        let e = Engine(mode: mode, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: b) { m, _ in
+        let e = Engine(mode: mode, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: b, settings: .temporary(), speaker: SilentSpeaker()) { m, _ in
             o.modes.append(m); return s
         }
         return (e, b, s, { o.modes })
@@ -96,14 +96,14 @@ private func ready(_ p: Pointed?) -> Task<Pointed?, Never> { Task { p } }
         #expect(b.offered[0].contains("replace_selection") && !b.offered[0].contains("pointed_at"))
         #expect(b.script.seen[1].contains { $0.content.contains("he go\n</text-") }) // still there for the next step
         #expect(!log.contains { $0.contains("He goes") || $0.contains("he go") })
-        try await e.run("open Notes")
+        try await e.run("check my notes")
         #expect(!b.script.seen[2].contains { $0.content.contains("he go\n") || $0.note != nil })
         #expect(!b.offered[2].contains("replace_selection"))
     }
     @Test func aRequestThatPointsAtNothingCarriesNothing() async throws {
         let (e, b, _, _) = rig([])
-        try await e.run("open Notes", seen: ready(pointed(text: "secret plan")))
-        #expect(b.script.seen[0].last?.content == "open Notes" && !b.offered[0].contains("replace_selection"))
+        try await e.run("check my notes", seen: ready(pointed(text: "secret plan")))
+        #expect(b.script.seen[0].last?.content == "check my notes" && !b.offered[0].contains("replace_selection"))
     }
     @Test func aChangedSelectionIsLeftAlone() async throws {
         let (e, b, s, _) = rig([.call("replace_selection", ["text": "He goes."])], now: "something else")
@@ -118,7 +118,7 @@ private func ready(_ p: Pointed?) -> Task<Pointed?, Never> { Task { p } }
         }
         var p = pointed(text: "he go"); p.app = AppRef(name: "Terminal", bundleID: "com.apple.Terminal")
         try await e.run("fix this", seen: ready(p))
-        #expect(asked == ["Type: Terminal"] && s.typed.isEmpty)
+        #expect(asked == ["Type \"He goes.\": Terminal"] && s.typed.isEmpty)
         #expect(!opened().contains(.hostCurrent))
     }
     @Test func puttingFilesInTheSandboxWorksOnThisMacAndAsks() async throws {
