@@ -92,9 +92,12 @@ public enum LinuxInit {
         sudo -E apt-get update -q
         sudo -E apt-get install -qy --no-install-recommends xpra-server xpra-x11 xpra-codecs xvfb xauth x11-utils xdotool xclip socat dbus-x11 at-spi2-core \
           fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme librsvg2-common gnome-calculator gnome-text-editor nautilus epiphany-browser libnss3-tools
-        # For the browser of a profile. The package brings Google's own signed source for updates.
+        # The package brings Google's own signed source for updates.
         curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb
         sudo -E apt-get install -qy --no-install-recommends /tmp/chrome.deb && rm /tmp/chrome.deb
+        # Links open in Chrome, and its first start skips the welcome window.
+        xdg-mime default google-chrome.desktop x-scheme-handler/http x-scheme-handler/https text/html
+        mkdir -p ~/.config/google-chrome && touch ~/.config/google-chrome/'First Run'
 
         v=0.86.0; f=/tmp/cua.tar.gz
         curl -fsSL -o $f https://github.com/trycua/cua/releases/download/cua-driver-rs-v$v/cua-driver-rs-$v-linux-arm64.tar.gz
