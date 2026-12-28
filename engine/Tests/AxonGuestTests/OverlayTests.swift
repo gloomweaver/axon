@@ -67,15 +67,6 @@ struct OverlayTests {
         try await g.sh("pkill -x Calculator; open -a TextEdit")
         try await pause(10)
     }
-    @Test func d_takesPastedRussianText() async throws {
-        try await g.sh("LANG=en_US.UTF-8 pbcopy", "Открой калькулятор")
-        try await screen(["chord", "option+space", "wait", "900", "chord", "cmd+v", "wait", "400"] + shot("field-russian.png") + ["chord", "return"])
-        try await until("the pasted request", seconds: 15) { try await status().request.contains("Открой калькулятор") }
-        try await until("its end", seconds: 30) {
-            let s = try await status(); return s.done || s.step.isEmpty
-        }
-        try await pause(8)
-    }
     @Test func e_saysThatAnotherAppOpensOnTheSameShortcut() async throws {
         try await g.sh("cp /tmp/axon-testapp /tmp/Launcher; (nohup /tmp/Launcher --launcher >/dev/null 2>&1 &); sleep 1")
         for _ in 0..<2 { // the launcher's panel opens and closes along with the field

@@ -193,7 +193,7 @@ public final class Engine: AgentHost {
     @discardableResult
     public func take(_ text: String, then: @escaping @MainActor () async -> Void = {}) -> Bool {
         if busy {
-            guard text.has(#"(?i)^\W*(stop|cancel|abort|halt|стоп|отмена)\W*$"#) else { return false }
+            guard text.has(#"(?i)^\W*(stop|cancel|abort|halt)\W*$"#) else { return false }
             cancel(); return true
         }
         if Intent.wantsToType(text) { onType(); return true }

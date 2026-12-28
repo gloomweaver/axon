@@ -2,6 +2,7 @@ import AppKit
 import AxonDaemonCore
 import AxonEngine
 import Carbon.HIToolbox
+import Combine
 import SwiftUI
 
 @MainActor
@@ -13,7 +14,7 @@ public final class Model: ObservableObject {
     @Published public var logoVisible = true
     @Published var trail: [Activity] = []
     /// The text field is open.
-    @Published public var typing = false
+    @Published public var typing = false { didSet { if typing { stopDemo() } } }
     /// The shortcut that opens it, such as "opt+cmd+a".
     @Published public var shortcut = Shortcut.chosen { didSet { Shortcut.chosen = shortcut; listen() } }
     /// Something to tell outside of a task. It goes away by itself.
@@ -51,7 +52,8 @@ public final class Model: ObservableObject {
         Task {
             var working = false, seenTrail = -1
             while !Task.isCancelled {
-                let next = demo ?? engine.snapshot
+                if engine.busy { stopDemo() }
+                let next = engine.busy || typing ? engine.snapshot : (demo ?? engine.snapshot)
                 if next != state { state = next }
                 if reading { engine.keepResult() }
                 if engine.trailVersion != seenTrail { seenTrail = engine.trailVersion; trail = engine.trail }
@@ -73,9 +75,12 @@ public final class Model: ObservableObject {
     }
     /// The moment of the demo that is on screen.
     private var demo: Snapshot?, playing: Task<Void, Never>?
+    private func stopDemo() {
+        playing?.cancel(); playing = nil; demo = nil
+    }
     /// Plays every state of the overlay. A real task ends it.
     public func playDemo() {
-        playing?.cancel()
+        stopDemo()
         playing = Task { [weak self] in
             for c in Demo.tour {
                 guard let self, !engine.busy, !typing, !Task.isCancelled else { break }
@@ -172,8 +177,8 @@ public final class Panels {
     private let web = panel(clickThrough: true), pods = panel(clickThrough: true), ask = panel(clickThrough: false), cell = panel(clickThrough: false)
     private let stage = Stage(), view = WebView(), button = CellButton()
     private lazy var field = Field(stage: stage)
-    private var asked: String?, askRect = CGRect.zero, askRoom = CGRect.zero
-    private var edge: Edge?, hides = false
+    private var asked: String?, askRect = CGRect.zero, askRoom = CGRect.zero, askPlace = -1, askTop = 0.0
+    private var edge: Edge?, hides = false, podsRoom = Panels.all
     private var peek: NSPanel?
     private var client: VNCClient?
     private var trail: NSPanel?
@@ -221,7 +226,18 @@ public final class Panels {
         }
         field.closed = { [weak model] in model?.typing = false }
         model.onPeek = { [weak self] in $0 ? self?.openPeek() : self?.peek?.close() }
-        watch.append(model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in MainActor.assumeIsolated { self?.refresh() } })
+        watch.append(
+            Publishers.MergeMany(
+                model.$state.map { _ in () }.eraseToAnyPublisher(),
+                model.$mood.map { _ in () }.eraseToAnyPublisher(),
+                model.$typing.map { _ in () }.eraseToAnyPublisher(),
+                model.$notice.map { _ in () }.eraseToAnyPublisher(),
+                model.$logoVisible.map { _ in () }.eraseToAnyPublisher(),
+                model.$shortcut.map { _ in () }.eraseToAnyPublisher()
+            )
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
+        )
         for (center, name) in [
             (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification), (NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification),
@@ -250,9 +266,16 @@ public final class Panels {
         func place(_ r: CGRect) -> CGRect { CGRect(x: point.x + r.minX, y: point.y - r.maxY, width: r.width, height: r.height) }
     }
     private func screen() -> NSScreen? { NSScreen.screens.first { $0.id == display } ?? NSScreen.screens.first }
-    /// An app in full screen has a window that covers the display down to the notch. Reading that needs no permission.
+    /// An app in full screen has a window that covers the display down to the notch, with no menu bar above it.
     private static func filled(_ s: NSScreen) -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [], d = CGDisplayBounds(s.id)
+        if s.safeAreaInsets.top > 0 {
+            let hasMenuBar = list.contains { w in
+                w[kCGWindowLayer as String] as? Int == 24
+                    && (w[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:)).map { $0.intersects(d) } == true
+            }
+            if hasMenuBar { return false }
+        }
         return list.contains { w in
             guard w[kCGWindowLayer as String] as? Int == 0, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return false }
             return r.width >= d.width && r.minX <= d.minX && r.maxY >= d.maxY && r.minY <= d.minY + s.safeAreaInsets.top
@@ -295,7 +318,7 @@ public final class Panels {
         if self.edge != edge {
             self.edge = edge
             web.setFrame(edge.place(Self.all), display: true); pods.setFrame(edge.place(Self.all), display: true)
-            stage.origin = Self.all.origin
+            podsRoom = Self.all; stage.origin = Self.all.origin
         }
         if !hides { web.orderFrontRegardless() }
         view.show(next, mood, scale: screen.backingScaleFactor, look: .system, still: still)
@@ -334,12 +357,15 @@ public final class Panels {
         let room = long ? f.panes.map(\.rect).reduce(CGRect.null) { $0.union($1) }.integral : Self.all
         pods.ignoresMouseEvents = !long
         if !long { model.reading = false }
-        if stage.origin != room.origin { stage.origin = room.origin; pods.setFrame(edge.place(room), display: true) }
+        if podsRoom != room { podsRoom = room; stage.origin = room.origin; pods.setFrame(edge.place(room), display: true) }
     }
     private func question(_ q: Snapshot.Question?, _ top: Double, place: Int) {
-        if q?.id != asked {
-            asked = q?.id
-            guard let q else { return }
+        guard let q else {
+            asked = nil; askPlace = -1
+            return
+        }
+        if q.id != asked || place != askPlace || top != askTop {
+            asked = q.id; askPlace = place; askTop = top
             let view = Ask(question: q) { [weak self] yes in self?.model.engine.answer(q.id, yes) }
             askRect = CGRect(origin: .zero, size: NSHostingView(rootView: view).fittingSize)
             askRect.origin = CGPoint(x: -askRect.width / 2, y: top)

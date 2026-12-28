@@ -196,8 +196,8 @@ struct EngineTests {
         let r = rig([])
         var opened = 0
         r.engine.onType = { opened += 1 }
-        for t in ["Let me type.", "please let me type", "I'll type", "open the text field", "Дай мне напечатать", "открой поле ввода"] { #expect(r.engine.take(t)) }
-        #expect(opened == 6 && !r.engine.busy)
+        for t in ["Let me type.", "please let me type", "I'll type", "open the text field"] { #expect(r.engine.take(t)) }
+        #expect(opened == 4 && !r.engine.busy)
         for t in ["type hello in Notes", "open the text file", "let me type hello"] { #expect(!Intent.wantsToType(t)) }
     }
     @Test func theResultSaysWhetherItWorkedAndCanBeClosed() async throws {
