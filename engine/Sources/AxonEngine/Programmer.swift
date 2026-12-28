@@ -131,7 +131,10 @@ struct Programmer {
         if let from { log("Uses the saved program \(from.id)") }
 
         for round in 1...rounds {
-            try Task.checkCancellation()
+            if Task.isCancelled {
+                savePartial(done, goal: goal, from: from)
+                throw CancellationError()
+            }
             if code == nil {
                 let reply = try await brain.chat([Message(role: "system", content: Self.manual)] + recent(talk), tools: [])
                 talk.append(Message(role: "assistant", content: reply.content))
@@ -205,6 +208,8 @@ struct Programmer {
                 guard reached, !Task.isCancelled else {
                     Trace.note(.error, "The program was stopped", acts.joined(separator: "\n"), took: -start.timeIntervalSinceNow)
                     log("Stopped it after \(Int(-start.timeIntervalSinceNow)) s, \(acts.count) actions and \(finds) looks")
+                    let all = done + (acts.isEmpty ? [] : [(program, acts.count)])
+                    savePartial(all, goal: goal, from: from)
                     throw error
                 }
                 r = ProgramRun.Result()
@@ -267,6 +272,16 @@ struct Programmer {
         // The task is done either way.
         do { try store.save(code, goal: goal, app: app.name, instead: from) } catch { return log("Did not keep the program: \(error.localizedDescription)") }
         if let from { store.note(from, worked: true) }
+    }
+
+    /// Saves the most productive program when the user stops a run early, so good partial work isn't lost.
+    private func savePartial(_ done: [(code: String, acts: Int)], goal: String, from: SavedProgram?) {
+        guard from == nil, let best = done.filter({ $0.acts >= 2 }).max(by: { $0.acts < $1.acts }) else { return }
+        guard Self.guess(in: best.code) == nil, Self.copied(in: best.code, goal) == nil else { return }
+        do {
+            try store.save(best.code, goal: goal, app: app.name)
+            log("Saved the best program so far (\(best.acts) actions) before stopping")
+        } catch {}
     }
 
     /// The task, then the last programs. Only the newest report keeps its pictures.
