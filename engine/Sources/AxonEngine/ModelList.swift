@@ -14,6 +14,7 @@ public struct ModelSpec: Sendable {
     public var optional = false
 
     /// The models this version of Axon was tested with. To change one, edit its line. They are fetched from top to bottom.
+    /// Keep the name of a file when only its version changes. Axon then uses the old version until the new one is here.
     public static let list: [ModelSpec] = [
         .init(
             name: "melspectrogram.onnx", version: "0.5.1", uses: [.hearing], size: 1_087_958, license: "CC BY-NC-SA 4.0",

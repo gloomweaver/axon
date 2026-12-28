@@ -12,8 +12,8 @@ final class ModelServer: @unchecked Sendable {
     /// Bytes to send before each connection breaks. Empty sends everything.
     var cuts: [Int] = []
     /// Lines that /api/pull answers with, one entry for each call.
-    var pulls: [[String]] = [], hang = false
-    private(set) var ranges: [String?] = [], pulled: [String] = []
+    var pulls: [[String]] = [], hang = false, broken = false, released = false
+    private(set) var ranges: [String?] = [], pulled: [String] = [], deleted: [String] = [], asked: [String] = []
     private(set) var url: URL!
 
     init() async {
@@ -46,6 +46,16 @@ final class ModelServer: @unchecked Sendable {
         if request.hasPrefix("GET /api/tags") {
             let list = models.map { ["name": $0.key, "digest": $0.value] }
             return send("200 OK", "", try! JSONSerialization.data(withJSONObject: ["models": list]))
+        }
+        if request.hasPrefix("DELETE /api/delete") {
+            let name = request.match(#""model":"([^"]+)""#)?[1] ?? ""
+            deleted.append(name); models[name] = nil
+            return send("200 OK", "", Data())
+        }
+        if request.hasPrefix("POST /api/chat") {
+            asked.append(request.match(#""model":"([^"]+)""#)?[1] ?? "")
+            let good = #"{"message":{"content":"red","tool_calls":[{"function":{"name":"open_app","arguments":{}}}]}}"#
+            return send("200 OK", "", Data((broken ? #"{"message":{"content":""}}"# : good).utf8))
         }
         if request.hasPrefix("POST /api/pull") {
             let name = request.match(#""model":"([^"]+)""#)?[1] ?? ""
@@ -181,6 +191,117 @@ struct ModelStoreTests {
         let s = await store([chat], server)
         await done(s)
         #expect(s.ready && server.pulled.isEmpty)
+    }
+    // After an update of Axon, with old:1b as the model of the version before.
+    func updated(_ server: ModelServer, pulled: [String: String]) async throws -> ModelStore {
+        server.models = ["old:1b": "o", "theirs:1b": "t"]
+        try ModelRecord(inUse: ["thinking": "old:1b"], pulled: pulled).save(folder)
+        return await store([chat], server)
+    }
+    @Test func aNewerModelReplacesTheOldOne() async throws {
+        defer { clean() }
+        let server = await ModelServer(), s = try await updated(server, pulled: ["old:1b": "o"])
+        #expect(s.updating && s.has(.thinking) && !s.ready)
+        #expect(ModelRecord.load(folder).model("tiny:1b", for: .thinking, listed: "tiny:1b") == "old:1b")
+        #expect(ModelRecord.load(folder).model("chosen:1b", for: .thinking, listed: "tiny:1b") == "chosen:1b")
+        await done(s)
+        #expect(s.ready && server.asked == ["tiny:1b"] && server.deleted == ["old:1b"])
+        #expect(ModelRecord.load(folder) == ModelRecord(inUse: ["thinking": "tiny:1b"], pulled: ["tiny:1b": "x"]))
+    }
+    @Test func aRunningTaskFinishesOnTheOldModel() async throws {
+        defer { clean() }
+        let server = await ModelServer(), s = try await updated(server, pulled: ["old:1b": "o"])
+        var working = true
+        s.working = { working }
+        s.download()
+        for _ in 0..<400 where s.current != nil || server.pulled.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(300))
+        // The new model is here, but it is neither tried nor used, and the old one stays.
+        #expect(s.states["tiny:1b"] == .ready && server.asked.isEmpty && server.deleted.isEmpty && s.busy)
+        #expect(ModelRecord.load(folder).model("tiny:1b", for: .thinking, listed: "tiny:1b") == "old:1b")
+        working = false
+        await s.wait()
+        #expect(server.asked == ["tiny:1b"] && server.deleted == ["old:1b"] && ModelRecord.load(folder).inUse == ["thinking": "tiny:1b"])
+    }
+    @Test func aTaskThatStartsDuringTheTestKeepsTheOldModel() async throws {
+        defer { clean() }
+        let server = await ModelServer(), s = try await updated(server, pulled: ["old:1b": "o"])
+        s.working = { server.asked.count == 1 && !server.released }
+        s.download()
+        for _ in 0..<400 where server.asked.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(server.deleted.isEmpty && ModelRecord.load(folder).inUse == ["thinking": "old:1b"])
+        server.released = true
+        await s.wait()
+        #expect(server.deleted == ["old:1b"] && ModelRecord.load(folder).inUse == ["thinking": "tiny:1b"])
+    }
+    @Test func aModelThatAxonDidNotPullIsNeverDeleted() async throws {
+        defer { clean() }
+        // Never pulled by Axon, or pulled again by the person since.
+        for pulled in [[:], ["old:1b": "another digest"]] {
+            let server = await ModelServer(), s = try await updated(server, pulled: pulled)
+            await done(s)
+            #expect(s.ready && server.deleted.isEmpty && server.models.count == 3)
+        }
+    }
+    @Test func aNewerModelThatFailsItsTestIsNotUsed() async throws {
+        defer { clean() }
+        let server = await ModelServer(), s = try await updated(server, pulled: ["old:1b": "o"])
+        server.broken = true
+        await done(s)
+        await s.replace()
+        #expect(server.asked.count == 1 && server.deleted.isEmpty && s.problem?.contains("keeps old:1b") == true)
+        #expect(ModelRecord.load(folder).inUse == ["thinking": "old:1b"])
+    }
+    @Test func anOldModelThatIsGoneIsForgotten() async throws {
+        defer { clean() }
+        let server = await ModelServer()
+        try ModelRecord(inUse: ["thinking": "old:1b"]).save(folder)
+        let s = await store([chat], server)
+        #expect(!s.updating && !s.has(.thinking) && ModelRecord.load(folder).inUse.isEmpty)
+    }
+    @Test func aNewerFileReplacesTheOldOneAfterItsTest() async throws {
+        defer { clean() }
+        let server = await ModelServer(), f = spec(server), old = folder.appendingPathComponent("0123456789ab/file"), place = f.place(in: folder)!
+        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: bytes.count).write(to: old) // the same size, but another file
+        server.file = bytes
+        let folder = folder
+        for works in [false, true] {
+            let s = ModelStore(
+                [f], folder: folder, ollama: OllamaLibrary(url: server.url), waits: [], find: { Config.older($0, in: folder) ?? folder.appendingPathComponent("nowhere") },
+                test: { _, _ in if !works { throw AxonError("it does not load") } })
+            await s.check()
+            #expect(s.updating && s.has(.hearing) && !s.ready)
+            await done(s)
+            #expect(s.ready == works && FileManager.default.fileExists(atPath: place.path) == works && FileManager.default.fileExists(atPath: old.path) != works)
+        }
+        #expect(server.ranges.count == 1) // the second try did not download it again
+    }
+    /// The tiny file without weights that Homebrew installs with whisper-cpp.
+    static let tiny = URL(fileURLWithPath: "/opt/homebrew/share/whisper.cpp/for-tests-ggml-tiny.bin")
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: tiny.path))) func aNewerWhisperReplacesOneThatIsRunning() async throws {
+        defer { clean() }
+        let first = try Data(contentsOf: Self.tiny), old = folder.appendingPathComponent("0123456789ab/whisper.bin")
+        var second = first
+        second[56] ^= 1 // one bit of the sound filters, so it is another file that still loads
+        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try first.write(to: old)
+        let running = try await Whisper.start(old), server = await ModelServer(), folder = folder
+        defer { running.stop() }
+        server.file = second
+        let f = ModelSpec(
+            name: "whisper.bin", version: "2", uses: [.hearing], size: Int64(second.count), license: "MIT", source: .file("\(server.url!)/whisper.bin", sha256: sum(second)))
+        let s = ModelStore([f], folder: folder, ollama: OllamaLibrary(url: server.url), waits: [], find: { Config.older($0, in: folder) ?? folder.appendingPathComponent("nowhere") })
+        await s.check()
+        #expect(s.updating && s.has(.hearing))
+        await done(s)
+        #expect(s.ready && s.problem == nil && !FileManager.default.fileExists(atPath: old.path))
+        #expect(try Data(contentsOf: f.place(in: folder)!) == second)
+        _ = try await running.transcribe(PCM(repeating: 0, count: 16_000)) // the one that is running does not need its file any more
+        let next = try await Whisper.start(f.place(in: folder)!)
+        defer { next.stop() }
+        _ = try await next.transcribe(PCM(repeating: 0, count: 16_000))
     }
     @Test func withoutOllamaTheFilesStillArrive() async throws {
         defer { clean() }
