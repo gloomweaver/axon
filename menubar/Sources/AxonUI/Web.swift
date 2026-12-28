@@ -151,28 +151,44 @@ struct Form: Equatable, Sendable {
         return (g, over)
     }
 
-    /// A finished picture. It is made off the main thread.
-    struct Picture: @unchecked Sendable { var image: CGImage, frame: CGRect, threads: [Thread] }
-    func picture(_ scale: CGFloat, look: GlassLook) -> Picture? {
+    /// Everything to draw, from the bottom up, and the room it needs.
+    func layers(look: GlassLook) -> (layers: [(glass: Glass, alpha: Double)], box: CGRect, threads: [Thread]) {
         var (body, over) = glass
         body.look = look; over.look = look
         var box = CGRect.null
         for r in (body.threads + over.threads).map(\.bounds) + panes.map(\.rect) + [CGRect(x: -cell.width / 2, y: 0, width: cell.width, height: cell.height)] { box = box.union(r) }
         box = box.insetBy(dx: -14, dy: -14).intersection(CGRect(x: -Scene.size.width / 2, y: 0, width: Scene.size.width, height: Scene.size.height)).integral
-        guard let under = body.image(box, scale) else { return nil }
-        let all = CGRect(x: 0, y: 0, width: under.width, height: under.height)
-        let leaving = panes.filter { $0.alpha > 0 && $0.alpha < 1 }
-        guard !over.threads.isEmpty || !leaving.isEmpty, let top = over.image(box, scale),
-            let c = CGContext(
-                data: nil, width: under.width, height: under.height, bitsPerComponent: 8, bytesPerRow: 0, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return Picture(image: under, frame: box, threads: body.threads) }
-        c.draw(under, in: all); c.draw(top, in: all)
-        for p in leaving {
+        var all = [(body, 1.0)]
+        if !over.threads.isEmpty { all.append((over, 1)) }
+        for p in panes where p.alpha > 0 && p.alpha < 1 {
             var g = Glass(panes: [(p.rect, Scene.radius(p.rect))], edge: false)
             g.look = look
-            if let i = g.image(box, scale) { c.setAlpha(p.alpha); c.draw(i, in: all) }
+            all.append((g, p.alpha))
         }
-        return c.makeImage().map { Picture(image: $0, frame: box, threads: body.threads) }
+        return (all, box, body.threads)
+    }
+
+    /// A finished picture, drawn without the GPU.
+    struct Picture: @unchecked Sendable { var image: CGImage, frame: CGRect, threads: [Thread] }
+    func picture(_ scale: CGFloat, look: GlassLook) -> Picture? {
+        let (all, box, threads) = layers(look: look)
+        guard let under = all[0].glass.image(box, scale) else { return nil }
+        let room = CGRect(x: 0, y: 0, width: under.width, height: under.height)
+        guard all.count > 1,
+            let c = CGContext(
+                data: nil, width: under.width, height: under.height, bitsPerComponent: 8, bytesPerRow: 0, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return Picture(image: under, frame: box, threads: threads) }
+        c.draw(under, in: room)
+        for l in all.dropFirst() { if let i = l.glass.image(box, scale) { c.setAlpha(l.alpha); c.draw(i, in: room) } }
+        return c.makeImage().map { Picture(image: $0, frame: box, threads: threads) }
+    }
+
+    /// One frame for the screen. It is made off the main thread, by the GPU if there is one.
+    struct Frame: @unchecked Sendable { var contents: Any, part = CGRect(x: 0, y: 0, width: 1, height: 1), frame: CGRect, threads: [Thread] }
+    func frame(_ scale: CGFloat, look: GlassLook, last: Bool) async -> Frame? {
+        let (all, box, threads) = layers(look: look)
+        if let f = await GlassGPU.shared?.draw(all, box, scale, last: last) { return Frame(contents: f.surface, part: f.part, frame: box, threads: threads) }
+        return picture(scale, look: look).map { Frame(contents: $0.image, frame: $0.frame, threads: $0.threads) }
     }
 }
 
@@ -226,13 +242,13 @@ final class WebView: NSView {
         let now = CACurrentMediaTime(), f = motion.form(now), done = motion.settled(now), scale = scale, look = look
         drawing = true
         Task { [weak self] in
-            let p = await Task.detached(priority: .userInteractive) { f.picture(scale, look: look) }.value
+            let p = await Task.detached(priority: .userInteractive) { await f.frame(scale, look: look, last: done) }.value
             guard let self else { return }
             drawing = false
             if let p {
                 form = f; threads = p.threads
                 CATransaction.begin(); CATransaction.setDisableActions(true)
-                glass.contents = p.image; glass.contentsScale = scale; glass.frame = p.frame
+                glass.contents = p.contents; glass.contentsRect = p.part; glass.contentsScale = scale; glass.frame = p.frame
                 moved(f, done && goal == self.goal)
                 if lit { lights.sublayers = [shine(goal)] }
                 CATransaction.commit()
