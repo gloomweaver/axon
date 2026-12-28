@@ -278,6 +278,11 @@ struct EngineTests {
         let busy = rig((1...6).map { _ in .call("click", ["id": 2]) }, .vmMacOS)
         busy.target.counts = true
         #expect(try await busy.engine.run("go") == "done")
+        // Reloading back and forth between the same two screens with new element ids is still a circle.
+        let reload = rig((1...12).map { _ in .call("click", ["id": 2]) }, .vmMacOS)
+        reload.target.screens = (0...12).map { i in i.isMultiple(of: 2) ? "#\(10 + i) Button \"Reload\" (Stop)\n#2 Button \"Bold\"" : "#\(10 + i) Button \"Reload\"\n#\(100 + i) Link \"Home\"\n#2 Button \"Bold\"" }
+        #expect(try await reload.engine.run("go").contains("same result"))
+        #expect(reload.brain.seen.contains { $0.last?.content.contains("call screenshot") == true })
     }
     @Test func aSilentModelIsAskedAgainButNotForever() async throws {
         let r = rig([.say(""), .call("run_shell", ["cmd": "ls"]), .say("finished")], .vmMacOS)

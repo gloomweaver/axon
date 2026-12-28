@@ -83,7 +83,7 @@ final class Agent {
     static func system(_ mode: Mode, programs: Bool = false) -> String {
         """
         You are Axon, an agent that operates a \(mode == .vmLinux ? "Linux desktop" : "Mac") through tools. Current target: \(mode.rawValue).\(mode == .vmLinux ? " Shortcuts here use ctrl, not cmd." : "")
-        Work in small steps: open_app, then click or type using ids from the screen, such as 14 for #14. Use get_ui_tree to read another app.
+        Work in small steps: open_app, then click or type using ids from the screen, such as 14 for #14. Use get_ui_tree to read another app. If what you need is visual (such as a game, canvas, image or target) and does not appear in get_ui_tree, call screenshot to see the window and unlock click_seen instead of reloading.
         You get the whole screen once, and after each action only what changed: "+" is new, "-" is gone, "~" is the new state of an element. Everything else is still there and keeps its id.
         "verified: unknown" means that no change was seen. The action may still have worked, so never repeat it blindly, above all not Send, Delete or Pay.
         One reply can hold several tool calls. When you already know the next steps, such as several buttons in a row, send them together.
@@ -211,12 +211,15 @@ final class Agent {
                 Trace.note(isTree ? .screen : out.isError ? .error : .result, isTree ? app?.name ?? "" : "\(c.name)\(out.isError ? " failed" : "")", out.text, took: -began.timeIntervalSinceNow)
                 let page = out.structured?["page"] as? String
                 let tree = page ?? out.screen?.text
-                // The same action with the same screen after it, also with other actions in between, means the model is going in circles.
-                let verified = out.structured?["verified"] as? Bool == true
-                let key = c.name + json(c.args) + out.text + (tree ?? "")
-                let times = verified ? 0 : results[key, default: 0] + 1
-                if !verified { results[key] = times }
-                let circling = times > (isTree ? 2 : 1) ? "You did this before, with the same result. If the task is done, say so. If not, do something else." : ""
+                // The same action leading back to a screen already seen (even with new element ids) means the model is going in circles.
+                let normalizedTree = (tree ?? "").replacing(#"(?m)^(\s*)#\d+ "#, with: "$1")
+                let key = c.name + json(c.args) + out.text + normalizedTree
+                let times = results[key, default: 0] + 1
+                results[key] = times
+                let circling =
+                    times > (isTree ? 2 : 1)
+                    ? "You did this before, with the same result. If the task is done, say so. If not, do something else\(pictured ? "" : " (or call screenshot if what you need is only visible in the picture)")."
+                    : ""
                 let many = long ? "This is the same kind of action again and again. Call run_program now for all that is left." : ""
                 var message = Message(role: "tool", content: [isTree ? "" : out.text, circling, many].filter { !$0.isEmpty }.joined(separator: "\n"), toolName: c.name)
                 if let page {
