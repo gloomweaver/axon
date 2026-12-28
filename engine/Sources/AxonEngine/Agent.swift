@@ -52,6 +52,8 @@ final class Agent {
     /// What the current task has changed so far, for the person. A step that was cut short is in it too.
     private(set) var done: [String] = []
     private var start = 0
+    private var pictured = false
+    private let finder: Finder
     private unowned let host: AgentHost
     private let brain: Brain, coder: Brain, programs: ProgramStore
     private let maxSteps = 30
@@ -61,14 +63,22 @@ final class Agent {
     private var task = "", tried: Set<String> = []
     private var programAsked = Programmer.Asked()
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard", "pointed_at", "record", "find_step", "do_step", "pixels", "mouse", "watch", "frame"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard", "pointed_at", "record", "find_step", "do_step", "pixels", "mouse", "watch", "frame", "click_at"]
     static let program = Tool(
         name: "run_program",
         description:
             "Have a program do the task in the window of the frontmost app. Axon writes it, runs it and corrects it, or uses one it wrote before. A program sees the pixels, computes, clicks, drags and types many times a second. Use it when single steps would be too many, too slow or not exact enough, such as in games, tests of speed or memory, drawings, anything to drag or to measure, the same work on many items, and waiting for something to finish. Not for a few clicks. Open the right page or window first.",
         schema: ["type": "object", "properties": ["goal": ["type": "string", "description": "What the window must show at the end, with everything the user asked for."]] as JSON, "required": ["goal"]])
+    /// Offered once a window turns out to say little about itself.
+    static let clickSeen = Tool(
+        name: "click_seen",
+        description: "Click something that only the picture of the window shows and that has no id. Describe it so that it cannot be mistaken, such as: the red round button at the top right.",
+        schema: ["type": "object", "properties": ["what": ["type": "string"]], "required": ["what"]])
 
-    init(host: AgentHost, brain: Brain, coder: Brain, programs: ProgramStore) { self.host = host; self.brain = brain; self.coder = coder; self.programs = programs }
+    init(host: AgentHost, brain: Brain, coder: Brain, programs: ProgramStore, finder: Finder? = nil) {
+        self.host = host; self.brain = brain; self.coder = coder; self.programs = programs
+        self.finder = finder ?? Finder(brain)
+    }
 
     static func system(_ mode: Mode, programs: Bool = false) -> String {
         """
@@ -91,9 +101,9 @@ final class Agent {
     static let asking = "I stopped because macOS is asking for a password or a permission. Please answer it yourself, then tell me to go on."
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; screen = nil; site = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0; inPasswordField = false; given = [] }
+    func forget() { history = []; screen = nil; site = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0; inPasswordField = false; given = []; pictured = false }
     /// Forgets the latest task only. On another target its steps would look done.
-    func rewind() { history.removeLast(max(0, history.count - start)); screen = nil; site = nil; feed.forget(); pressed = [:]; onPage = false; inPasswordField = false }
+    func rewind() { history.removeLast(max(0, history.count - start)); screen = nil; site = nil; feed.forget(); pressed = [:]; onPage = false; inPasswordField = false; pictured = false }
 
     /// Nil for tools that only read. Typed text stays out, since it can be a password.
     private static func describe(_ tool: String, _ args: JSON, _ e: Element?, _ app: AppRef?) -> String? {
@@ -131,7 +141,10 @@ final class Agent {
             let target = try await host.target()
             let offered = try await target.listTools()
             // Until the program had its try, the model could only click around in something it does not see.
-            let tools = offered.filter { !Self.hidden.contains($0.name) && !(forProgram && ["click", "type", "hotkey", "run_shell"].contains($0.name)) } + (offered.contains { $0.name == "mouse" } ? [Self.program] : []) + host.ownTools()
+            let tools =
+                offered.filter { !Self.hidden.contains($0.name) && !(forProgram && ["click", "type", "hotkey", "run_shell"].contains($0.name)) }
+                + (offered.contains { $0.name == "mouse" } ? [Self.program] : [])
+                + (pictured && offered.contains { $0.name == "click_at" } ? [Self.clickSeen] : []) + host.ownTools()
             host.phase = .thinking
             host.show(Activity.thinking)
             let reply = try await brain.chat([Message(role: "system", content: Self.system(host.mode, programs: forProgram))] + window(), tools: tools) { [weak host] in host?.think($0) }
@@ -473,6 +486,7 @@ final class Agent {
             out.screen?.text += note
             screen?.text += note
         }
+        if !out.images.isEmpty, args["window_only"] as? Bool != false { pictured = true }
         if let image = out.images.first { return ToolOutput("What the screenshot shows: \(try await brain.look(image, Self.look))") }
         return out
     }
@@ -531,6 +545,14 @@ final class Agent {
             if !out.isError, let seen = try? await read(for: name, args) { screen = seen; out.screen = seen }
             return out
         }
+        if name == Self.clickSeen.name {
+            var out = try await clickSeen("\(args["what"] ?? "")", target)
+            if !out.isError, var seen = try? await read(for: "click", args) {
+                if seen.empty { seen.text += "\nWhat the window shows: \(try await see(target))" }
+                screen = seen; out.screen = seen
+            }
+            return out
+        }
         if host.ownTools().contains(where: { $0.name == name }) {
             var out = try await host.callOwn(name, args)
             if ["find_online", "full_screen"].contains(name), !out.isError, out.structured?["answer"] == nil, let seen = try? await read(for: name, args) {
@@ -585,6 +607,17 @@ final class Agent {
         args["app_name"] = app?.name
         let shot = try await target.call("screenshot", args)
         guard let image = shot.images.first else { return shot.text }
+        pictured = true
         return try await brain.look(image, Self.look)
+    }
+    private func clickSeen(_ what: String, _ target: ToolClient) async throws -> ToolOutput {
+        guard let app else { return ToolOutput("Read the window with get_ui_tree first.", isError: true) }
+        let shot = try await target.call("screenshot", ["window_only": true, "app_name": app.name])
+        guard let png = shot.images.first.flatMap({ Data(base64Encoded: $0) }) else { return ToolOutput(shot.text, isError: true) }
+        guard let p = try await finder.find(what, in: png, window: "\(host.mode.rawValue) \(app.name)") else {
+            return ToolOutput("\(what) is not in the window. Nothing was clicked.", isError: true)
+        }
+        let r = try await target.call("click_at", ["app_name": app.name, "x": Double(p.x), "y": Double(p.y)])
+        return r.isError ? r : ToolOutput("Clicked where the picture shows \(what).")
     }
 }

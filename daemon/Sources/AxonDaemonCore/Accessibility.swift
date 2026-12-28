@@ -494,6 +494,17 @@ public final class Accessibility {
         return "Clicked \(name) with the mouse."
     }
 
+    /// Clicks at a part of the width and height of the app's front window.
+    func click(in app: AppInfo, x: CGFloat, y: CGFloat) throws -> String {
+        try requireTrust()
+        let f = try Screen.frame(of: app)
+        let p = CGPoint(x: f.minX + x * f.width, y: f.minY + y * f.height)
+        guard Apps.bringToFront(app.pid) else { throw ToolError("Could not bring \(app.name) to the front, so it was not clicked.") }
+        try uncovered(p, app)
+        try Input.click(at: p)
+        return "Clicked in \(app.name)."
+    }
+
     func mouseClick(_ r: ElementRegistry.Record, at p: CGPoint, count: Int = 1, right: Bool = false) throws {
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so it was not clicked.") }
         if let w = LiveElement.child(r.element, kAXWindowAttribute) { AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
@@ -652,7 +663,7 @@ public final class Accessibility {
         }
 
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so nothing was typed.") }
-        if !focused(), let frame { try mouseClick(r, at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
+        if !focused(), let frame { try mouseClick(r.app, "this element", window: LiveElement.child(r.element, kAXWindowAttribute), at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
         guard focused() else { throw ToolError("\(name) did not accept keyboard focus, so nothing was typed.") }
         if replace { try Input.hotkey("cmd+a"); if text.isEmpty { try Input.hotkey("delete") } }
         try Input.type(text, cancel: cancel)

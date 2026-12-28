@@ -47,6 +47,9 @@ public enum Config {
     public static let codeThink = env("AXON_CODE_THINK", "0") == "1"
     /// A saved program is deleted when it was not used for this long.
     public static let programDays = Double(env("AXON_PROGRAM_DAYS", "7")) ?? 7
+    /// The folder with the small model that finds things in pictures, as text.gguf and eyes.gguf.
+    public static let finder = URL(fileURLWithPath: env("AXON_FINDER", state.appendingPathComponent("finder").path))
+    public static let finderServer = env("AXON_LLAMA_SERVER", "")
     public static let cuaDriver = env("AXON_CUA_DRIVER", "/Applications/CuaDriver.app/Contents/MacOS/cua-driver")
     /// Who turns speech into text. The app started from Finder has no environment, so `defaults write dev.axon.app Speech apple` works too.
     public static let speech = SpeechChoice(rawValue: env("AXON_SPEECH", CFPreferencesCopyAppValue("Speech" as CFString, "dev.axon.app" as CFString) as? String ?? "")) ?? .whisper
