@@ -213,15 +213,6 @@ struct DebugSettings: View {
     }
 }
 
-/// Asks before something that cannot be undone.
-@MainActor func agrees(_ question: String, _ detail: String, _ yes: String) -> Bool {
-    let a = NSAlert()
-    a.messageText = question
-    a.informativeText = detail
-    a.addButton(withTitle: yes); a.addButton(withTitle: "Cancel")
-    return a.runModal() == .alertFirstButtonReturn
-}
-
 struct StepRow: View {
     let step: Trace.Step, media: Media?, whole: Bool
     let toggle: () -> Void

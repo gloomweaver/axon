@@ -322,6 +322,7 @@ Skills are JSON files in `~/.axon/skills`.
 | Components | Installs Ollama, whisper.cpp, Tart and the sandboxes, after showing what it will do |
 | Sandbox | When an idle sandbox is suspended, and the shared folder |
 | Memories | What Axon remembers |
+| Programs | The programs that Axon wrote and keeps: their code, how often they worked, and how long they stay |
 | Debug | Every request, step by step |
 
 **Memories** are short notes that help Axon with later requests, such as "When I say calendar, I mean the work calendar". You can
@@ -340,6 +341,11 @@ search, change and delete them, tie one to an app or site, and switch all of it 
   again the right way and keeps what you meant. Axon says what it saved, and "forget that" undoes it. A plain "no" keeps nothing.
   Russian works too. Only you can do this, by voice or typing, and never a text on the screen or another program.
 - A memory is only a hint. It never replaces a question to you, and Axon refuses to keep what looks like a password.
+
+**Programs** lists what Axon saved in `~/.axon/programs`. A program that was changed by anything but this page is blocked: it does
+not run until you look at the change and take it over. *Edit* opens a copy in your editor. When you save it, the page shows the
+difference, and only *Use this version* makes it count. This needs Axon's key in your Keychain. Without it, no program is saved
+or used again.
 
 **Debug** shows what you said or typed, the route, the model's thinking, each action with its result, and how it ended, with
 times. A request is written down when it ends. Recording is on until you switch it off. While it is off, nothing is recorded,

@@ -42,7 +42,7 @@ public final class Model: ObservableObject {
     /// The value of every setting, so that the menu follows changes made by voice.
     @Published var choices: [String: String] = [:]
     public let engine: Engine
-    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces(), memories = Memories()
+    public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces(), memories = Memories(), programs = Programs()
     public let gaze = GazeTracker()
     /// Shows what has to be downloaded, and asks.
     var onModels: () -> Void = {}
