@@ -25,7 +25,7 @@ Pick one in the menu bar, or say it: "Axon, in the sandbox, download the report 
 and end with "stop dictation", or press Option-Command-D.
 
 **Type instead of talking** with Option-Space, a click on the cell at the top of the screen, or "Axon, let me type". Return
-sends the request and Escape closes the field. The app you were in stays in front, so "this" still means what you selected
+sends the request, Option-Return starts a new line and Escape closes the field, which grows with the text. The app you were in stays in front, so "this" still means what you selected
 there. The menu offers other shortcuts, and `defaults write dev.axon.app TypeShortcut "ctrl+shift+k"` sets any other.
 
 **The cell shows what Axon is doing.** At rest only its edge hangs from the top of the screen. While Axon works, tendrils
