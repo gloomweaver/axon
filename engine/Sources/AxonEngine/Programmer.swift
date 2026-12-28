@@ -99,13 +99,14 @@ struct Programmer {
     func solve(_ goal: String) async throws -> Outcome {
         asked.goal = goal
         let saved = store.all(for: app.name)
-        let from = try await choose(goal, saved)
+        let first = try await picture(), rawText = try await text(), read = WindowPicture.lines(rawText)
+        let windowTitle = rawText.match(#"Window "([^"]+)""#)?[1] ?? ""
+        let from = try await choose(goal, saved, window: windowTitle)
         var code = from?.code, talk: [Message] = [], started = false, last = "", done: [(code: String, acts: Int)] = [], refused = false, ran: [String: Int] = [:]
-        let first = try await picture(), read = WindowPicture.lines(try await text())
         var seen = first, texts = read, touched: [[CGPoint]] = [], wrong = "", ended = Date()
         let tree = try await call("get_ui_tree", ["app_name": app.name, "whole": true]), whole = WindowPicture.lines(tree.text).count, kinds = Self.kinds(Self.controls(tree))
         let login = texts.contains { $0.hasPrefix("SecureTextField") }
-        talk.append(Message(role: "user", content: "The goal: \(goal)\nThe app: \(app.name). The picture shows its window, \(first.width) x \(first.height) pixels.\nWhat ui().text says now\(whole > texts.count ? ", but only the part in view: the program itself gets all \(whole) lines from ui(), so there is more of the same kind than you see here" : ""):\n\(try await text())\(kinds.isEmpty ? "" : "\n\nWhat ui().elements has now:\n\(kinds)")"))
+        talk.append(Message(role: "user", content: "The goal: \(goal)\nThe app: \(app.name). The picture shows its window, \(first.width) x \(first.height) pixels.\nWhat ui().text says now\(whole > texts.count ? ", but only the part in view: the program itself gets all \(whole) lines from ui(), so there is more of the same kind than you see here" : ""):\n\(rawText)\(kinds.isEmpty ? "" : "\n\nWhat ui().elements has now:\n\(kinds)")"))
         talk[0].content += try await asked.inspect(tree.structured?["texts"] as? [String] ?? [], judge, log)
         talk[0].images = [first.png()]
         if let from { log("Uses the saved program \(from.id)") }
@@ -280,7 +281,7 @@ struct Programmer {
         return blocks.last { !$0.isEmpty }
     }
 
-    private func choose(_ goal: String, _ saved: [SavedProgram]) async throws -> SavedProgram? {
+    private func choose(_ goal: String, _ saved: [SavedProgram], window: String = "") async throws -> SavedProgram? {
         guard !saved.isEmpty else { return nil }
         let words: (String) -> [String] = { $0.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
         let targetWords = words(goal), target = targetWords.joined(separator: " ")
@@ -292,12 +293,13 @@ struct Programmer {
                 return w.count >= 2 && targetWords.count >= 2 && (target.contains(s) || s.contains(target))
             }) { return contained }
         }
+        let place = window.isEmpty ? "" : "\nCurrent window: \(window)"
         let list = saved.enumerated().map { "\($0 + 1). \($1.goal)" }.joined(separator: "\n")
-        let ask = "These programs exist, each written for one task:\n\(list)\n\nThe new task: \(goal)\n\nWhich program would do the new task without any change? It must be the same game, test or job. Only its content may differ, such as another picture, text, level or amount. Reply with its number only, or 0 if none fits."
+        let ask = "These programs exist, each written for one task:\n\(list)\n\nThe new task: \(goal)\(place)\n\nWhich program would do the new task without any change? It must be the same game, test or job. Only its content may differ, such as another picture, text, level or amount. Reply with its number only, or 0 if none fits."
         let n = Int(try await brain.brief().chat([Message(role: "user", content: ask)], tools: []).content.match(#"\d+"#)?[0] ?? "") ?? 0
         guard (1...saved.count).contains(n) else { return nil }
         // Asked to pick, a model picks something. Check directly whether both tasks are the same job.
-        let compare = "One task: \(saved[n - 1].goal)\nAnother task: \(goal)\n\nAre both tasks the same game, test, or job (ignoring wording or politeness)? Reply ONLY with SAME or DIFFERENT."
+        let compare = "One task: \(saved[n - 1].goal)\nAnother task: \(goal)\(place)\n\nAre both tasks the same game, test, or job (ignoring wording or politeness)? Reply ONLY with SAME or DIFFERENT."
         return try await brain.brief().chat([Message(role: "user", content: compare)], tools: []).content.has(#"(?i)\bSAME\b"#) ? saved[n - 1] : nil
     }
 
