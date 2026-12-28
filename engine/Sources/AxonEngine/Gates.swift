@@ -30,6 +30,39 @@ public enum Gates {
         return #"(?i)\b(?:"# + words.joined(separator: "|") + #")\b"#
     }()
 
+    /// What a popup may want a yes for, grouped by concept from `languages/<lang>.json` (`popup_offers`).
+    private static let offers: [String] = {
+        var byConcept: [String: [String]] = [:]
+        for cfg in LanguageConfig.all {
+            for (k, words) in cfg.popup_offers { byConcept[k, default: []] += words }
+        }
+        return byConcept.keys.sorted().compactMap { k in
+            let pats = Array(Set(byConcept[k] ?? [])).sorted().map { NSRegularExpression.escapedPattern(for: $0) }
+            return pats.isEmpty ? nil : #"(?i)\b(?:"# + pats.joined(separator: "|") + ")"
+        }
+    }()
+    private static let declines: String = {
+        let prefixes = Array(Set(LanguageConfig.all.flatMap(\.popup_declines_prefix))).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }.map { NSRegularExpression.escapedPattern(for: $0) }
+        let words = Array(Set(LanguageConfig.all.flatMap(\.popup_declines_word))).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }.map { NSRegularExpression.escapedPattern(for: $0) }
+        var parts: [String] = []
+        if !prefixes.isEmpty { parts.append(#"^(?:"# + prefixes.joined(separator: "|") + #")\b"#) }
+        if !words.isEmpty { parts.append(#"\b(?:"# + words.joined(separator: "|") + #")\b"#) }
+        return parts.isEmpty ? "(?!)" : "(?i)" + parts.joined(separator: "|")
+    }()
+
+    /// The button that says yes to an offer nobody asked for, such as Install next to Later. Nil when the action does not press one.
+    static func unasked(_ a: Action, _ request: String, on screen: [Element]) -> String? {
+        let buttons = screen.filter { $0.role == "Button" }
+        guard buttons.contains(where: { $0.label.has(declines) }) else { return nil }
+        func isUnasked(_ e: Element) -> Bool {
+            e.role == "Button" && !e.label.has(declines) && offers.contains { e.label.has($0) && !request.has($0) }
+        }
+        if a.tool == "click" { return a.element.flatMap { isUnasked($0) ? $0.label : nil } }
+        // Return presses the main button, unless the cursor can be in a text field.
+        guard a.tool == "hotkey", "\(a.args["keys"] ?? "")".trimmed.has("(?i)^(return|enter|space)$"), !screen.contains(where: { $0.role.has("Text(Field|Area)|SearchField|ComboBox") }) else { return nil }
+        return buttons.first(where: isUnasked)?.label
+    }
+
     /// Returns what to ask, or nil when the action may simply run.
     public static func question(_ a: Action) -> String? {
         if a.tool == "set_target" {
@@ -92,6 +125,8 @@ struct LanguageConfig: Decodable {
     var polite: [String] = [], open_app: [String] = [], open_page: [String] = []
     var particle: [String] = [], article: [String] = [], app_suffix: [String] = []
     var in_browser: [String] = [], stop_app: [String] = [], stop_browser: [String] = [], tlds: [String] = []
+    var popup_offers: [String: [String]] = [:]
+    var popup_declines_prefix: [String] = [], popup_declines_word: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

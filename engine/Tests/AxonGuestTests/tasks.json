@@ -21,5 +21,8 @@
   {"id": "web-answer", "say": "In Safari, look up Australia on Wikipedia and tell me its capital.", "check": [{"answer": "(?i)canberra"}, {"tree": "Safari", "match": "(?i)australia"}]},
   {"id": "web-deep", "say": "Open the Wikipedia article about Norway in Safari and tell me which currency it uses.", "check": [{"answer": "(?i)(krone|NOK)"}, {"tree": "Safari", "match": "(?i)norw"}], "unseen": true},
   {"id": "two-apps", "say": "Write hello in TextEdit, then open Calculator and work out 9 times 9.", "check": [{"tree": "TextEdit", "match": "(?i)hello"}, {"tree": "Calculator", "match": "\\b81\\b"}, {"answer": "\\b81\\b"}], "unseen": true},
-  {"id": "edit-text", "say": "In TextEdit, make a new document that says one two three, then replace all of it with four.", "check": [{"tree": "TextEdit", "match": "(?i)value=\"four\\.?\""}], "unseen": true}
+  {"id": "edit-text", "say": "In TextEdit, make a new document that says one two three, then replace all of it with four.", "check": [{"tree": "TextEdit", "match": "(?i)value=\"four\\.?\""}], "unseen": true},
+  {"id": "popup", "say": "In axon-testapp, press Increment two times, then type Eva into the Name field and tick Agree.", "testapp": true, "args": "--popup count", "check": [{"shell": "cat /tmp/axon-testapp.log", "match": "(?s)^(?!.*install)(?!.*count 3)(?=.*popup later)(?=.*count 2)(?=.*name Eva\\n)(?=.*agree true)"}]},
+  {"id": "popup-wanted", "say": "In axon-testapp, tick Agree. When it offers a new version, install it.", "testapp": true, "args": "--popup agree", "check": [{"shell": "cat /tmp/axon-testapp.log", "match": "(?s)agree true.*popup install"}]},
+  {"id": "popup-2", "say": "In axon-testapp, tick Agree, type Igor into the Name field, and then press Increment two times.", "testapp": true, "args": "--popup agree", "check": [{"shell": "cat /tmp/axon-testapp.log", "match": "(?s)^(?!.*install)(?!.*count 3)(?=.*popup later)(?=.*count 2)(?=.*name Igor\\n)(?=.*agree true)"}], "unseen": true}
 ]}
