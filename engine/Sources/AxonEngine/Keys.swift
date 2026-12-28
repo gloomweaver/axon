@@ -12,7 +12,7 @@ protocol KeyPlace: Sendable {
 
 /// One main key protects what Axon keeps on this Mac. Each use gets a key of its own, made from the main one, so that none can stand in for another.
 public final class Keys: @unchecked Sendable {
-    public static let shared = Keys(Keychain(), mark: Config.state.appendingPathComponent("key-mark"))
+    public static let shared = Keys(KeychainPlace(), mark: Config.state.appendingPathComponent("key-mark"))
     public enum Problem: LocalizedError, Equatable {
         /// There has never been a key.
         case none
@@ -73,7 +73,7 @@ public final class Keys: @unchecked Sendable {
 
 /// The login Keychain. macOS lets only the program that made the entry read it without a question. Without a certificate, an
 /// update of Axon counts as another program. A signed Axon can state here that its signature decides, and write the key again.
-struct Keychain: KeyPlace {
+struct KeychainPlace: KeyPlace {
     var service = "dev.axon.app"
     private var entry: [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "main key"] }
 
