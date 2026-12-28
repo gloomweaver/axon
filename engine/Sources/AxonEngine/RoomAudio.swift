@@ -25,6 +25,8 @@ public final class RoomAudio: @unchecked Sendable {
         var p = pid, id = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size)
         return AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, UInt32(MemoryLayout<pid_t>.size), &p, &size, &id) == noErr && id != 0 ? id : nil
     }
+    /// Whether macOS says that this process records sound right now.
+    public static var recording: Bool { process(getpid()).flatMap { read($0, kAudioProcessPropertyIsRunningInput, UInt32(0)) } == 1 }
     public static var defaultInput: AudioObjectID? { read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)).flatMap { $0 == 0 ? nil : $0 } }
     static var defaultOutput: AudioObjectID? { read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)).flatMap { $0 == 0 ? nil : $0 } }
 
