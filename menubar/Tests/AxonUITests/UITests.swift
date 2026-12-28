@@ -200,7 +200,7 @@ private let fieldRect = CGRect(x: -80, y: Scene.top, width: 160, height: 42)
     #expect(inked > 60)
     // The question keeps its size and shows its words and buttons too.
     let ask = Panels.panel(clickThrough: false), room = CGRect(x: 0, y: 0, width: 360, height: 180)
-    ask.contentView = Panels.hosting(StagePane(stage: Stage(), place: 0, origin: .zero) { Ask(question: .init(id: "1", text: "Open Notes")) { _ in } })
+    ask.contentView = Panels.hosting(StagePane(stage: Stage(), place: 0, origin: .zero) { Ask(model: Model(), question: .init(id: "1", text: "Open Notes")) { _ in } })
     ask.setFrame(room, display: true)
     for _ in 0..<5 { ask.layoutIfNeeded(); RunLoop.main.run(until: .now + 0.02) }
     #expect(ask.frame.size == room.size)

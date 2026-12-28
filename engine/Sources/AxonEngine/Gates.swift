@@ -129,7 +129,7 @@ public struct Intent: Equatable {
         if task.has(#"(?i)^(?:please )?(?:reset|wipe) (?:the )?(?:sandbox|vm)[.!]?$"#) { return Intent(mode: .vmMacOS, reset: true, task: "") }
         guard let (pattern, mode) = phrases.first(where: { task.has($0.0) }), let r = task.range(of: pattern, options: .regularExpression) else { return Intent(mode: nil, task: task) }
         task = task.replacingCharacters(in: r, with: " ").replacing(#"\s+([,.!?])"#, with: "$1").replacing(#"\s{2,}"#, with: " ").trimmed
-        if task.has(#"(?i)^(?:please )?(?:switch to|use|go|work|run(?: this| it)?|open(?: this| it)?|do(?: this| it)?|switch)?[\s,.!:]*$"#) { task = "" }
+        if task.has(#"(?i)^(?:please )?(?:switch to|use|go|work|run(?: this| that| it)?|open(?: this| that| it)?|do(?: this| that| it)?|switch)?[\s,.!:]*$"#) { task = "" }
         return Intent(mode: mode, task: task)
     }
 }
@@ -163,6 +163,8 @@ struct LanguageConfig: Decodable {
     var online_weather: [String] = [], online_play_button: [String] = [], online_pause_button: [String] = [], online_generic_browser: [String] = []
     var fullscreen_button: [String] = [], fullscreen_leave_button: [String] = []
     var fullscreen_on: [String] = [], fullscreen_off: [String] = []
+    var spoken_yes: [String] = [], spoken_no: [String] = []
+    var steer_lead: [String] = [], steer_stop: [String] = [], steer_filler: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

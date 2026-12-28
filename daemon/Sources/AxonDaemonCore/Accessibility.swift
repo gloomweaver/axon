@@ -482,7 +482,7 @@ public final class Accessibility {
     }
 
     /// Sends text to the frontmost app as key presses, for apps that have no text field.
-    public func pressKeys(_ text: String) throws -> String {
+    public func pressKeys(_ text: String, cancel: Cancellation = Cancellation()) throws -> String {
         try requireTrust()
         guard let app = Apps.frontmost() else { throw ToolError("No app is active.") }
         let e = LiveElement.child(AXUIElementCreateApplication(app.pid), kAXFocusedUIElementAttribute)
@@ -491,7 +491,7 @@ public final class Accessibility {
             try Input.hotkey("escape")
             usleep(400_000)
         }
-        try Input.type(text, together: false)
+        try Input.type(text, together: false, cancel: cancel)
         return "Typed into \(app.name) with the keyboard."
     }
 
@@ -536,7 +536,7 @@ public final class Accessibility {
         return "Typed into \(app.name) with the keyboard."
     }
 
-    public func type(id: Int, text: String, replace: Bool) throws -> String {
+    public func type(id: Int, text: String, replace: Bool, cancel: Cancellation = Cancellation()) throws -> String {
         let r = try resolve(id)
         let name = "\(r.role) \"\(r.label)\""
         let frame = reveal(r)
@@ -572,7 +572,7 @@ public final class Accessibility {
         if !focused(), let frame { try mouseClick(r, at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
         guard focused() else { throw ToolError("\(name) did not accept keyboard focus, so nothing was typed.") }
         if replace { try Input.hotkey("cmd+a"); if text.isEmpty { try Input.hotkey("delete") } }
-        try Input.type(text)
+        try Input.type(text, cancel: cancel)
         return "Typed into \(name) with the keyboard."
     }
 }

@@ -19,6 +19,8 @@ protocol AgentHost: AnyObject {
     func show(_ step: String)
     /// Adds reasoning to the current line, as the model writes it.
     func think(_ more: String)
+    /// Waits while the person is speaking to Axon.
+    func yield() async throws
 }
 
 @MainActor
@@ -31,6 +33,9 @@ final class Agent {
     /// Irreversible actions of this task whose effect the model has not seen yet.
     private var pressed: [String: Press] = [:]
     private struct Press { var verified: Bool }
+    /// What the current task has changed so far, for the person. A step that was cut short is in it too.
+    private(set) var done: [String] = []
+    private var start = 0
     private unowned let host: AgentHost
     private let brain: Brain
     private let maxSteps = 30
@@ -63,9 +68,25 @@ final class Agent {
     }
     static let look = "Describe this app window for someone who cannot see it: the visible text, controls and state. Be brief and exact."
 
-    func forget() { history = []; screen = nil; feed.forget(); pressed = [:]; onPage = false }
+    func forget() { history = []; screen = nil; feed.forget(); pressed = [:]; onPage = false; done = []; start = 0 }
+    /// Forgets the latest task only. On another target its steps would look done.
+    func rewind() { history.removeLast(max(0, history.count - start)); screen = nil; feed.forget(); pressed = [:]; onPage = false }
+
+    /// Nil for tools that only read. Typed text stays out, since it can be a password.
+    private static func describe(_ tool: String, _ args: JSON, _ e: Element?, _ app: AppRef?) -> String? {
+        let place = app.map { " in \($0.name)" } ?? ""
+        switch tool {
+        case "open_app": return "opened \(args["name"] ?? "an app")"
+        case "click": return "clicked \(e.map { $0.label.isEmpty ? $0.role : $0.label } ?? "something")\(place)"
+        case "type": return "typed text\(place)"
+        case "hotkey": return "pressed \(args["keys"] ?? "keys")\(place)"
+        case "run_shell": return "ran \("\(args["cmd"] ?? "")".prefix(60))"
+        default: return nil
+        }
+    }
 
     func run(_ task: String) async throws -> String {
+        done = []; start = history.count
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
         history.append(Message(role: "user", content: task))
@@ -102,6 +123,7 @@ final class Agent {
             pressed = pressed.filter { !$0.value.verified } // the model has seen what these did
             for (i, c) in reply.calls.enumerated() {
                 part = reply.calls.count > 1 ? "\(i + 1)/\(reply.calls.count) · " : ""
+                try await host.yield()
                 try Task.checkCancellation()
                 host.log("\(c.name) \(json(c.args))")
                 host.phase = .acting
@@ -302,15 +324,22 @@ final class Agent {
             return out
         }
 
+        let step = Self.describe(name, args, elements[elementID(args["id"])], lands)
+        if let step { done.append(step) }
         if Self.acting.contains(name) {
             // Noted first, because a lost answer does not mean a lost press.
             if let once { pressed[once] = Press(verified: false) }
             let (out, proven) = try await perform(name, args, risky: once != nil)
-            if out.isError, let once { pressed[once] = nil } // the tool refused, so nothing was pressed
+            if out.isError {
+                if let once { pressed[once] = nil } // the tool refused, so nothing was pressed
+                if step != nil { done.removeLast() }
+            }
             if proven, let once { pressed[once] = Press(verified: true) } else if proven, name == "type" { pressed = [:] } // new text makes the next Send a new one
             return out
         }
         var out = try await target.call(name, args)
+        // A command that failed may still have changed something.
+        if out.isError, step != nil, name != "run_shell" { done.removeLast() }
         if name == "get_ui_tree", !out.isError {
             var s = Screen(out)
             screen = s

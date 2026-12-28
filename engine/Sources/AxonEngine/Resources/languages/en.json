@@ -145,5 +145,10 @@
     "close full screen", "close fullscreen", "close full screen mode", "close fullscreen mode",
     "turn off full screen", "turn off fullscreen", "turn off full screen mode", "turn off fullscreen mode",
     "stop full screen", "stop fullscreen", "stop full screen mode", "stop fullscreen mode"
-  ]
+  ],
+  "spoken_yes": ["yes", "yes please"],
+  "spoken_no": ["no", "nope", "cancel", "stop", "dont", "do not", "deny", "never"],
+  "steer_lead": ["no", "wait", "actually", "instead", "sorry", "please", "hold on"],
+  "steer_stop": ["stop", "cancel", "abort", "halt", "never mind", "nevermind"],
+  "steer_filler": ["it", "that", "this", "now", "please", "everything", "axon", "stop"]
 }

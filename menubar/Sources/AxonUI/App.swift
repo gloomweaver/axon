@@ -66,7 +66,7 @@ public final class Model: ObservableObject {
         // `defaults write dev.axon.app Listen -bool false` keeps the microphone off for good.
         if UserDefaults.standard.object(forKey: "Listen") as? Bool != false {
             let mic = Microphone()
-            do { try await engine.listen(to: mic.chunks(), pause: mic.pause) } catch { engine.fail(error) }
+            do { try await engine.listen(to: mic.chunks(), pause: mic.pause, playing: { mic.playing }) } catch { engine.fail(error) }
         }
     }
     public func quit() {
@@ -155,6 +155,7 @@ public struct MenuView: View {
 }
 
 struct Ask: View {
+    @ObservedObject var model: Model
     let question: Snapshot.Question
     let answer: (Bool) -> Void
     @Environment(\.ink) private var ink
@@ -162,11 +163,31 @@ struct Ask: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Axon wants to:").font(.system(size: 13.5)).foregroundStyle(ink.quiet)
             Text(question.text).font(.system(size: 13.5, weight: .medium)).foregroundStyle(ink.color).textSelection(.enabled).lineLimit(8).fixedSize(horizontal: false, vertical: true)
+            if model.engine.hears { SpokenHint(question: model.state.question) }
             HStack {
                 Spacer(); Button("Don't allow") { answer(false) }; Button("Allow once") { answer(true) }
             }
         }
         .padding(.horizontal, Pod.side).padding(.vertical, Pod.pad + 2).frame(width: 340)
+    }
+}
+
+/// What to say, and the time that is left. It keeps its height while there is nothing to say yet.
+struct SpokenHint: View {
+    let question: Snapshot.Question?
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { t in
+            let left = question?.expires.map { max(0, $0.timeIntervalSince(t.date)) }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Label(question?.hint ?? "", systemImage: "mic.fill"); Spacer()
+                    Text("\(Int((left ?? 0).rounded(.up))) s").monospacedDigit()
+                }
+                Capsule().fill(.tint).frame(height: 3).scaleEffect(x: min(1, (left ?? 0) / Engine.patience), anchor: .leading)
+            }
+            .font(.caption).foregroundStyle(.secondary).opacity(left == nil ? 0 : 1)
+        }
+        .help("No answer in time counts as no.")
     }
 }
 
@@ -377,10 +398,12 @@ public final class Panels {
         guard let q else { asked = nil; askPlace = -1; return }
         // Its place changes when the text field opens above it.
         if q.id != asked || place != askPlace {
+            let isNew = q.id != asked
             asked = q.id; askPlace = place
-            let view = Ask(question: q) { [weak self] yes in self?.model.engine.answer(q.id, yes) }
+            let view = Ask(model: model, question: q) { [weak self] yes in self?.model.engine.answer(q.id, yes) }
             askRect.size = NSHostingView(rootView: view).fittingSize
             ask.contentView = Self.hosting(StagePane(stage: stage, place: place, origin: CGPoint(x: -askRect.width / 2 - 10, y: 0)) { view })
+            if isNew { model.engine.shown(q.id) }
         }
         askRect.origin = CGPoint(x: -askRect.width / 2, y: top)
         askRoom = CGRect(x: askRect.minX - 10, y: 0, width: askRect.width + 20, height: askRect.maxY + 10)

@@ -7,7 +7,9 @@ public enum Status: String, CaseIterable, Codable, Sendable {
 public struct Snapshot: Codable, Equatable, Sendable {
     public struct Question: Codable, Equatable, Sendable {
         public let id: String, text: String
-        public init(id: String, text: String) { self.id = id; self.text = text }
+        /// What to say, and when silence becomes a no. Without a microphone there is neither.
+        public var hint = "", expires: Date?
+        public init(id: String, text: String, hint: String = "", expires: Date? = nil) { self.id = id; self.text = text; self.hint = hint; self.expires = expires }
     }
     public var status: Status, mode: Mode, question: Question?, last: String, heard: String, peek: String?, muted: Bool
     /// What Axon is doing and the gist of why. Empty when there is nothing to show.
@@ -57,11 +59,23 @@ public final class Engine: AgentHost {
     public let mac: SandboxControl, linux: SandboxControl
     private var sandbox: SandboxControl { mode == .vmLinux ? linux : mac }
     private let open: Connect
-    private var agent: Agent!
+    private(set) var agent: Agent!
     private let online = Online()
     private var client: Task<ToolClient, Error>?
     private var running: Task<String, Error>?
-    private var question: (id: String, text: String, reply: CheckedContinuation<Bool, Error>)?
+    /// The request that runs now, without the words that chose the target.
+    private(set) var request = ""
+    /// What the request did on targets it was moved away from.
+    private(set) var note = ""
+    var question: OpenQuestion?
+    /// How long a question waits for a voice.
+    var patience = Engine.patience
+    /// True while the voice pipeline runs.
+    public internal(set) var hears = false
+    /// The voice pipeline has worked through all sound up to here.
+    var reached = Date.distantPast
+    /// When the Mac last played something.
+    var played = Date.distantPast
     /// Seconds without work before a VM is suspended. 0 never suspends.
     var idleSuspend = Config.idleSuspend
     private var awake: Set<Mode> = []
@@ -101,8 +115,11 @@ public final class Engine: AgentHost {
     public var busy: Bool { running != nil }
     public var snapshot: Snapshot {
         let now = current
+        let ask = question.map { q in
+            Snapshot.Question(id: q.id, text: q.text, hint: q.expires == nil ? "" : needsName(Date()) ? "Say “Axon, yes” or “no”" : "Say “yes” or “no”", expires: q.expires)
+        }
         var s = Snapshot(
-            status: status, mode: mode, question: question.map { .init(id: $0.id, text: $0.text) }, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted, step: now.step,
+            status: status, mode: mode, question: ask, last: last, heard: heard, peek: mode.isVM ? sandbox.peekURL() : nil, muted: muted, step: now.step,
             gist: now.gist)
         s.done = running == nil && !now.step.isEmpty && now.step != Self.listening
         s.failed = s.done && failed
@@ -157,7 +174,14 @@ public final class Engine: AgentHost {
         if let client { return try await client.value }
         let opening = Task { try await open(mode, sandbox) }
         client = opening
-        do { return try await opening.value } catch { if client == opening { client = nil }; throw error } // a failed start must not be remembered
+        do {
+            // A VM takes a while to start, and "stop" must not wait for it.
+            return try await withTaskCancellationHandler {
+                try await opening.value
+            } onCancel: {
+                opening.cancel()
+            }
+        } catch { if client == opening { client = nil }; throw error } // a failed start must not be remembered
     }
     private func disconnect() async {
         let c = client
@@ -207,13 +231,16 @@ public final class Engine: AgentHost {
 
     /// Runs one request in the person's own words and returns the answer.
     @discardableResult
-    public func run(_ text: String) async throws -> String {
+    public func run(_ text: String) async throws -> String { try await run(Intent.parse(text)) }
+    /// The note goes in front of the answer.
+    func run(_ intent: Intent, note: String = "") async throws -> String {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
-        trail = [Activity(text: "“\(text.trimmed)”")]
+        request = intent.task; self.note = note
+        trail = [Activity(text: "“\(intent.task.trimmed)”")]
         cachedGist = ""
         trailVersion += 1
-        let work = Task { try await perform(text) }
+        let work = Task { try await perform(intent, note) }
         running = work
         defer { running = nil; touch() }
         do {
@@ -221,18 +248,19 @@ public final class Engine: AgentHost {
             finish(answer)
             return answer
         } catch {
-            if work.isCancelled { finish("Stopped"); return "Stopped." }
+            if work.isCancelled { finish("Stopped"); return Self.stopped }
             fail(error)
             finish(error.localizedDescription, failed: true)
             throw error
         }
     }
-    private func perform(_ text: String) async throws -> String {
-        let intent = Intent.parse(text)
+    static let stopped = "Stopped."
+    private func perform(_ intent: Intent, _ note: String) async throws -> String {
         if let m = intent.mode { await setTarget(m) }
         if intent.reset { try await reset(); return "The sandbox is clean." }
         if intent.task.isEmpty { return "Now using \(mode.rawValue)." }
-        let answer = try await agent.run(intent.task)
+        if !note.isEmpty { log(note) }
+        let answer = (note.isEmpty ? "" : note + " ") + (try await agent.run(intent.task))
         log(answer)
         return answer
     }
@@ -257,7 +285,7 @@ public final class Engine: AgentHost {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { k in
                 if Task.isCancelled { return k.resume(throwing: CancellationError()) }
-                question = (id, text, k)
+                question = OpenQuestion(id: id, text: text, reply: k)
             }
         } onCancel: {
             Task { @MainActor in self.take(id)?.resume(throwing: CancellationError()) }
@@ -277,7 +305,10 @@ public final class Engine: AgentHost {
     }
 
     /// Ends the current task and nothing else.
-    public func cancel() { running?.cancel() }
+    public func cancel() {
+        guard let running else { return }
+        running.cancel(); log("Stopped")
+    }
 
     /// Stops the agent first, then everything it started.
     public func panic() async {
