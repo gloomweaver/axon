@@ -30,10 +30,13 @@ public protocol Brain {
     func look(_ image: String, _ question: String) async throws -> String
     /// The same model for a question with a short answer, of at most so many tokens.
     func brief(_ limit: Int) -> Brain
+    /// The same model with thinking explicitly turned on or off for one request.
+    func withThinking(_ on: Bool) -> Brain
 }
 extension Brain {
     public func brief(_: Int) -> Brain { self }
     public func brief() -> Brain { brief(200) }
+    public func withThinking(_: Bool) -> Brain { self }
 }
 
 extension Brain {
@@ -48,13 +51,16 @@ public func makeBrain(_ model: String = Config.model) -> Brain {
 }
 /// Looks up the model for every step, so a choice in the menu counts at once.
 public struct ChosenBrain: Brain {
-    public init() {}
-    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await makeBrain().chat(messages, tools: tools) }
+    private let thinkOverride: Bool?
+    public init(think: Bool? = nil) { self.thinkOverride = think }
+    private func resolved() -> Brain { let b = makeBrain(); return thinkOverride.map { b.withThinking($0) } ?? b }
+    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await resolved().chat(messages, tools: tools) }
     public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
-        try await makeBrain().chat(messages, tools: tools, onThought: onThought)
+        try await resolved().chat(messages, tools: tools, onThought: onThought)
     }
-    public func look(_ image: String, _ question: String) async throws -> String { try await makeBrain().look(image, question) }
+    public func look(_ image: String, _ question: String) async throws -> String { try await resolved().look(image, question) }
     public func brief(_ limit: Int) -> Brain { makeBrain().brief(limit) }
+    public func withThinking(_ on: Bool) -> Brain { ChosenBrain(think: on) }
 }
 private struct Missing: Brain {
     let reason: String
@@ -64,22 +70,25 @@ private struct Missing: Brain {
 
 /// Looks up the program-writing model and thinking toggle for every step, so a choice in Settings counts at once.
 public struct ChosenCoder: Brain {
-    public init() {}
-    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await makeCoder().chat(messages, tools: tools) }
+    private let thinkOverride: Bool?
+    public init(think: Bool? = nil) { self.thinkOverride = think }
+    private func resolved() -> Brain { makeCoder(think: thinkOverride ?? Config.codeThink) }
+    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await resolved().chat(messages, tools: tools) }
     public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
-        try await makeCoder().chat(messages, tools: tools, onThought: onThought)
+        try await resolved().chat(messages, tools: tools, onThought: onThought)
     }
-    public func look(_ image: String, _ question: String) async throws -> String { try await makeCoder().look(image, question) }
-    public func brief(_ limit: Int) -> Brain { makeCoder().brief(limit) }
+    public func look(_ image: String, _ question: String) async throws -> String { try await resolved().look(image, question) }
+    public func brief(_ limit: Int) -> Brain { resolved().brief(limit) }
+    public func withThinking(_ on: Bool) -> Brain { ChosenCoder(think: on) }
 }
 
 /// The model that writes programs. They are longer than a step, and need room for pictures.
-public func makeCoder(_ model: String = Config.codeModel) -> Brain {
+public func makeCoder(_ model: String = Config.codeModel, think: Bool = Config.codeThink) -> Brain {
     var o = Ollama(model: model)
-    o.think = Config.codeThink; o.context = 65_536; o.limit = o.think == true ? 30_000 : 6000
+    o.think = think; o.context = 65_536; o.limit = think ? 30_000 : 6000
     // Without thinking a model tends to go on after its program with the next one. It should see what the first one did instead.
     // With thinking the model's own settings stay, because others make it think in circles.
-    o.options = o.think == true ? ["temperature": NSNull()] : ["temperature": 0.6, "stop": ["\n```\n"]]
+    o.options = think ? ["temperature": NSNull()] : ["temperature": 0.6, "stop": ["\n```\n"]]
     return o
 }
 
@@ -96,6 +105,11 @@ public struct Ollama: Brain {
     public func brief(_ limit: Int) -> Brain {
         var o = self
         o.think = false; o.limit = limit; o.options = [:]
+        return o
+    }
+    public func withThinking(_ on: Bool) -> Brain {
+        var o = self
+        o.think = on
         return o
     }
 

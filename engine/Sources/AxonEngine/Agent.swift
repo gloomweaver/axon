@@ -55,7 +55,9 @@ final class Agent {
     private var pictured = false
     private let finder: Finder
     private unowned let host: AgentHost
-    private let brain: Brain, coder: Brain, programs: ProgramStore
+    private let brain: Brain, coder: Brain, programs: ProgramStore, router: TaskRouter?
+    /// Per-request brains (may override thinking via the router).
+    private var activeBrain: Brain, activeCoder: Brain
     private let maxSteps = 30
     /// Which of several actions planned together this is, such as "2/5 · ".
     private var part = ""
@@ -75,8 +77,9 @@ final class Agent {
         description: "Click something that only the picture of the window shows and that has no id. Describe it so that it cannot be mistaken, such as: the red round button at the top right.",
         schema: ["type": "object", "properties": ["what": ["type": "string"]], "required": ["what"]])
 
-    init(host: AgentHost, brain: Brain, coder: Brain, programs: ProgramStore, finder: Finder? = nil) {
-        self.host = host; self.brain = brain; self.coder = coder; self.programs = programs
+    init(host: AgentHost, brain: Brain, coder: Brain, programs: ProgramStore, finder: Finder? = nil, router: TaskRouter? = nil) {
+        self.host = host; self.brain = brain; self.coder = coder; self.programs = programs; self.router = router
+        self.activeBrain = brain; self.activeCoder = coder
         self.finder = finder ?? Finder(brain)
     }
 
@@ -132,10 +135,21 @@ final class Agent {
         if !host.remembers { trail.close() }
         history.append(Message(role: "user", content: task, tree: initialScreen?.isError == false ? initialScreen?.text : nil))
         history[history.count - 1].note = note
-        if host.remembers { history[history.count - 1].notes = await recall((try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { AppRef($0) }.map { place($0, nil) }) }
-        defer { for i in history.indices { history[i].note = nil }; skillPressed = [] }
+        let frontApp = (try? await host.target().call("frontmost_app", [:]))?.structured.flatMap { AppRef($0) }
+        if host.remembers { history[history.count - 1].notes = await recall(frontApp.map { place($0, nil) }) }
+        defer { for i in history.indices { history[i].note = nil }; skillPressed = []; activeBrain = brain; activeCoder = coder }
         var results: [String: Int] = [:], silent = 0, doubted = false, acted = false, edits = 0, counted = false
-        var forProgram = try await needsProgram(task), row: (name: String, times: Int)? = ("", 0) // of the same action
+        let decision = await router?.route(task, app: frontApp?.name)
+        activeBrain = decision.map { brain.withThinking($0.think) } ?? brain
+        activeCoder = decision.map { coder.withThinking($0.codeThink) } ?? coder
+        var forProgram: Bool
+        if let decision {
+            let canProgram = (try? await host.target().listTools().contains(where: { $0.name == "mouse" })) ?? false
+            forProgram = canProgram && decision.needsProgram
+        } else {
+            forProgram = try await needsProgram(task)
+        }
+        var row: (name: String, times: Int)? = ("", 0) // of the same action
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
             let target = try await host.target()
@@ -147,7 +161,7 @@ final class Agent {
                 + (pictured && offered.contains { $0.name == "click_at" } ? [Self.clickSeen] : []) + host.ownTools()
             host.phase = .thinking
             host.show(Activity.thinking)
-            let reply = try await brain.chat([Message(role: "system", content: Self.system(host.mode, programs: forProgram))] + window(), tools: tools) { [weak host] in host?.think($0) }
+            let reply = try await activeBrain.chat([Message(role: "system", content: Self.system(host.mode, programs: forProgram))] + window(), tools: tools) { [weak host] in host?.think($0) }
             // The dialog can take a moment to appear, and "done" would be wrong while it waits.
             if acted, try await isAsking() { return stopForPerson() }
             if reply.calls.isEmpty, reply.content.trimmed.isEmpty {
@@ -605,7 +619,7 @@ final class Agent {
         let mode = host.mode
         if !mode.isVM, Gates.isSensitive(app) { return ToolOutput("Programs may not run in \(app.name).", isError: true) }
         let p = Programmer(
-            brain: coder, judge: brain, store: programs, app: app, call: { try await target.call($0, $1) },
+            brain: activeCoder, judge: brain, store: programs, app: app, call: { try await target.call($0, $1) },
             allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) }, asked: programAsked)
         // The person's own words count. A small model puts them its own way after a look at a part of the page, and names only what it saw.
         let end = try await p.solve(task)
