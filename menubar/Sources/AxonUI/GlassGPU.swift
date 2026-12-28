@@ -112,7 +112,7 @@ final class GlassGPU: @unchecked Sendable {
             origin: origin, cell: g.cell.map { SIMD2(Float($0.width / 2), Float($0.height)) } ?? .zero, scale: Float(scale), web: Float(g.web), tint: Float(g.look.tint), alpha: Float(alpha), width: UInt32(w),
             height: UInt32(h), across: UInt32(across), panes: UInt32(panes.count), edge: g.edge ? 1 : 0, solid: g.look.solid ? 1 : 0, contrast: g.look.contrast ? 1 : 0, dark: g.look.dark ? 1 : 0)
         if panes.isEmpty { panes = [Pane(middle: .zero, half: .zero, corner: 0)] }
-        func buffer<T>(_ a: [T]) -> MTLBuffer? { device.makeBuffer(bytes: a, length: a.count * MemoryLayout<T>.stride, options: .storageModeShared) }
+        func buffer<T: BitwiseCopyable>(_ a: [T]) -> MTLBuffer? { device.makeBuffer(bytes: a, length: a.count * MemoryLayout<T>.stride, options: .storageModeShared) }
         guard let p = buffer(pieces), let s = buffer(starts), let l = buffer(list), let q = buffer(panes), let c = commands.makeComputeCommandEncoder() else { return false }
         c.setComputePipelineState(measure)
         c.setBytes(&facts, length: MemoryLayout<Facts>.stride, index: 0)
