@@ -14,6 +14,7 @@ private final class Canvas: ToolClient {
         switch name {
         case "pixels": return ToolOutput("", structured: ["width": 40, "height": 20], images: [Data(repeating: done ? 255 : 0, count: 3200).base64EncodedString()])
         case "frontmost_app": return ToolOutput(front, structured: app)
+        case "guard": return ToolOutput("ok")
         case "get_ui_tree":
             return ToolOutput(done ? later ?? "canvas" : "canvas", structured: ["app": app, "texts": ["canvas"], "window": [100.0, 50.0, 40.0, 20.0], "elements": [["id": 1, "role": "Button", "label": "Go", "frame": [110, 60, 5, 5]] as JSON]])
         case "mouse" where args["probe"] != nil: return ToolOutput("ok", structured: ["elements": [["role": "Button", "label": label]]])
