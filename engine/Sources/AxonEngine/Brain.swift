@@ -46,9 +46,11 @@ public struct Ollama: Brain {
         var all: JSON?, content = "", calls: [JSON] = []
         do {
             let (bytes, reply) = try await Self.session.bytes(for: r)
+            let status = (reply as? HTTPURLResponse)?.statusCode ?? 0
             for try await line in bytes.lines {
                 let j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? JSON
-                guard (reply as? HTTPURLResponse)?.statusCode == 200, let m = j?["message"] as? JSON else { throw AxonError("Ollama: \(j?["error"] as? String ?? "no answer")") }
+                let m = try Self.message(j, status)
+                if m.isEmpty { return [:] }
                 all = m
                 content += m["content"] as? String ?? ""
                 calls += m["tool_calls"] as? [JSON] ?? []
@@ -60,6 +62,13 @@ public struct Ollama: Brain {
         guard var m = all else { throw AxonError("Ollama: no answer") }
         m["content"] = content; m["tool_calls"] = calls
         return m
+    }
+    /// Now and then a model writes a tool call that Ollama cannot read. That counts as no answer, so the model is asked again and the task goes on.
+    static func message(_ j: JSON?, _ status: Int) throws -> JSON {
+        if status == 200, j?["error"] == nil, let m = j?["message"] as? JSON { return m }
+        let error = j?["error"] as? String ?? "no answer"
+        if error.has("(?i)\\bXML syntax error") { return [:] }
+        throw AxonError("Ollama: \(error)")
     }
     static func encode(_ m: Message) -> JSON {
         var j: JSON = ["role": m.role, "content": m.content]
