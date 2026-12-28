@@ -271,6 +271,32 @@ final class Agent {
         return new.contains { seen.contains($0) || spelled($0) } ? nil : new.first
     }
 
+    /// A long number or an address in a text to type that nobody gave: it is neither in the request nor on a screen or in a result so far.
+    /// When a small model cannot read what it should copy, it makes something up that looks right.
+    static func madeUp(in text: String, known: String) -> String? {
+        // One number may be written in groups. A comma with a space, or a new line, begins another one.
+        func plain(_ s: String) -> String { s.lowercased().replacing(#"(?<=\d)(?:[ \u00A0().\/–-]{1,3}|,)(?=\d)"#, with: "") }
+        let known = plain(known), s = plain(text)
+        let found = (try? NSRegularExpression(pattern: #"[\w.+-]+@[\w-]+(\.[\w-]+)+|\d{6,}"#).matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }) ?? []
+        // Tomorrow's date is worked out, not made up.
+        func isNear(_ n: String) -> Bool {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.isLenient = false
+            return n.count == 8 && ["yyyyMMdd", "ddMMyyyy", "MMddyyyy"].contains { f.dateFormat = $0; return f.date(from: n).map { abs($0.timeIntervalSinceNow) < 400 * 86400 } ?? false }
+        }
+        // Several numbers with only spaces between them look like one.
+        func isList(_ n: String) -> Bool {
+            let parts = text.split(whereSeparator: \.isWhitespace).map { plain(String($0)).filter(\.isNumber) }.filter { !$0.isEmpty }
+            return parts.count > 1 && parts.joined().contains(n) && parts.filter { n.contains($0) }.allSatisfy { $0.count > 4 && known.contains($0) }
+        }
+        return found.first { !known.contains($0) && !isNear($0) && !isList($0) }
+    }
+    /// The same, unless the request wants something new.
+    static func invented(_ text: String, _ task: String, known: String, _ brain: Brain) async throws -> String? {
+        guard let n = madeUp(in: text, known: known + "\n" + task) else { return nil }
+        let ask = "A request to an agent: \"\(task)\"\nThe agent wants to type this: \"\(text.prefix(500))\"\n\(n) is neither in the request nor on the screen. Does the request ask the agent to think up such a thing, work it out, or write it from its own knowledge? When it should be copied, looked up or is the data of a real person, it does not. Reply YES or NO."
+        return try await brain.chat([Message(role: "user", content: ask)], tools: []).content.has(#"(?i)^\W*yes\b"#) ? nil : n
+    }
+
     private static let window = 40
     /// The last full screen must not slide out of the prompt while changes still refer to it.
     private func tooOld() -> Bool { history.lastIndex { $0.tree != nil && $0.diff == nil }.map { history.count - $0 > Self.window - 10 } ?? true }
@@ -366,6 +392,11 @@ final class Agent {
     }
 
     private func act(_ name: String, _ args: JSON, _ tools: [Tool]) async throws -> ToolOutput {
+        if (name == "type" || name == "browser_type"), let text = args["text"] as? String,
+            let n = try await Self.invented(text, task, known: history.flatMap { [$0.role == "assistant" ? "" : $0.content, $0.tree ?? ""] }.joined(separator: "\n"), brain)
+        {
+            return ToolOutput("Nothing was typed. \(n) is neither in the request nor on a screen you read, so it would be made up. Read it first, with get_ui_tree or by scrolling. If you cannot find it, stop and tell the user what is missing.", isError: true)
+        }
         var out = try await perform(name, args, tools)
         if name == "get_ui_tree", !out.isError, out.structured?["empty"] as? Bool == true {
             let note = "\nWhat the window shows: \(try await see(try await host.target()))"
