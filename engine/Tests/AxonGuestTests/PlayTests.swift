@@ -26,6 +26,14 @@ private final class Notes: Brain {
     func brief() -> Brain { Notes(brain.brief(), out, "\(name)-check\(n)") }
 }
 
+/// The key of a test stays in memory.
+private final class NoKeychain: KeyPlace, @unchecked Sendable {
+    var key: Data?
+    func read(ask _: Bool) throws -> Data? { key }
+    func write(_ k: Data) throws { key = k }
+    func remove() throws { key = nil }
+}
+
 @Suite(.enabled(if: setting("AXON_PLAY") != nil))
 struct PlayTests {
     @MainActor @Test func plays() async throws {
@@ -40,13 +48,17 @@ struct PlayTests {
             let server = #"use IO::Socket; my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 8000, Listen => 9, ReuseAddr => 1) or die; while (my $c = $s->accept) { my ($f) = (<$c> // "") =~ m{^GET /([\w.]+)}; while (<$c>) { last if /^\s*$/ } local $/; my ($h, $b) = (undef, ""); $b = <$h> if $f && open($h, "<", $f); print $c "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nContent-Length: " . length($b) . "\r\n\r\n$b"; close $c }"#
             try await g.sh("cat > ~/pages/server.pl; cd ~/pages; (nohup perl server.pl >/dev/null 2>&1 &); true", server)
         }
-        var store = ProgramStore()
-        store.folder = out.appendingPathComponent("programs")
+        func programs(_ folder: URL) throws -> ProgramStore {
+            let keys = Keys(NoKeychain(), mark: folder.appendingPathComponent("mark"))
+            try keys.make()
+            return ProgramStore(folder.appendingPathComponent("programs"), keys: keys)
+        }
+        var store = try programs(out)
         let asks = setting("AXON_PLAY")!.components(separatedBy: "\n"), runs = Int(setting("AXON_PLAY_RUNS") ?? "") ?? 1
         for (n, ask) in asks.flatMap({ Array(repeating: $0, count: runs) }).enumerated() {
             let run = "\(n / runs + 1).\(n % runs + 1)", here = out.appendingPathComponent(run)
             try FileManager.default.createDirectory(at: here, withIntermediateDirectories: true)
-            if setting("AXON_PLAY_FRESH") != nil { store.folder = here.appendingPathComponent("programs") }
+            if setting("AXON_PLAY_FRESH") != nil { store = try programs(here) }
             try await g.sh("pkill -x Safari; rm -rf ~/Library/Containers/com.apple.Safari/Data/Library/{Safari/LastSession.plist,WebKit/WebsiteData}; true")
             let e = Engine(mode: .vmMacOS, sandbox: g.box, brain: Notes(makeBrain(), here, "step"), coder: Notes(makeCoder(), here, "code"), programs: store) { _, _ in try await g.open() }
             _ = try await e.target()
