@@ -51,6 +51,8 @@ public struct Trace: Identifiable, Equatable, Sendable {
     static func screen(hasPassword: Bool) { current?.screen(hasPassword: hasPassword) }
     /// Takes a text such as a typed password out of everything that is recorded for this request, before and after.
     static func secret(_ text: String) { if let r = current, r.on { r.hide(text) } }
+    /// The same for keys that a program types blindly. They can only be a password while the screen shows a field for one.
+    static func typed(_ text: String) { if let r = current, r.on { r.typed(text) } }
     /// Records only what kind of steps follow, not what they contain.
     static func cover() { current?.cover() }
 
@@ -123,6 +125,7 @@ final class Recorder: @unchecked Sendable {
         guard !sound.isEmpty else { return }
         queue.async { [self] in if on, !silent, let d = AAC.encode(sound) { _ = keep(Media(kind: .sound, data: d), for: 0) } }
     }
+    func typed(_ text: String) { if lock.withLock({ hidden }) { hide(text) } }
     func hide(_ text: String) {
         queue.async { [self] in
             silent = true; media = [:]
