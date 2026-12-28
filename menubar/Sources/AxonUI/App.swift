@@ -480,7 +480,7 @@ public final class Panels {
         // The panes, from top to bottom.
         var rects: [CGRect] = []
         if model.typing { rects.append(field.rect) }
-        let top = model.typing ? field.rect.maxY + 13 : Scene.top
+        let top = model.typing ? field.rect.maxY + 10 : Scene.top
         question(state.question, top, place: rects.count)
         let shown = model.logoVisible || model.typing || state.question != nil
         let plan = shown ? Pod.plan(state, mood: mood, top: top) : []
@@ -531,7 +531,7 @@ public final class Panels {
         }
         guard shown, !hides else { return cell.orderOut(nil) }
 
-        let body = next != .resting ? CGRect(x: -34, y: 0, width: 68, height: 32) : CGRect(x: -26, y: 0, width: 52, height: 20)
+        let body = next != .resting ? CGRect(x: -38, y: 0, width: 76, height: 24) : CGRect(x: -31, y: 0, width: 62, height: 18)
         cell.setFrame(edge.place(body), display: false)
         // While Axon works it may have to click there itself.
         if model.typing || model.engine.busy { cell.orderOut(nil) } else { cell.orderFrontRegardless() }

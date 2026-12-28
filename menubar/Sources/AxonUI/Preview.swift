@@ -52,7 +52,7 @@ public enum Preview {
     private static let hint = "Ask Axon…"
     static func plan(_ s: Snapshot, _ mood: Mood, typing: String?) -> (Scene, [Moment.Fill]) {
         let field = typing.map { Typed.rect(Typed($0).size(hint: hint)) }
-        let pods = Pod.plan(s, mood: mood, top: field.map { $0.maxY + 13 } ?? Scene.top)
+        let pods = Pod.plan(s, mood: mood, top: field.map { $0.maxY + 10 } ?? Scene.top)
         var rects = pods.map(\.rect), fills = pods.map { Moment.Fill.pod($0) }
         if let field { rects.insert(field, at: 0); fills.insert(.field(typing ?? ""), at: 0) }
         if let q = s.question { rects.append(CGRect(x: -170, y: Scene.top, width: 340, height: 116)); fills.append(.question(q.text)) }

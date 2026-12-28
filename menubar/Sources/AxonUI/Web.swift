@@ -7,23 +7,23 @@ enum Scene: Hashable, Sendable {
     /// Only the cell with short, pulled-in tendrils; tendrils spread to both sides; or panes held by tendrils.
     case resting, spread
     case holding([CGRect])
-    /// Where the first pane starts, so that there is room for the tendrils between it and the cell.
-    static let top = 50.0
+    /// Where the first pane starts, leaving a clean liquid-tethered neck below the notch cell.
+    static let top = 34.0
 
     static let size = CGSize(width: 880, height: 460)
-    static func radius(_ r: CGRect) -> CGFloat { min(r.height / 2, 21) }
+    static func radius(_ r: CGRect) -> CGFloat { min(r.height / 2, 18) }
     func nucleus(_ mood: Mood) -> (at: CGPoint, radius: Double, reach: Double, hue: RGB)? {
         if mood == .stopped || self == .resting && mood == .idle { return nil }
         let hue = Icons.hue(mood == .idle ? .thinking : mood)
-        return self == .resting ? (CGPoint(x: 0, y: 7.5), 4.6, 28, hue) : (CGPoint(x: 0, y: 14), 7.5, 44, hue)
+        return self == .resting ? (CGPoint(x: 0, y: 6.5), 4.0, 24, hue) : (CGPoint(x: 0, y: 10.5), 6.2, 36, hue)
     }
 
     /// What it looks like once everything has grown.
     var form: Form {
         switch self {
-        case .resting: Form(rest: 1, cell: CGSize(width: 58, height: 21))
-        case .spread: Form(sides: 1, spread: 1, cell: CGSize(width: 78, height: 34))
-        case .holding(let r): Form(sides: 1, cell: CGSize(width: 78, height: 34), panes: r.map { .init(rect: $0, grown: 1) })
+        case .resting: Form(rest: 1, cell: CGSize(width: 62, height: 18))
+        case .spread: Form(sides: 1, spread: 1, cell: CGSize(width: 80, height: 26))
+        case .holding(let r): Form(cell: CGSize(width: 72, height: 22), panes: r.map { .init(rect: $0, grown: 1) })
         }
     }
 
@@ -116,35 +116,41 @@ struct Form: Equatable, Sendable {
                     }, p.grown)
         }
         if rest > 0 {
-            for (i, t) in [(-88.0, 165.0, 40.0, 2.0), (-70, 140, 26, 1.6), (88, 15, 40, 2), (70, 40, 26, 1.6)].enumerated() {
-                add(Grow.reach(40 + i, from: CGPoint(x: t.0, y: -3), angle: t.1, length: t.2, radius: t.3, depth: 1), rest)
+            for (i, t) in [(-40.0, 174.0, 22.0, 1.4), (40.0, 6.0, 22.0, 1.4)].enumerated() {
+                add(Grow.reach(40 + i, from: CGPoint(x: t.0, y: -2), angle: t.1, length: t.2, radius: t.3, depth: 0), rest)
             }
         }
-        let arms = [(-26.0, 170.0, 215.0, 5.5), (-24, 152, 170, 4.8), (-16, 128, 110, 4.2), (26, 10, 215, 5.5), (24, 28, 170, 4.8), (16, 52, 110, 4.2), (-5, 98, 84, 3.4), (8, 76, 88, 3.4)]
-        for (i, a) in arms.enumerated() { let k = i % 3 == 0 && i < 6 ? sides : spread; if k > 0 { add(Grow.reach(11 + i, from: CGPoint(x: a.0, y: 12), angle: a.1, length: a.2, radius: a.3), k) } }
+        let arms = [(-24.0, 172.0, 120.0, 3.2), (-18, 152, 82, 2.6), (24, 8, 120, 3.2), (18, 28, 82, 2.6), (-7, 108, 56, 2.2), (7, 72, 56, 2.2)]
+        for (i, a) in arms.enumerated() {
+            let k = i == 0 || i == 2 ? sides : spread
+            if k > 0 { add(Grow.reach(11 + i, from: CGPoint(x: a.0, y: 9), angle: a.1, length: a.2, radius: a.3, depth: 1), k) }
+        }
         for (i, p) in panes.enumerated() {
             let r = p.rect, h = Scene.radius(r)
             for (side, s) in [-1.0, 1].enumerated() {
-                let end = s < 0 ? r.minX : r.maxX, seed = 61 + i * 10 + side * 5, way = abs(end)
+                let seed = 61 + i * 10 + side * 5
                 if i == 0 {
-                    // Straight down from the cell into the top of the first pane.
-                    let x = s * min(r.width * 0.3, 74) + r.midX * 0.5
-                    hold(Grow.bridge(seed, CGPoint(x: s * 13, y: 18), CGPoint(x: s * 18, y: 34), CGPoint(x: x - s * 6, y: r.minY - 14), CGPoint(x: x, y: r.minY + 4), radius: 3.2, twigs: 1), p)
-                } else if p.alpha >= 1 {
-                    // The panes hold on to each other as well.
-                    let above = panes[i - 1].rect, x = (max(r.minX, above.minX) + min(r.maxX, above.maxX)) / 2 + s * min(r.width, above.width) * 0.27
+                    // Symmetric liquid-glass neck flowing from the notch cell into the top of the first pane.
+                    let x = s * min(r.width * 0.22, 52) + r.midX * 0.5
                     hold(
                         Grow.bridge(
-                            seed, CGPoint(x: x, y: above.maxY - 4), CGPoint(x: x + s * 3, y: above.maxY + 3), CGPoint(x: x + s * 7, y: r.minY - 3), CGPoint(x: x + s * 6, y: r.minY + 4), radius: 2.2,
-                            twigs: 0), p)
+                            seed, CGPoint(x: s * 16, y: 9), CGPoint(x: s * 20, y: 20), CGPoint(x: x - s * 4, y: r.minY - 8), CGPoint(x: x, y: r.minY + 3), radius: 4.2, twigs: 0, wiggle: 0),
+                        p)
+                    // Delicate outer side filaments anchoring the card shoulders to the top edge.
+                    let outerBot = min(r.width * 0.36, 96), outerTop = outerBot + 34
+                    hold(
+                        Grow.bridge(
+                            seed + 1, CGPoint(x: s * outerTop + r.midX * 0.5, y: 0), CGPoint(x: s * (outerTop - 10) + r.midX * 0.5, y: 10),
+                            CGPoint(x: s * (outerBot + 10) + r.midX * 0.5, y: r.minY - 8), CGPoint(x: s * outerBot + r.midX * 0.5, y: r.minY + 2), radius: 1.35, twigs: 0, wiggle: 0),
+                        p)
+                } else if p.alpha >= 1 {
+                    // Clean symmetric liquid bridges between stacked panes.
+                    let above = panes[i - 1].rect, x = (max(r.minX, above.minX) + min(r.maxX, above.maxX)) / 2 + s * min(r.width, above.width) * 0.20
+                    hold(
+                        Grow.bridge(
+                            seed, CGPoint(x: x, y: above.maxY - 3), CGPoint(x: x, y: above.maxY + 2), CGPoint(x: x, y: r.minY - 2), CGPoint(x: x, y: r.minY + 3), radius: 2.4, twigs: 0, wiggle: 0),
+                        p)
                 }
-                // Out of the side of the cell, around what is in between, and into the end of the pane.
-                let widest = panes[..<i].map { max(abs($0.rect.minX), abs($0.rect.maxX)) }.max() ?? 0, out = max(way + 34 + Double(i) * 10, widest + 46), y = min(r.midY, r.minY + 40)
-                hold(
-                    Grow.bridge(
-                        seed + 1, CGPoint(x: s * 28, y: 11), CGPoint(x: s * max(70, out * 0.75), y: 14), CGPoint(x: s * (out + 20), y: y + 2), CGPoint(x: end - s * 4, y: y), radius: 2.9, twigs: 2),
-                    p)
-                if p.alpha >= 1, p.grown > 0.5, let c = Grow.coil(80 + i * 20 + side * 10, r, corner: h, atLeft: s < 0).grown((p.grown - 0.5) * 2) { over.threads.append(c) }
             }
             if p.alpha >= 1 { g.panes.append((r, h)) }
         }

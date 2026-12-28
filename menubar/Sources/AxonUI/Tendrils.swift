@@ -81,19 +81,21 @@ enum Grow {
     /// A tendril that leads from the edge of the screen into a piece of glass. It widens at both ends, so that it runs out of
     /// the one and melts into the other.
     /// `c1` and `c2` pull it, as in any Bézier curve.
-    static func bridge(_ seed: Int, _ a: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ b: CGPoint, radius: Double, twigs: Int = 2) -> [Thread] {
+    static func bridge(_ seed: Int, _ a: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ b: CGPoint, radius: Double, twigs: Int = 2, wiggle: Double = 3) -> [Thread] {
         var dice = Dice(seed), out: [Thread] = []
         let d = (hypot(b.x - a.x, b.y - a.y) + hypot(c1.x - a.x, c1.y - a.y) + hypot(c2.x - c1.x, c2.y - c1.y) + hypot(b.x - c2.x, b.y - c2.y)) / 2, n = max(10, Int(d / 2.5)),
             phase = dice.roll(0, 6.28)
         let calm = min(1, d / 70) // a short one has no room to wave
         let pts = (0...n).map { i -> CGPoint in
-            let t = Double(i) / Double(n), m = 1 - t, w = 3 * calm * sin(t * .pi) * sin(phase + t * 7)
+            let t = Double(i) / Double(n), m = 1 - t, w = wiggle * calm * sin(t * .pi) * sin(phase + t * 7)
             return CGPoint(
                 x: m * m * m * a.x + 3 * m * m * t * c1.x + 3 * m * t * t * c2.x + t * t * t * b.x + w * 0.4, y: m * m * m * a.y + 3 * m * m * t * c1.y + 3 * m * t * t * c2.y + t * t * t * b.y + w)
         }
         let radii = (0...n).map { i in
             let s = Double(i) / Double(n) * d
-            return radius * (0.62 + 0.38 * cos(Double(i) / Double(n) * 2 * .pi)) + 0.35 + 4 * exp(-s / 5) + 4.6 * exp(-(d - s) / 5.5)
+            let flareA = wiggle == 0 ? 3.2 * exp(-s / 5.5) : 4 * exp(-s / 5)
+            let flareB = wiggle == 0 ? 3.8 * exp(-(d - s) / 5.5) : 4.6 * exp(-(d - s) / 5.5)
+            return radius * (0.62 + 0.38 * cos(Double(i) / Double(n) * 2 * .pi)) + 0.35 + flareA + flareB
         }
         out.append(Thread(points: pts, radii: radii))
         var turn = dice.roll(0, 1) < 0.5 ? 1.0 : -1

@@ -47,17 +47,15 @@ struct Pod: Equatable, Identifiable {
         let shown = all.filter { !$0.1.isEmpty }
         for (kind, text) in shown {
             let wide = (text as NSString).size(withAttributes: [.font: font(kind)]).width, room = 2 * side + (kind == .failure ? icon : 0)
-            // Two pods sit a little to each side, as if the web had caught them there.
-            let shift = shown.count == 1 ? 0 : out.isEmpty ? -14.0 : 16
             if kind == .answer || kind == .failure, wide > widest - room || text.contains(where: \.isNewline) {
                 let extra = side + close + 6 + (kind == .failure ? icon : 0), inner = balanced(text, kind, widest - extra), w = inner + extra + 2
                 out.append(Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: y, width: w, height: min(tallest, height(text, kind, inner) + 2 * pad)), long: true))
             } else {
-                // Widths come in steps, so the web does not twitch with every word. Reasoning changes all the time and keeps one width.
+                // Widths come in steps, so the island does not twitch with every word. Reasoning changes all the time and keeps one width.
                 let w = kind == .gist ? 360 : min(widest, max(150, ((wide + room) / 30).rounded(.up) * 30))
-                out.append(Pod(kind: kind, text: text, rect: CGRect(x: shift - w / 2, y: y, width: w, height: line)))
+                out.append(Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: y, width: w, height: line)))
             }
-            y += out.last!.rect.height + 13
+            y += out.last!.rect.height + 10
         }
         return out
     }
