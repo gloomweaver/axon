@@ -282,13 +282,16 @@ struct Programmer {
 
     private func choose(_ goal: String, _ saved: [SavedProgram]) async throws -> SavedProgram? {
         guard !saved.isEmpty else { return nil }
+        let norm: (String) -> String = { $0.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") }
+        let target = norm(goal)
+        if !target.isEmpty, let exact = saved.first(where: { norm($0.goal) == target }) { return exact }
         let list = saved.enumerated().map { "\($0 + 1). \($1.goal)" }.joined(separator: "\n")
         let ask = "These programs exist, each written for one task:\n\(list)\n\nThe new task: \(goal)\n\nWhich program would do the new task without any change? It must be the same game, test or job. Only its content may differ, such as another picture, text, level or amount. Reply with its number only, or 0 if none fits."
         let n = Int(try await brain.brief().chat([Message(role: "user", content: ask)], tools: []).content.match(#"\d+"#)?[0] ?? "") ?? 0
         guard (1...saved.count).contains(n) else { return nil }
         // Asked to pick, a model picks something. Naming both jobs first makes it notice when none fits.
-        let compare = "One task: \(saved[n - 1].goal)\nAnother task: \(goal)\n\nName the game, test or job of each in a few words. Then write SAME or DIFFERENT. Reply in one line."
-        return try await brain.brief().chat([Message(role: "user", content: compare)], tools: []).content.has(#"\bSAME\b"#) ? saved[n - 1] : nil
+        let compare = "One task: \(saved[n - 1].goal)\nAnother task: \(goal)\n\nAre both tasks for the same game, test or job (ignoring phrasing or politeness)? Name the game, test or job of each in a few words, then write SAME or DIFFERENT. Reply in one line."
+        return try await brain.brief().chat([Message(role: "user", content: compare)], tools: []).content.has(#"(?i)\bSAME\b"#) ? saved[n - 1] : nil
     }
 
     /// A second look without the talk before it, because a model tends to believe its own program.
