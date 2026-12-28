@@ -232,6 +232,7 @@ struct LanguageConfig: Decodable {
     var memory_talk_saving_noun: [String] = [], memory_talk_saving_direct: [String] = [], memory_talk_saving_tail: [String] = []
     var memory_talk_remember_not: [String] = [], memory_talk_remember_verbs: [String] = [], memory_talk_remember_that: [String] = []
     var memory_talk_empty_what: [String] = []
+    var lesson_private_browsing: [String] = [], lesson_address_bar: [String] = [], lesson_address_bar_prefixes: [String] = [], lesson_private_hosts: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

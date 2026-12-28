@@ -18,11 +18,32 @@ struct Trail {
     /// Learns nothing from this request.
     mutating func close() { closed = true; steps = []; typed = []; direct = nil }
 
+    private static let privateBrowsingPattern: String = {
+        let words = Array(Set(LanguageConfig.all.flatMap(\.lesson_private_browsing)))
+            .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+            .joined(separator: "|")
+        return words.isEmpty ? "(?!)" : #"(?i)\b(?:"# + words + #")\b"#
+    }()
+    private static let addressBarPattern: String = {
+        let exact = Array(Set(LanguageConfig.all.flatMap(\.lesson_address_bar))).map { NSRegularExpression.escapedPattern(for: $0) }
+        let prefixes = Array(Set(LanguageConfig.all.flatMap(\.lesson_address_bar_prefixes))).map { NSRegularExpression.escapedPattern(for: $0) + #"\w*"# }
+        let all = (exact + prefixes).sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }.joined(separator: "|")
+        return all.isEmpty ? "(?!)" : #"(?i)\b(?:"# + all + #")\b"#
+    }()
+    private static let privateHostsPattern: String = {
+        let words = Array(Set(LanguageConfig.all.flatMap(\.lesson_private_hosts)))
+            .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+            .joined(separator: "|")
+        return words.isEmpty ? "(?!)" : "(?i)" + words
+    }()
+
     /// `page` is the address of the web page in the window.
     mutating func saw(_ app: AppRef, _ elements: some Sequence<Element>, _ text: String, page: URL?) {
         guard !closed else { return }
         let secret = elements.contains { $0.role == "SecureTextField" }
-        if secret || Self.isPrivate(app, page?.host) || text.has(#"(?i)\b(?:incognito|private browsing|inprivate|инкогнито|частный доступ)\b"#) { return close() }
+        if secret || Self.isPrivate(app, page?.host) || text.has(Self.privateBrowsingPattern) { return close() }
         labels.formUnion(elements.map(\.label))
         // The last one counts, because the way there can lead through a search engine.
         if let page, let site = page.host.map(Memory.Place.host), let a = Self.search(page, typed.filter { $0.place.site == site }.map(\.text), asked, app: app.name) { direct = (site, a) }
@@ -33,7 +54,7 @@ struct Trail {
         guard c.name != "run_shell" else { return close() }
         guard ["click", "type", "hotkey"].contains(c.name), let place else { return }
         // The address field belongs to the browser, not to the site.
-        if place.site != nil, let l = e?.label, l.has(#"(?i)\b(?:address|smart search|адрес\w*)\b"#) { return }
+        if place.site != nil, let l = e?.label, l.has(Self.addressBarPattern) { return }
         if c.name == "type", let t = c.args["text"] as? String { typed.append((place, t)) }
         steps.append((place, Self.describe(c, e, place)))
     }
@@ -91,9 +112,9 @@ struct Trail {
         return r.matches(in: task, range: NSRange(task.startIndex..., in: task)).compactMap { Range($0.range, in: task).map { Memory.Place.host(String(task[$0]).lowercased()) } }
     }
     private static func isPrivate(_ app: AppRef, _ host: String?) -> Bool {
-        [Gates.sensitiveBundles, Gates.passwordManagers].contains { app.bundleID.has($0) } || app.name.has(Gates.sensitiveNames) || app.name.has(Gates.passwordManagers)
+        [Gates.sensitiveBundles, Gates.passwordApps].contains { app.bundleID.has($0) } || app.name.has(Gates.sensitiveNames) || app.name.has(Gates.passwordApps)
             || host?.has(Gates.sensitiveNames) == true
-            || host?.has(#"(?i)bank|банк"#) == true
+            || host?.has(privateHostsPattern) == true
     }
     /// A name in front of a domain can be a person's, and the sites next to it somebody else's.
     static func isPlain(site: String) -> Bool {
