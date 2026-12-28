@@ -9,7 +9,7 @@ public struct Activity: Equatable, Sendable {
     static let thinking = "Thinking…"
 
     /// Says what a tool call does, such as "Pressing 7 in Calculator".
-    static func describe(_ tool: String, _ args: JSON, element: Element?, app: AppRef?) -> String {
+    static func describe(_ tool: String, _ args: JSON, element: Element?, app: AppRef?, hasSecureField: Bool = false) -> String {
         func arg(_ k: String) -> String { short("\(args[k] ?? "")") }
         let place = app.map { " in \($0.name)" } ?? ""
         switch tool {
@@ -19,6 +19,9 @@ public struct Activity: Equatable, Sendable {
             return "Pressing \(e.label.isEmpty ? "a \(words(e.role))" : short(e.label))\(place)"
         case "type":
             if element?.role == "SecureTextField" { return "Typing a password\(place)" }
+            let sensitiveApp = app.map { $0.bundleID.has(Gates.sensitiveBundles) || $0.name.has(Gates.sensitiveNames) } ?? false
+            let unknownTarget = args["id"] != nil && !(args["id"] is NSNull) && element == nil
+            if sensitiveApp || unknownTarget || (element == nil && hasSecureField) { return "Typing\(place)" }
             let field = element.map { $0.label.isEmpty ? "" : " into \(short($0.label))" } ?? ""
             return "Typing \(arg("text"))\(field)\(place)"
         case "hotkey": return "Pressing \(keys(arg("keys")))\(place)"

@@ -22,7 +22,12 @@ public struct Flight: Equatable {
         return CGPoint(x: from.x + dx * k + dy * bend, y: from.y + dy * k - dx * bend)
     }
     /// Everything the drawing can touch.
-    var area: CGRect { target.union(CGRect(origin: from, size: .zero)).insetBy(dx: -60, dy: -60) }
+    var area: CGRect {
+        let base = target.union(CGRect(origin: from, size: .zero))
+        return [0.35, 0.5, 0.65]
+            .reduce(base) { $0.union(CGRect(origin: position(Self.duration * $1), size: .zero)) }
+            .insetBy(dx: -60, dy: -60)
+    }
 }
 
 /// Axon's own pointer, drawn in the colours of the logo. The person's cursor is never moved for it.
@@ -139,7 +144,10 @@ public enum Pointer {
         window = w
         w.contentView = NSHostingView(rootView: PointerView(f, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
         w.setFrame(flip(area), display: true)
-        w.alphaValue = 1
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = 0
+            w.animator().alphaValue = 1
+        }
         w.orderFrontRegardless()
 
         // It rests where it last acted while the model thinks, without redrawing.

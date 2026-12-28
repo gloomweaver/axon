@@ -34,11 +34,11 @@ public final class Model: ObservableObject {
         }
         engine.onPeek = { [weak self] in self?.onPeek($0) }
         Task {
-            var working = false
+            var working = false, seenTrail = -1
             while !Task.isCancelled {
                 let next = engine.snapshot
                 if next != state { state = next }
-                if engine.trail != trail { trail = engine.trail }
+                if engine.trailVersion != seenTrail { seenTrail = engine.trailVersion; trail = engine.trail }
                 if !engine.busy, working { Pointer.hide() }
                 working = engine.busy
                 if next.status != mood { previous = mood; since = .now; mood = next.status }

@@ -184,8 +184,13 @@ struct EngineTests {
         #expect(e.trail[1].thought == "Okay, 12 times 7 needs Calculator. Then")
     }
     @Test func aPasswordIsNeverShown() {
-        let s = Activity.describe("type", ["id": 1, "text": "hunter2"], element: Element(role: "SecureTextField", label: "Password"), app: AppRef(name: "Safari", bundleID: ""))
+        let safari = AppRef(name: "Safari", bundleID: "com.apple.Safari")
+        let s = Activity.describe("type", ["id": 1, "text": "hunter2"], element: Element(role: "SecureTextField", label: "Password"), app: safari)
         #expect(s == "Typing a password in Safari")
+        #expect(Activity.describe("type", ["id": 99, "text": "hunter2"], element: nil, app: safari) == "Typing in Safari")
+        #expect(Activity.describe("type", ["text": "hunter2"], element: nil, app: safari, hasSecureField: true) == "Typing in Safari")
+        #expect(Activity.describe("type", ["text": "hunter2"], element: nil, app: AppRef(name: "1Password", bundleID: "com.1password.1password")) == "Typing in 1Password")
+        #expect(Activity.describe("type", ["text": "12*7="], element: nil, app: AppRef(name: "Calculator", bundleID: "com.apple.calculator")) == "Typing 12*7= in Calculator")
         #expect(Activity.describe("hotkey", ["keys": "cmd+shift+k"], element: nil, app: nil) == "Pressing ⌘⇧K")
         #expect(Activity.gist("The value is 12.5 now") == "")
         #expect(Activity.gist("So, the value is 12.5 now. I sho") == "The value is 12.5 now")

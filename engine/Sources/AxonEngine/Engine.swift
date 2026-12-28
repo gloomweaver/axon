@@ -60,6 +60,10 @@ public final class Engine: AgentHost {
     private var last = "", errorUntil = Date.distantPast, idle: Task<Void, Never>?
     /// The current or latest task, step by step, with the full reasoning. Only kept in memory.
     public private(set) var trail: [Activity] = []
+    /// Incremented whenever `trail` changes, so observers avoid deep array comparisons.
+    public private(set) var trailVersion = 0
+    /// Cached gist of the active step's reasoning.
+    private var cachedGist = ""
     /// The result stays readable for a moment after the task.
     private var resultUntil = Date.distantPast
 
@@ -97,10 +101,23 @@ public final class Engine: AgentHost {
         guard running != nil || Date() < resultUntil, let now = trail.last else { return ("", "") }
         // The request stays up until the first thought.
         if trail.count == 2, now.text == Activity.thinking, now.thought.isEmpty { return (trail[0].text, "") }
-        return (now.text, Activity.gist(now.thought))
+        return (now.text, cachedGist)
     }
-    func show(_ step: String) { trail.append(Activity(text: step)) }
-    func think(_ more: String) { if !trail.isEmpty { trail[trail.count - 1].thought += more } }
+    func show(_ step: String) {
+        trail.append(Activity(text: step))
+        cachedGist = ""
+        trailVersion += 1
+    }
+    func think(_ more: String) {
+        guard !trail.isEmpty else { return }
+        let prevEnd = trail[trail.count - 1].thought.last
+        trail[trail.count - 1].thought += more
+        trailVersion += 1
+        // A finished sentence only changes when whitespace follows punctuation.
+        if more.contains(where: \.isWhitespace) || prevEnd.map({ ".!?".contains($0) }) == true {
+            cachedGist = Activity.gist(trail[trail.count - 1].thought)
+        }
+    }
     private func finish(_ result: String) { show(result); resultUntil = Date(timeIntervalSinceNow: 6) }
     private var status: Status {
         if question != nil { return .confirming }
@@ -155,6 +172,8 @@ public final class Engine: AgentHost {
         if running != nil { throw AxonError("Axon is already working. Stop it first.") }
         phase = .thinking
         trail = [Activity(text: "“\(text.trimmed)”")]
+        cachedGist = ""
+        trailVersion += 1
         let work = Task { try await perform(text) }
         running = work
         defer { running = nil; touch() }

@@ -129,7 +129,7 @@ final class Agent {
         var lands = app
         if name == "hotkey" || name == "type" && args["id"] == nil { lands = Self.app(try await target.call("frontmost_app", [:]).structured) }
 
-        host.show(Activity.describe(name, args, element: elements[elementID(args["id"])], app: lands))
+        host.show(Activity.describe(name, args, element: elements[elementID(args["id"])], app: lands, hasSecureField: elements.values.contains { $0.role == "SecureTextField" }))
         if let q = Gates.question(Action(mode: host.mode, tool: name, args: args, app: lands, element: elements[elementID(args["id"])])), try await !host.confirm(q) {
             return ToolOutput("The user declined this action. Do not try it another way.", isError: true)
         }
