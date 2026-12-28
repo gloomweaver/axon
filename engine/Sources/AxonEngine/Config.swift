@@ -42,9 +42,10 @@ public enum Config {
     /// Lets the model reason before each step. Off, because it is much slower and the default model gets fewer tasks right with it.
     public static var think: Bool { (Preference.think.value ?? "0") == "1" }
     public static var visionModel: String { Preference.visionModel.value ?? model }
+    public static var visionThink: Bool { (Preference.visionThink.value ?? "0") == "1" }
     /// Writes the programs for tasks where single steps are too slow.
-    public static var codeModel: String { env("AXON_CODE_MODEL", model) }
-    public static let codeThink = env("AXON_CODE_THINK", "0") == "1"
+    public static var codeModel: String { Preference.codeModel.value ?? model }
+    public static var codeThink: Bool { (Preference.codeThink.value ?? "0") == "1" }
     /// A saved program is deleted when it was not used for this long.
     public static let programDays = Double(env("AXON_PROGRAM_DAYS", "7")) ?? 7
     /// The folder with the small model that finds things in pictures, as text.gguf and eyes.gguf.

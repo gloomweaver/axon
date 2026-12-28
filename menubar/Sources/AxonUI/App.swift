@@ -122,12 +122,19 @@ public final class Model: ObservableObject {
         case .model:
             // Ollama refuses to let a model think that cannot.
             Preference.think.value = models.thinks(Config.model) ? nil : "0"
+            if !models.thinks(Config.visionModel) { Preference.visionThink.value = "0" }
+            if !models.thinks(Config.codeModel) { Preference.codeThink.value = "0" }
             Task { await models.follow() }
-        case .visionModel: Task { await models.follow() }
+        case .visionModel:
+            if !models.thinks(Config.visionModel) { Preference.visionThink.value = "0" }
+            Task { await models.follow() }
+        case .codeModel:
+            if !models.thinks(Config.codeModel) { Preference.codeThink.value = "0" }
+            Task { await models.follow() }
         case .idleMinutes: engine.idleSuspend = Config.idleSuspend
         case .traceDays, .traceSize: Task.detached { [store = traces.store] in try? store.prune() }
         case .traceEncrypt: Task.detached { [store = traces.store] in try? store.settle() }
-        case .think, .trace, .memories: break
+        case .think, .visionThink, .codeThink, .trace, .memories: break
         }
     }
     /// Downloads what is missing once the person has agreed. Everything that does not need a missing model works meanwhile.

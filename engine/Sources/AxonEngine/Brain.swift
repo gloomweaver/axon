@@ -62,6 +62,17 @@ private struct Missing: Brain {
     func look(_ image: String, _ question: String) async throws -> String { throw AxonError(reason) }
 }
 
+/// Looks up the program-writing model and thinking toggle for every step, so a choice in Settings counts at once.
+public struct ChosenCoder: Brain {
+    public init() {}
+    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await makeCoder().chat(messages, tools: tools) }
+    public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
+        try await makeCoder().chat(messages, tools: tools, onThought: onThought)
+    }
+    public func look(_ image: String, _ question: String) async throws -> String { try await makeCoder().look(image, question) }
+    public func brief(_ limit: Int) -> Brain { makeCoder().brief(limit) }
+}
+
 /// The model that writes programs. They are longer than a step, and need room for pictures.
 public func makeCoder(_ model: String = Config.codeModel) -> Brain {
     var o = Ollama(model: model)
@@ -156,8 +167,9 @@ public struct Ollama: Brain {
     public func look(_ image: String, _ question: String) async throws -> String {
         let name = ModelRecord.load().model(Config.visionModel, for: .seeing), asked = Date()
         // With another context size than in chat, Ollama would load the same model again.
-        let (m, _) = try await post(["model": name, "think": false, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])
+        let (m, _) = try await post(["model": name, "think": Config.visionThink, "options": Self.options, "messages": [["role": "user", "content": question, "images": [image]] as JSON]])
         let seen = m["content"] as? String ?? ""
+        if let t = m["thinking"] as? String, !t.isEmpty { Trace.note(.thinking, name, t) }
         Trace.note(.model, "\(name), looking at a picture", seen, took: -asked.timeIntervalSinceNow, picture: image)
         return seen
     }

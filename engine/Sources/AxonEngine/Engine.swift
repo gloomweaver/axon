@@ -148,7 +148,7 @@ public final class Engine: AgentHost {
     private var resultUntil = Date.distantPast, failed = false
 
     public init(
-        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = ChosenBrain(), coder: Brain = makeCoder(), programs: ProgramStore = ProgramStore(),
+        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = ChosenBrain(), coder: Brain = ChosenCoder(), programs: ProgramStore = ProgramStore(),
         settings: Settings? = nil, speaker: Speaker? = nil,
         triggers: TriggerStore = TriggerStore(), profiles: ProfileStore = ProfileStore(), skills: SkillStore = SkillStore(), open: @escaping Connect = Engine.connect, attach: ((Profile) -> SandboxControl)? = nil
     ) {

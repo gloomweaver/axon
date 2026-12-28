@@ -63,6 +63,7 @@ public final class Programs: ObservableObject {
     @Published private(set) var change: Change?
     /// False for a moment after the change on screen became another one, so that nobody agrees to what they have not seen.
     @Published private(set) var settled = true
+    @Published private(set) var optimizing = false
     private var turn = 0
     init(_ store: ProgramStore = .init()) { self.store = store }
 
@@ -124,6 +125,22 @@ public final class Programs: ObservableObject {
             let f = try store.draft(id)
             guard let app = Self.editor(for: f) else { throw CocoaError(.fileNoSuchFile) }
             NSWorkspace.shared.open([f], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+    /// Asks the program-writing model to rewrite the saved program as a draft so the person can review the diff before approving.
+    func optimize() async {
+        guard !optimizing, let id = open, let p = shown, p.state == .ready else { return }
+        optimizing = true
+        defer { optimizing = false }
+        let store = store
+        do {
+            let current = try await Task.detached { try store.text(id) }.value
+            let better = try await ProgramOptimizer.optimize(current)
+            try await Task.detached { try store.saveDraft(id, code: better) }.value
+            turn += 1
+            await refresh()
+        } catch {
+            NSAlert(error: error).runModal()
         }
     }
     /// What opens such files, or what opens plain text when that is a browser, which could not edit it.
@@ -204,7 +221,12 @@ struct ProgramSettings: View {
                     Label("All programs", systemImage: "chevron.left")
                 }
                 Spacer()
-                if p.state == .ready { Button("Edit") { programs.edit() } }
+                if p.state == .ready {
+                    Button(programs.optimizing ? "Optimizing…" : "Optimize") { Task { await programs.optimize() } }
+                        .disabled(programs.optimizing)
+                    Button("Edit") { programs.edit() }
+                        .disabled(programs.optimizing)
+                }
                 Button("Delete") { if agrees("Delete this program?", "This cannot be undone.", "Delete") { programs.act { try $0.delete(p.id) } } }
             }
         }

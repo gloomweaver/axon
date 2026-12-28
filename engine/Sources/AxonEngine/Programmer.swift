@@ -261,7 +261,7 @@ struct Programmer {
     }
 
     /// A click or drag at a position that is written down, which a model can only have estimated.
-    static func guess(in code: String) -> String? {
+    nonisolated static func guess(in code: String) -> String? {
         code.replacing(#"(?m)//.*$"#, with: "").match(#"\b(click|drag)\(\s*\d+(\.\d+)?\s*,\s*\d+(\.\d+)?"#)?[0]
     }
 
@@ -274,7 +274,7 @@ struct Programmer {
         return strings.matches(in: code, range: NSRange(code.startIndex..., in: code)).map { String(code[Range($0.range, in: code)!].dropFirst().dropLast()) }
     }
 
-    static func program(in reply: String) -> String? {
+    nonisolated static func program(in reply: String) -> String? {
         // Of several blocks the last is the most worked out.
         let blocks = reply.components(separatedBy: "```").enumerated().filter { $0.offset % 2 == 1 }.map { $0.element.replacing(#"^\w*[ \t]*\n"#, with: "").trimmed }
         return blocks.last { !$0.isEmpty }
@@ -456,5 +456,24 @@ struct Programmer {
         let s = try await call("pixels", ["app_name": app.name])
         guard !s.isError, let p = WindowPicture(s) else { throw AxonError("The window of \(app.name) could not be captured. \(s.isError ? s.text : "")") }
         return p
+    }
+}
+
+public enum ProgramOptimizer {
+    /// Uses the configured program-writing model to rewrite a saved program to be faster and cleaner.
+    public static func optimize(_ text: String, brain: Brain = ChosenCoder()) async throws -> String {
+        let ask = """
+            This saved program works for the task described in its first comment line, but may be slow or crude (for example, calling find() inside a loop instead of locating the area once and tracking pixels with screen(), objects(), or watch(), or sleeping needlessly).
+            Rewrite it to be as fast, reliable, and concise as possible while keeping the exact same goal and behavior. Never hardcode screen coordinates or copy task-specific text.
+            Reply with one complete JavaScript program in a ```js block.
+
+            ```js
+            \(text.trimmed)
+            ```
+            """
+        let reply = try await brain.chat([Message(role: "system", content: Programmer.manual), Message(role: "user", content: ask)], tools: [])
+        guard let code = Programmer.program(in: reply.content) else { throw AxonError("The model did not return a JavaScript program.") }
+        if let guess = Programmer.guess(in: code) { throw AxonError("The model wrote a hardcoded position (\(guess)…)), so it was not kept.") }
+        return code
     }
 }

@@ -4,7 +4,10 @@ import Foundation
 public enum Preference: String, CaseIterable, Sendable {
     case model = "Model"
     case visionModel = "VisionModel"
+    case codeModel = "CodeModel"
     case think = "Think"
+    case visionThink = "VisionThink"
+    case codeThink = "CodeThink"
     case idleMinutes = "IdleMinutes"
     /// Whether requests are recorded for the Debug page.
     case trace = "Trace"
@@ -19,7 +22,10 @@ public enum Preference: String, CaseIterable, Sendable {
         switch self {
         case .model: "AXON_MODEL"
         case .visionModel: "AXON_VISION_MODEL"
+        case .codeModel: "AXON_CODE_MODEL"
         case .think: "AXON_THINK"
+        case .visionThink: "AXON_VISION_THINK"
+        case .codeThink: "AXON_CODE_THINK"
         case .idleMinutes: "AXON_IDLE_MINUTES"
         case .trace: "AXON_TRACE"
         case .traceDays: "AXON_TRACE_DAYS"

@@ -136,6 +136,18 @@ public final class ProgramStore: @unchecked Sendable {
             return copy
         }
     }
+    /// Writes a new draft version of a ready program, keeping its original header line. The live program stays untouched until `approve`.
+    public func saveDraft(_ id: String, code: String) throws {
+        try open { list in
+            guard let e = list.programs[id], self.file(id) == e.text else { throw AxonError("Look at the change from outside first.") }
+            guard let nl = e.text.firstIndex(of: "\n") else { throw Self.unknown }
+            let header = e.text[..<nl]
+            let text = "\(header)\n\(code.trimmed)\n"
+            guard Self.program(id, text) != nil else { throw AxonError("The optimized program was empty.") }
+            try Self.make(self.drafts)
+            try Self.put(text, self.drafts.appendingPathComponent(id))
+        }
+    }
     /// What `approve` would replace, and with what: the draft, or the file as it was changed or added from outside. Nil when nothing differs.
     public func change(_ id: String) throws -> (old: String, new: String)? {
         try open { list in

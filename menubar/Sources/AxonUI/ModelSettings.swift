@@ -9,15 +9,11 @@ struct ModelSettings: View {
     var body: some View {
         Section {
             choice("Working out what to do", .model, .thinking, now: Config.model)
+            thinkToggle("Think before each step", .think, on: Config.think, modelName: Config.model)
             choice("Looking at pictures", .visionModel, .seeing, now: Config.visionModel)
-            Toggle(isOn: Binding(get: { Config.think }, set: { model.choose(.think, $0 ? "1" : "0") })) {
-                Text("Think before each step")
-                if let v = Preference.think.fixedBy {
-                    Text("\(v) decides this.")
-                } else {
-                    Text(store.thinks(Config.model) ? "Slower, but some models make fewer mistakes with it." : "\(Config.model) cannot do this.")
-                }
-            }.disabled(Preference.think.fixedBy != nil || !store.thinks(Config.model))
+            thinkToggle("Think when looking at pictures", .visionThink, on: Config.visionThink, modelName: Config.visionModel)
+            choice("Writing programs", .codeModel, .seeing, now: Config.codeModel)
+            thinkToggle("Think before writing programs", .codeThink, on: Config.codeThink, modelName: Config.codeModel)
         } header: {
             Text("Models to use")
         } footer: {
@@ -66,9 +62,19 @@ struct ModelSettings: View {
         if states.contains(.missing) { return all.allSatisfy(\.optional) ? "Missing, optional" : "Missing" }
         return states.contains(.unknown) ? "Unknown" : "Ready"
     }
+    private func thinkToggle(_ title: String, _ p: Preference, on: Bool, modelName: String) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { model.choose(p, $0 ? "1" : "0") })) {
+            Text(title)
+            if let v = p.fixedBy {
+                Text("\(v) decides this.")
+            } else {
+                Text(store.thinks(modelName) ? "Slower, but some models make fewer mistakes with it." : "\(modelName) cannot do this.")
+            }
+        }.disabled(p.fixedBy != nil || !store.thinks(modelName))
+    }
     /// The first entry follows Axon's own list, so a new version of Axon can bring a newer model.
     private func choice(_ title: String, _ p: Preference, _ use: ModelSpec.Use, now: String) -> some View {
-        let own = use == .thinking ? Config.defaultModel : Config.model, others = Set(store.choices(for: use) + [now]).subtracting([own]).sorted()
+        let own = p == .model ? Config.defaultModel : Config.model, others = Set(store.choices(for: use) + [now]).subtracting([own]).sorted()
         return Picker(selection: Binding(get: { now == own ? "" : now }, set: { model.choose(p, $0.isEmpty ? nil : $0) })) {
             Text("\(own) (recommended)").tag("")
             ForEach(others, id: \.self) { Text($0).tag($0) }
