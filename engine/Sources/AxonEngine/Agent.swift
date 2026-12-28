@@ -44,7 +44,7 @@ final class Agent {
     /// The request, and the buttons it did not ask for that the model tried to press.
     private var task = "", tried: Set<String> = []
     /// Tools for the engine, not for the model.
-    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard"]
+    static let hidden: Set<String> = ["frontmost_app", "type_focused", "move_window", "window_full_screen", "guard", "pointed_at"]
 
     init(host: AgentHost, brain: Brain) { self.host = host; self.brain = brain }
 
@@ -86,11 +86,14 @@ final class Agent {
         }
     }
 
-    func run(_ task: String) async throws -> String {
+    /// The note says what the person was pointing at. It is dropped when the task ends.
+    func run(_ task: String, note: String? = nil) async throws -> String {
         done = []; start = history.count
         _ = try await host.target() // a target that cannot start must not leave the task in the history
         if let call = Shortcut.call(for: task), let answer = try await direct(call, task) { return answer }
         history.append(Message(role: "user", content: task))
+        history[history.count - 1].note = note
+        defer { for i in history.indices { history[i].note = nil } }
         self.task = task; tried = []; feed.forget(); pressed = [:]
         var results: [String: Int] = [:], silent = 0, doubted = false, acted = false
         for _ in 0..<maxSteps {
@@ -128,7 +131,7 @@ final class Agent {
                 part = reply.calls.count > 1 ? "\(i + 1)/\(reply.calls.count) · " : ""
                 try await host.yield()
                 try Task.checkCancellation()
-                host.log("\(c.name) \(json(c.args))")
+                host.log(c.name == Pointed.replace.name ? c.name : "\(c.name) \(json(c.args))") // the person's own text stays out of the log
                 host.phase = .acting
                 var out: ToolOutput
                 do { out = try await act(c.name, c.args, tools) } catch {
@@ -233,8 +236,9 @@ final class Agent {
         let recent = Array(history.suffix(Self.window).drop { $0.role == "tool" })
         let full = recent.lastIndex { $0.tree != nil && $0.diff == nil } ?? 0
         return recent.enumerated().map { i, m in
-            guard let tree = m.tree else { return m }
             var m = m
+            if let note = m.note { m.content += "\n\n\(note)" }
+            guard let tree = m.tree else { return m }
             let changes = m.diff.map { $0 == "none" ? "Changes on the screen: none" : "Changes on the screen, everything else is still there:\n\($0)" }
             let shown = i < full ? "(older screen removed)" : changes ?? "The screen now:\n\(tree)"
             m.content = m.content.isEmpty ? shown : "\(m.content)\n\n\(shown)"

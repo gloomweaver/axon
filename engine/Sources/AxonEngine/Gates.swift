@@ -95,6 +95,7 @@ public enum Gates {
         }
         if a.mode.isVM { return nil }
         switch a.tool {
+        case Pointed.replace.name: return nil // the engine asks, by the rules for typing on this screen
         case "get_ui_tree", "screenshot", "frontmost_app", "open_app", "list_apps", "find_online", "full_screen", "sound", "sandbox_reset", "sandbox_peek", "sandbox_list_shared_files", "speak", "change_setting": return nil
         case "run_shell": return "Run a shell command: \(a.args["cmd"] ?? "")"
         case "click", "type", "hotkey": break
@@ -132,6 +133,24 @@ public struct Intent: Equatable {
     static func wantsToType(_ text: String) -> Bool {
         text.has(#"(?i)^\W*(?:please )?(?:let me type|i(?:'ll| will|'d like to| want to)? (?:rather )?type(?: it| this)?|(?:open|show)(?: me)? (?:the |your )?(?:text|input) (?:field|box))\W*$"#)
     }
+    /// "Put these in the sandbox" names the shared folder, not the place to work.
+    static func putsInSandbox(_ text: String) -> Bool { text.has(putsInSandboxPattern) }
+    private static let putsInSandboxPattern: String = {
+        func alt(_ key: KeyPath<LanguageConfig, [String]>) -> String {
+            Array(Set(LanguageConfig.all.flatMap { $0[keyPath: key] }))
+                .sorted { $0.count > $1.count || ($0.count == $1.count && $0 < $1) }
+                .map { NSRegularExpression.escapedPattern(for: $0) }
+                .joined(separator: "|")
+        }
+        var parts: [String] = []
+        let verbs = alt(\.sandbox_put_verbs), prep = alt(\.sandbox_put_prep), dest = alt(\.sandbox_put_dest)
+        if !verbs.isEmpty, !prep.isEmpty, !dest.isEmpty {
+            parts.append(#"\b(?:"# + verbs + #")\b.*\b(?:"# + prep + #") (?:the |a |my )?(?:"# + dest + #")\b"#)
+        }
+        let phrases = alt(\.sandbox_put_phrases)
+        if !phrases.isEmpty { parts.append(#"\b(?:"# + phrases + #")\b"#) }
+        return parts.isEmpty ? "(?!)" : "(?i)" + parts.joined(separator: "|")
+    }()
     /// Finds "in the sandbox" and similar in the person's own words, which need no confirmation.
     public static func parse(_ text: String) -> Intent {
         var task = text.trimmed
@@ -179,6 +198,9 @@ struct LanguageConfig: Decodable {
     var trigger_hear_subject: [String] = [], trigger_hear_verb: [String] = []
     var trigger_times: [String] = [], trigger_when: [String] = [], trigger_then: [String] = []
     var trigger_joins: [String] = [], trigger_repeat: [String] = []
+    var pointed_this: [String] = [], pointed_this_not: [String] = [], pointed_words: [String] = [], pointed_prefixes: [String] = []
+    var pointed_that: [String] = [], pointed_that_nouns: [String] = [], pointed_phrases: [String] = []
+    var sandbox_put_verbs: [String] = [], sandbox_put_prep: [String] = [], sandbox_put_dest: [String] = [], sandbox_put_phrases: [String] = []
 
     static let all: [LanguageConfig] = load(from: Bundle.module.url(forResource: "languages", withExtension: nil))
 

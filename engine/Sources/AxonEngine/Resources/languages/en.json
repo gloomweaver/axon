@@ -179,5 +179,16 @@
   "trigger_when": ["if", "when", "whenever", "every time", "each time", "anytime", "any time", "as soon as"],
   "trigger_then": ["then"],
   "trigger_joins": ["out", "down", "off", "on", "in", "at", "to", "for", "over", "and", "or", "is", "are", "was", "of", "with", "my", "the", "a", "an", "too", "very"],
-  "trigger_repeat": ["this", "that", "it", "the same", "do this", "do that", "do it", "do the same", "run this", "run that", "run it", "repeat this", "repeat that", "repeat it", "do this again", "do that again", "do it again", "repeat this again"]
+  "trigger_repeat": ["this", "that", "it", "the same", "do this", "do that", "do it", "do the same", "run this", "run that", "run it", "repeat this", "repeat that", "repeat it", "do this again", "do that again", "do it again", "repeat this again"],
+  "pointed_this": ["this", "these"],
+  "pointed_this_not": ["mac", "computer", "screen", "display", "desktop", "morning", "afternoon", "evening", "week", "weekend", "month", "year", "time"],
+  "pointed_words": ["those", "here", "selected", "selection", "highlighted"],
+  "pointed_prefixes": [],
+  "pointed_that": ["that"],
+  "pointed_that_nouns": ["text", "word", "sentence", "paragraph", "error", "message", "file", "folder", "image", "picture", "button", "line", "code", "link"],
+  "pointed_phrases": ["under the mouse", "under the cursor", "under the pointer", "under my mouse", "under my cursor", "under my pointer"],
+  "sandbox_put_verbs": ["put", "copy", "move", "save", "send", "drop", "place", "add", "upload", "transfer", "store", "share", "zip"],
+  "sandbox_put_prep": ["in", "into", "to", "inside"],
+  "sandbox_put_dest": ["sandbox", "vm", "virtual machine", "shared folder", "linux sandbox", "linux vm", "linux virtual machine"],
+  "sandbox_put_phrases": []
 }

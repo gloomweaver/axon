@@ -52,14 +52,17 @@ public actor Listener {
     public var awake: Bool { state != .asleep }
     private let onState: @Sendable (Status?) -> Void, onWake: @Sendable () -> Void, onTalk: @Sendable () -> Void
     private let onText: @Sendable (String, Bool) -> Void
+    private let look: @Sendable () async -> Pointed?
+    private var seen: Task<Pointed?, Never>?
     private var reported: Status?
 
     public init(
         ears: Ears, onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onTalk: @escaping @Sendable () -> Void = {},
         onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
+        look: @escaping @Sendable () async -> Pointed? = { nil },
         transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.transcribe = transcribe
+        self.ears = ears; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.look = look; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -69,7 +72,10 @@ public actor Listener {
     /// Keeps the microphone open for a while without the wake word.
     public func followUp() { state = .waiting; named = false; waited = 0; speech = []; ring = []; quiet = 0; mixed = false; report() }
     public func toggleDictation() { dictating.toggle(); if dictating { followUp() } else { sleep() } }
-    public func sleep() { state = .asleep; probe = nil; speech = []; ring = []; dictating = false; ears.reset(); report() }
+    public func sleep() { state = .asleep; probe = nil; speech = []; ring = []; seen = nil; dictating = false; ears.reset(); report() }
+    private func glance() { seen = Task.detached(priority: .userInitiated) { [look] in await look() } }
+    /// Hands over what came with the last command and forgets it.
+    public func takeSeen() -> Task<Pointed?, Never>? { defer { seen = nil }; return seen }
 
     /// With a question, every phrase is heard as an answer to it. `own` says that Axon is talking, or just was.
     public func push(_ chunk: PCM, question open: String? = nil, own: Bool = false) async throws -> Heard? {
@@ -91,6 +97,7 @@ public actor Listener {
         case .asleep:
             let woke = try ears.wake(chunk) >= threshold, over = talksOver(chunk, voice, own)
             guard woke || over else { return try await secondChance(chunk, voice) }
+            glance()
             if woke { onWake() } else { onTalk() }
             probe = woke ? nil : 0; goesOn = false
             state = .hearing; named = true; quiet = 0; mixed = sinceOwn < preRoll
@@ -98,7 +105,12 @@ public actor Listener {
             report()
             return nil
         case .waiting:
-            if voice { state = .hearing; quiet = 0; speech = Array(ring.suffix(5)) } else { waited += 1; if waited >= followUpChunks { sleep() } }
+            if voice {
+                state = .hearing; quiet = 0; speech = Array(ring.suffix(5))
+                if !dictating { glance() }
+            } else {
+                waited += 1; if waited >= followUpChunks { sleep() }
+            }
             return nil
         case .hearing:
             speech.append(chunk)
@@ -172,6 +184,7 @@ public actor Listener {
         let text = try await transcribe(speech.flatMap { $0 }).trimmed
         speech = []; quiet = 0
         guard called(text) != nil else { return nil }
+        glance() // late, but the selection is usually still there
         onWake()
         named = true
         return try await finish(text)
@@ -207,7 +220,9 @@ public actor Listener {
             let first = String(said[r.upperBound...]).trimmed
             return first.isEmpty ? nil : .dictation(first)
         }
+        let now = seen
         sleep()
+        seen = now
         return .command(said)
     }
 }
@@ -284,7 +299,8 @@ extension Engine {
     /// `pause` closes the source while Axon is muted, and opens it again after that.
     /// `playing` says whether the Mac's speakers may be heard in it. A bare "yes" then answers nothing.
     public func listen<S: AsyncSequence>(
-        to source: S, chime: Bool = true, pause: @escaping (Bool) -> Void = { _ in }, playing: @escaping @Sendable () -> Bool = { true }, transcribe: (@Sendable (PCM) async throws -> String)? = nil
+        to source: S, chime: Bool = true, pause: @escaping (Bool) -> Void = { _ in }, playing: @escaping @Sendable () -> Bool = { true },
+        look: @escaping @Sendable () async -> Pointed? = Pointed.look, transcribe: (@Sendable (PCM) async throws -> String)? = nil
     ) async throws where S.Element == PCM {
         let whisper = transcribe == nil ? try await Whisper.start() : nil
         defer { whisper?.stop(); hearing = nil; hears = false }
@@ -305,7 +321,7 @@ extension Engine {
             onText: { [weak self] t, named in
                 Task { @MainActor in self?.heard = t.isEmpty ? "Heard nothing after the name" : named ? "Heard: \(t)" : "Heard no \"Axon\" in: \(t)" }
             },
-            transcribe: transcribe ?? { try await whisper!.transcribe($0) })
+            look: look, transcribe: transcribe ?? { try await whisper!.transcribe($0) })
         onPanic = { Task { await listener.sleep() } }
         onMute = { off in
             pause(off); if off { Task { await listener.sleep() } }
@@ -336,12 +352,13 @@ extension Engine {
                 if named, steer(text, listener) { continue }
                 if let open { heardAnswer(open, text, named: named, short: short, at: sound.at) }
             case .command(let text):
-                await command(text, listener, overheard: listener.overheard)
+                let seen = await listener.takeSeen()
+                await command(text, listener, overheard: listener.overheard, seen: seen)
             }
         }
     }
 
-    private func command(_ text: String, _ listener: Listener, overheard: Bool) async {
+    private func command(_ text: String, _ listener: Listener, overheard: Bool, seen: Task<Pointed?, Never>?) async {
         if Steer.parse(text) == .stop || (voice.active || overheard) && Settings.plain(text).has("^(?:\(Self.quiet))$") { return cancel(whole: Steer.parse(text) == .stop) }
         if overheard, voice.echoes(text) { return voice.resume() }
         if text.has(Listener.dictate) { return toggleDictation() }
@@ -357,7 +374,7 @@ extension Engine {
         cancel()
         work(listener) {
             while self.busy { try await Task.sleep(for: .milliseconds(10)) }
-            return try await self.run(text, aloud: true)
+            return try await self.run(text, aloud: true, seen: seen)
         }
     }
 

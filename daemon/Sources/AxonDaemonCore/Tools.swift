@@ -92,6 +92,7 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
                 "input": ["type": "boolean", "description": "Check for clicks and keys too."], "keys": ["type": "string"],
             ], readOnly: true),
         tool("frontmost_app", "Return the app that keyboard input currently goes to.", readOnly: true),
+        tool("pointed_at", "Return the selected text or Finder files and the element under the mouse pointer.", readOnly: true),
     ]
 
     static func string(_ a: [String: Any], _ k: String) throws -> String {
@@ -185,6 +186,9 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
             var about = a.json
             about["window"] = Apps.window(of: a.pid)
             return .text(a.name, structured: about)
+        case "pointed_at":
+            try ax.requireTrust()
+            return .text("", structured: PointedAt.read())
         default: return nil
         }
     }

@@ -9,6 +9,8 @@ public struct Message {
     public var diff: String?
     /// What a password manager showed.
     var secret = false
+    /// What the person was pointing at. Sent after the content, during this request only.
+    var note: String?
     public init(role: String, content: String, calls: [ToolCall] = [], toolName: String? = nil, tree: String? = nil) {
         self.role = role; self.content = content; self.calls = calls; self.toolName = toolName; self.tree = tree
     }
