@@ -164,11 +164,16 @@ final class ProgramRun: @unchecked Sendable {
 
     private init() throws {
         var name = Array(FileManager.default.temporaryDirectory.appendingPathComponent("axon.XXXXXX").path.utf8CString)
-        let write = mkstemp(&name), read = open(name, O_RDONLY | O_CLOEXEC)
+        let write = mkstemp(&name)
+        guard write >= 0 else { throw AxonError("The program could not start: there is no room for its pictures.") }
+        let read = open(name, O_RDONLY | O_CLOEXEC)
         unlink(name)
-        picture = FileHandle(fileDescriptor: write, closeOnDealloc: true); pictureToRead = FileHandle(fileDescriptor: read, closeOnDealloc: true)
-        guard write >= 0, read >= 0 else { throw AxonError("The program could not start: there is no room for its pictures.") }
+        guard read >= 0 else {
+            close(write)
+            throw AxonError("The program could not start: there is no room for its pictures.")
+        }
         _ = fcntl(write, F_SETFD, FD_CLOEXEC)
+        picture = FileHandle(fileDescriptor: write, closeOnDealloc: true); pictureToRead = FileHandle(fileDescriptor: read, closeOnDealloc: true)
     }
 
     /// Returns what the program logged and how it ended. Only cancelling the task makes this throw.
@@ -267,6 +272,7 @@ final class ProgramRun: @unchecked Sendable {
         var o = o
         if let d = o.removeValue(forKey: "data"), let d = d as? Data ?? (d as? String).flatMap(Self.data) {
             try picture.truncate(atOffset: 0)
+            try picture.seek(toOffset: 0)
             try picture.write(contentsOf: d)
         }
         try input.fileHandleForWriting.write(contentsOf: try JSONSerialization.data(withJSONObject: o) + [0x0A])
