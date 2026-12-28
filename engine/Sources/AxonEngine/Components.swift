@@ -58,7 +58,7 @@ public final class ComponentStore: ObservableObject {
         guard installing == nil, let install = c.install else { return }
         installing = c.id; notes[c.id] = nil
         do {
-            try await install { line in Task { @MainActor [weak self] in if self?.installing == c.id { self?.notes[c.id] = line } } }
+            try await install { [weak self] line in Task { @MainActor [weak self] in if self?.installing == c.id { self?.notes[c.id] = line } } }
             notes[c.id] = nil
         } catch { notes[c.id] = error.localizedDescription }
         installing = nil

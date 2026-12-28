@@ -67,7 +67,7 @@ struct SettingsView: View {
                 .navigationSplitViewColumnWidth(180)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            Form { place.page.view(model) }.formStyle(.grouped).navigationTitle(place.page.rawValue)
+            SwiftUI.Form { place.page.view(model) }.formStyle(.grouped).navigationTitle(place.page.rawValue)
         }
         .frame(minWidth: 640, minHeight: 400)
     }

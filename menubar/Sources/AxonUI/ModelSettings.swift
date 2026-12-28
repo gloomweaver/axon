@@ -68,7 +68,7 @@ struct ModelSettings: View {
     }
     /// The first entry follows Axon's own list, so a new version of Axon can bring a newer model.
     private func choice(_ title: String, _ p: Preference, _ use: ModelSpec.Use, now: String) -> some View {
-        let own = ModelSpec.ollama(use), others = Set(store.choices(for: use) + [now]).subtracting([own]).sorted()
+        let own = use == .thinking ? Config.defaultModel : Config.model, others = Set(store.choices(for: use) + [now]).subtracting([own]).sorted()
         return Picker(selection: Binding(get: { now == own ? "" : now }, set: { model.choose(p, $0.isEmpty ? nil : $0) })) {
             Text("\(own) (recommended)").tag("")
             ForEach(others, id: \.self) { Text($0).tag($0) }
