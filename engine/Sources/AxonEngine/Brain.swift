@@ -30,9 +30,25 @@ extension Brain {
     public func chat(_ messages: [Message], tools: [Tool], onThought _: @escaping @MainActor (String) -> Void) async throws -> Message { try await chat(messages, tools: tools) }
 }
 
-/// The runtime for a model name. AXON_MODEL picks it.
+/// The runtime for a model name. AXON_MODEL picks it: "apple" for the model built into macOS, anything else for Ollama.
 public func makeBrain(_ model: String = Config.model) -> Brain {
-    Ollama(model: model)
+    guard model == "apple" else { return Ollama(model: model) }
+    if #available(macOS 27, *) { return AppleBrain() }
+    return Missing(reason: "Apple's model needs macOS 27 or later. Set AXON_MODEL to an Ollama model instead.")
+}
+/// Looks up the model for every step, so a choice in the menu counts at once.
+public struct ChosenBrain: Brain {
+    public init() {}
+    public func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { try await makeBrain().chat(messages, tools: tools) }
+    public func chat(_ messages: [Message], tools: [Tool], onThought: @escaping @MainActor (String) -> Void) async throws -> Message {
+        try await makeBrain().chat(messages, tools: tools, onThought: onThought)
+    }
+    public func look(_ image: String, _ question: String) async throws -> String { try await makeBrain().look(image, question) }
+}
+private struct Missing: Brain {
+    let reason: String
+    func chat(_ messages: [Message], tools: [Tool]) async throws -> Message { throw AxonError(reason) }
+    func look(_ image: String, _ question: String) async throws -> String { throw AxonError(reason) }
 }
 
 public struct Ollama: Brain {

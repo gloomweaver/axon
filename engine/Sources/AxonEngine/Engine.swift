@@ -123,7 +123,7 @@ public final class Engine: AgentHost {
     private var resultUntil = Date.distantPast, failed = false
 
     public init(
-        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = makeBrain(), settings: Settings? = nil, speaker: Speaker? = nil,
+        mode: Mode = .hostCurrent, store: WakeStore = WakeStore(), sandbox: SandboxControl = Sandbox(), linux: SandboxControl = LinuxSandbox(), brain: Brain = ChosenBrain(), settings: Settings? = nil, speaker: Speaker? = nil,
         triggers: TriggerStore = TriggerStore(), open: @escaping Connect = Engine.connect
     ) {
         let (phrase, head) = store.current

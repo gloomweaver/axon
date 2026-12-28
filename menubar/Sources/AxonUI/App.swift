@@ -156,6 +156,12 @@ public struct MenuView: View {
         Picker("Run on", selection: Binding(get: { model.state.mode }, set: { m in Task { await model.engine.setTarget(m) } })) {
             ForEach(Self.targets, id: \.0) { Text($0.1).tag($0.0) }
         }.disabled(model.engine.busy)
+        if #available(macOS 27, *) {
+            Picker("Model", selection: Binding(get: { Config.model == "apple" }, set: { Config.model = $0 ? "apple" : Config.defaultModel })) {
+                Text("Apple, built in").tag(true)
+                Text("Ollama").tag(false)
+            }.disabled(model.engine.busy)
+        }
         if model.state.peek != nil {
             Button("Peek at the sandbox") { peek(false) }
             Button("Show only its front window") { peek(true) }
