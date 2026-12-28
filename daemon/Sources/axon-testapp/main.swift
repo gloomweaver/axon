@@ -13,10 +13,6 @@ nonisolated(unsafe) var onRecord: (String) -> Void = { _ in }
 /// Draws buttons that accessibility cannot see.
 final class Canvas: NSView {
     private let red = NSRect(x: 330, y: 270, width: 60, height: 40), green = NSRect(x: 60, y: 270, width: 60, height: 40)
-    override func mouseDown(with e: NSEvent) {
-        let p = convert(e.locationInWindow, from: nil)
-        record(red.contains(p) ? "red box" : green.contains(p) ? "green box" : "canvas")
-    }
     override func draw(_ r: NSRect) {
         NSColor.systemBlue.setFill(); bounds.fill()
         ("CANVAS 42" as NSString).draw(at: NSPoint(x: 40, y: 60), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 48), .foregroundColor: NSColor.white])
@@ -25,7 +21,11 @@ final class Canvas: NSView {
     }
     override func isAccessibilityElement() -> Bool { false }
     private func note(_ what: String, _ e: NSEvent) { let p = e.locationInWindow; record("\(what) \(Int(p.x.rounded())) \(Int((window!.frame.height - p.y).rounded()))") }
-    override func mouseDown(with e: NSEvent) { note("down", e) }
+    override func mouseDown(with e: NSEvent) {
+        note("down", e)
+        let p = convert(e.locationInWindow, from: nil)
+        record(red.contains(p) ? "red box" : green.contains(p) ? "green box" : "canvas")
+    }
     override func mouseUp(with e: NSEvent) { note("up", e) }
 }
 /// Turns green after a random time, and records how many ms later it was clicked.

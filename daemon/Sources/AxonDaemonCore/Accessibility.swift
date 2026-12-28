@@ -663,7 +663,7 @@ public final class Accessibility {
         }
 
         guard Apps.bringToFront(r.app.pid) else { throw ToolError("Could not bring \(r.app.name) to the front, so nothing was typed.") }
-        if !focused(), let frame { try mouseClick(r.app, "this element", window: LiveElement.child(r.element, kAXWindowAttribute), at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
+        if !focused(), let frame { try mouseClick(r, at: CGPoint(x: frame.midX, y: frame.midY)); usleep(100_000) }
         guard focused() else { throw ToolError("\(name) did not accept keyboard focus, so nothing was typed.") }
         if replace { try Input.hotkey("cmd+a"); if text.isEmpty { try Input.hotkey("delete") } }
         try Input.type(text, cancel: cancel)
