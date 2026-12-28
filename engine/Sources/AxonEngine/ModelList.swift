@@ -62,13 +62,7 @@ public struct ModelSpec: Sendable {
         .init(
             name: "qwen2.5vl:7b", version: "2.5", uses: [.seeing], size: 5_969_245_856, license: "Apache 2.0",
             source: .ollama(digest: "5ced39dfa4bac325dc183dd1e4febaa1c46b3ea28bce48896c8e69c1e79611cc"), optional: true),
-        .init(
-            name: gazeModel, version: "weights", uses: [.seeing], size: 4_974_521, license: "MIT",
-            source: .file(
-                "https://github.com/yakhyo/gaze-estimation/releases/download/weights/mobileone_s0_gaze.onnx",
-                sha256: "8b4fdc4e3da44733c9a82e7776b411e4a39f94e8e285aee0fc85a548a55f7d9f"), optional: true),
     ]
-    static let gazeModel = "mobileone_s0_gaze.onnx"
     static let neuralSpeech = "whisper-large-v3-turbo-neural"
     private static let neural = "https://huggingface.co/argmaxinc/whisperkit-coreml/resolve/0f63a7800b00dd0226abd051b906c246e1907482/openai_whisper-large-v3-v20240930_turbo_632MB"
     private static let words = "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/41f01f3fe87f28c78e2fbf8b568835947dd65ed9"

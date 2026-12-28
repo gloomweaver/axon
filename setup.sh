@@ -17,7 +17,6 @@ get $wake/silero_vad.onnx models/silero_vad.onnx a35ebf52fd3ce5f1469b2a36158dba7
 # Hours of sound without a wake phrase, for training a new one in the app.
 get https://huggingface.co/datasets/davidscripka/openwakeword_features/resolve/main/validation_set_features.npy models/validation_set_features.npy a56a8a0f8e0efb91900acc6de4c0cdf4c564842e8475a7d49b36c039e17a690f
 get https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin models/ggml-large-v3-turbo-q5_0.bin 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
-get https://github.com/yakhyo/gaze-estimation/releases/download/weights/mobileone_s0_gaze.onnx models/mobileone_s0_gaze.onnx 8b4fdc4e3da44733c9a82e7776b411e4a39f94e8e285aee0fc85a548a55f7d9f
 ort=onnxruntime-osx-arm64-1.32.0
 get https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/$ort.tgz vendor/$ort.tgz 8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043
 [ -d vendor/$ort ] || tar -C vendor -xzf vendor/$ort.tgz

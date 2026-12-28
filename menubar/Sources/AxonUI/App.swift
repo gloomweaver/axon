@@ -43,7 +43,6 @@ public final class Model: ObservableObject {
     @Published var choices: [String: String] = [:]
     public let engine: Engine
     public let models = ModelStore(), components = ComponentStore(), settings = SettingsWindow(), traces = Traces(), memories = Memories(), programs = Programs()
-    public let gaze = GazeTracker()
     /// Shows what has to be downloaded, and asks.
     var onModels: () -> Void = {}
     /// Shows or hides the Peek window when the agent asks for it.
@@ -272,7 +271,6 @@ public struct MenuView: View {
         }
         Button("Play a demo of the overlay") { model.playDemo() }.disabled(model.engine.busy)
         Button("Change the wake phrase…") { model.wakePhrase.open(model.engine) }
-        GazeMenu(gaze: model.gaze)
         Divider()
         Button("Dictate") { model.engine.toggleDictation() }.keyboardShortcut("d", modifiers: [.option, .command]).disabled(!model.listens)
         Button(model.state.muted ? "Turn the microphone on" : "Mute the microphone") { model.engine.muted.toggle() }.disabled(!model.listens)
@@ -344,7 +342,6 @@ struct SpokenHint: View {
 @MainActor
 public final class Panels {
     private let model: Model
-    private let gaze: GazePanels
     private let web = panel(clickThrough: true), pods = panel(clickThrough: true), ask = panel(clickThrough: false), cell = panel(clickThrough: false)
     private let recording = panel(clickThrough: true)
     private let stage = Stage(), view = WebView(), button = CellButton()
@@ -384,7 +381,6 @@ public final class Panels {
     static func podsView(_ stage: Stage) -> NSView { hosting(PodsView(stage: stage).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)) }
     public init(model: Model) {
         self.model = model
-        gaze = GazePanels(model.gaze)
         web.level = .statusBar + 1; cell.level = .statusBar + 2
         web.setContentSize(Scene.size); web.contentView = view
         recording.contentView = NSHostingView(rootView: RecordingLine(model: model))

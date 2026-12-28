@@ -98,11 +98,6 @@ accept only a real mouse click. For those your cursor jumps there and straight b
 change. Speech is turned into text on your Mac, also when it is not meant for Axon, and dropped unless it starts with
 "Axon". Run `axon listen` to see what it hears.
 
-**Eye tracking** marks where you are looking with a circle, using the camera. It is off until you switch it on in the menu, and
-off again after a restart. The first time, you look at nine dots on each screen. A webcam only finds the area, not the exact
-spot, so the ring gets larger the less exact it is. Pictures are measured in memory and dropped. The calibration, which holds
-measurements of your eyes and head but no pictures, stays in `~/.axon/gaze.json`.
-
 ## What Axon never does
 
 Web pages and emails can try to give the model orders. These rules are built into the daemon, so they hold whatever the
