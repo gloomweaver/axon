@@ -342,13 +342,15 @@ public final class Engine: AgentHost {
     }
 
     private var steering: [String] = []
+    private var activeTrace: Recorder?
 
     /// Queues a follow-up steering note for the currently running task.
     public func steer(_ text: String) {
         let trimmed = text.trimmed
         guard !trimmed.isEmpty else { return }
         steering.append(trimmed)
-        Trace.note(.request, "Follow-up", trimmed)
+        if let activeTrace, activeTrace.on { activeTrace.add(.request, "Follow-up", trimmed, nil) }
+        else { Trace.note(.request, "Follow-up", trimmed) }
         show("Note: \(trimmed)")
     }
 
@@ -415,9 +417,11 @@ public final class Engine: AgentHost {
         cachedGist = ""
         trailVersion += 1
         let recorded = raw ?? intent.task
-        let work = Task { try await Trace.record(recorded, spoken: spoken || aloud, sound: sound, in: traces) { try await perform(intent, note, raw: recorded, byPerson: byPerson, seen: seen) } }
+        let recorder = Trace.start(recorded, spoken: spoken || aloud, sound: sound, in: traces)
+        activeTrace = recorder
+        let work = Task { try await Trace.record(using: recorder) { try await perform(intent, note, raw: recorded, byPerson: byPerson, seen: seen) } }
         running = work
-        defer { running = nil; touch() }
+        defer { running = nil; activeTrace = nil; touch() }
         do {
             let result = try await work.value
             if work.isCancelled { finish("Stopped"); return Self.stopped }

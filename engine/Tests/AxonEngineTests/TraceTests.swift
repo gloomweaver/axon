@@ -227,6 +227,25 @@ struct TraceTests {
         e.deaf = false; power.on = false
         #expect(try await listen(request + gap) == 0)
     }
+    @Test func steeringMessagesAreRecordedInOrder() async throws {
+        defer { clean() }
+        let form = Form()
+        let e = Engine(sandbox: FakeSandbox(), linux: FakeSandbox(), brain: Script([.call("get_ui_tree", [:]), .call("click", ["id": 2]), .say("Done.")])) { _, _ in form }
+        e.ask = { _ in true }
+        e.traces = store
+        var steered = false
+        form.during = {
+            guard !steered else { return }
+            steered = true
+            Task { @MainActor in e.steer("focus on the corners first") }
+        }
+        _ = try await e.run("solve the puzzle")
+        await e.traces?.flush()
+        let steps = try store.list().first.flatMap { try store.load($0.id) }?.steps ?? []
+        #expect(steps.first?.kind == .request && steps.first?.text == "solve the puzzle")
+        let followUps = steps.filter { $0.kind == .request && $0.title == "Follow-up" }
+        #expect(followUps.map(\.text) == ["focus on the corners first"])
+    }
     @Test func recordingCostsNextToNothing() async throws {
         defer { clean() }
         let same = store, r = Recorder(same), tree = String(repeating: "[1] Button \"Save\"\n", count: 1000),

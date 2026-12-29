@@ -56,13 +56,19 @@ public struct Trace: Identifiable, Equatable, Sendable {
     /// Records only what kind of steps follow, not what they contain.
     static func cover() { current?.cover() }
 
-    /// Runs a request and records how it goes.
-    static func record(_ text: String, spoken: Bool, sound: PCM = [], in store: TraceStore?, _ body: () async throws -> String) async throws -> String {
-        guard let store, store.isOn() else { return try await body() }
+    /// Starts a recorder and logs the initial request so out-of-task events (such as steering notes) can append in order.
+    static func start(_ text: String, spoken: Bool, sound: PCM = [], in store: TraceStore?) -> Recorder? {
+        guard let store, store.isOn() else { return nil }
         let r = Recorder(store)
+        r.add(.request, spoken ? "Spoken" : "Typed", text, nil)
+        r.hear(sound)
+        return r
+    }
+
+    /// Runs `body` under an already-started recorder and finishes it when done.
+    static func record(using r: Recorder?, _ body: () async throws -> String) async throws -> String {
+        guard let r else { return try await body() }
         return try await $current.withValue(r) {
-            note(.request, spoken ? "Spoken" : "Typed", text)
-            r.hear(sound)
             do {
                 let answer = try await body()
                 note(.end, "Done", answer)
@@ -74,6 +80,11 @@ public struct Trace: Identifiable, Equatable, Sendable {
                 throw error
             }
         }
+    }
+
+    /// Runs a request and records how it goes.
+    static func record(_ text: String, spoken: Bool, sound: PCM = [], in store: TraceStore?, _ body: () async throws -> String) async throws -> String {
+        try await record(using: start(text, spoken: spoken, sound: sound, in: store), body)
     }
 }
 
