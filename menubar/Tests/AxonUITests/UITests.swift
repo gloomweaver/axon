@@ -334,14 +334,15 @@ private let fieldRect = CGRect(x: -80, y: Scene.top, width: 160, height: 42)
     w.follow(["maximized": false])
     #expect(w.linuxFrame == frames[2] && w.isLate { $0 == CGRect(origin: full.origin, size: frames[2].size) }) // the new size in the old place
 }
-/// GTK apps draw their own title bar and buttons, and the Mac does the rest.
+/// Every non-popup Linux window is a standard macOS window with native title bar and traffic lights.
 @MainActor @Test func linuxWindowsCanBeResizedAndFillTheScreen() {
     let w = LinuxWindow(id: 1, owner: LinuxWindows(), popup: false, framed: false)
-    #expect(w.styleMask.contains([.titled, .resizable, .miniaturizable, .fullSizeContentView]) && w.collectionBehavior.contains(.fullScreenPrimary))
-    #expect(w.standardWindowButton(.zoomButton)?.isHidden == true) // the app draws its own
+    #expect(w.styleMask.contains([.titled, .closable, .resizable, .miniaturizable]) && !w.styleMask.contains(.fullSizeContentView) && w.collectionBehavior.contains(.fullScreenPrimary))
+    #expect(w.standardWindowButton(.zoomButton)?.isHidden == false)
     let start = NSRect(x: 100, y: 100, width: 500, height: 300)
     w.setFrame(start, display: false); w.settled = true
-    #expect(w.linuxFrame.size == CGSize(width: 1000, height: 600)) // no room lost to a title bar
+    let content = w.contentRect(forFrameRect: start)
+    #expect(w.linuxFrame.size == CGSize(width: content.width * 2, height: content.height * 2))
     for state in ["maximized", "fullscreen"] {
         w.follow([state: true])
         #expect(w.frame.width > 500 && w.frame.height > 300)

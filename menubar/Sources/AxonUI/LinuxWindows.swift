@@ -115,7 +115,6 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
     let surface: LinuxSurface
     fileprivate weak var owner: LinuxWindows?
     private let popup: Bool
-    private var ownTitleBar = false
     /// Off while Linux itself changes the frame, so the change is not sent back.
     var settled = false
     /// What the Mac shows, and what Linux believes. They must match, or a Linux window that thinks it is maximized cannot be resized.
@@ -129,17 +128,15 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
     private var filling: (from: NSRect, to: NSRect)?
     private var wantsFull = false, changing = false
 
-    init(id: Int, owner: LinuxWindows, popup: Bool, framed: Bool) {
+    init(id: Int, owner: LinuxWindows, popup: Bool, framed _: Bool) {
         self.id = id; self.owner = owner; self.popup = popup
         surface = LinuxSurface(frame: .zero)
-        // GTK apps draw their own title bar, over the Mac's invisible one. The Mac's edges still resize the window.
+        // Every non-popup Linux window is a standard macOS window with native title bar and traffic lights.
         let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
-        super.init(contentRect: .zero, styleMask: popup ? .borderless : framed ? style : style.union(.fullSizeContentView), backing: .buffered, defer: false)
-        ownTitleBar = !popup && !framed
-        if ownTitleBar { showTitleBar(false) }
+        super.init(contentRect: .zero, styleMask: popup ? .borderless : style, backing: .buffered, defer: false)
         collectionBehavior = popup ? .fullScreenAuxiliary : .fullScreenPrimary // said out loud, because Axon has no Dock icon
         isReleasedWhenClosed = false
-        isOpaque = framed; backgroundColor = framed ? .windowBackgroundColor : .clear
+        isOpaque = !popup; backgroundColor = popup ? .clear : .windowBackgroundColor
         hasShadow = true
         level = popup ? .popUpMenu : .normal
         contentView = surface
@@ -173,11 +170,6 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
 
     // Full screen, zoom and minimize
     private var isFull: Bool { styleMask.contains(.fullScreen) }
-    private func showTitleBar(_ on: Bool) {
-        titlebarAppearsTransparent = !on
-        titleVisibility = on ? .visible : .hidden
-        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(b)?.isHidden = !on }
-    }
     /// Linux wants the window maximized, full screen or minimized, or no longer so.
     func follow(_ info: [String: Any]) {
         guard !popup else { return }
@@ -221,13 +213,11 @@ final class LinuxWindow: NSWindow, NSWindowDelegate {
     }
     func windowWillEnterFullScreen(_: Notification) {
         changing = true; wantsFull = true
-        if ownTitleBar { showTitleBar(true) } // it appears with the menu bar, at the top edge
     }
     func windowWillExitFullScreen(_: Notification) { changing = true; wantsFull = false }
     /// The Mac may have started this, so tell Linux too.
     func windowDidEnterFullScreen(_: Notification) { if !fullscreen { maximized = true }; settle() }
     func windowDidExitFullScreen(_: Notification) {
-        if ownTitleBar { showTitleBar(false) }
         fullscreen = false; maximized = filling != nil
         if let f = filling?.to { quietly { setFrame(f, display: true) } }
         settle()
