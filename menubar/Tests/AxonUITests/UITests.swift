@@ -228,15 +228,15 @@ private let fieldRect = CGRect(x: -80, y: Scene.top, width: 160, height: 42)
 }
 @Test func podsShowTheStepThenTheAnswer() {
     var s = Snapshot(status: .acting, mode: .hostCurrent, last: "", muted: false, step: "2/5 · Pressing 7 in Calculator", gist: "Now the seven")
-    #expect(Pod.plan(s, mood: .acting, top: Scene.top).map(\.kind) == [.step, .gist])
+    let working = Pod.plan(s, mood: .acting, top: Scene.top)
+    #expect(working.count == 1 && working[0].kind == .step && working[0].detail == "Now the seven" && !working[0].detailAbove)
     s.step = "84"; s.gist = ""; s.request = "“12 times 7”"; s.done = true
     let short = Pod.plan(s, mood: .idle, top: Scene.top)
-    #expect(short.map(\.kind) == [.request, .answer] && short.allSatisfy { !$0.long })
-    #expect(!short[0].rect.intersects(short[1].rect))
+    #expect(short.count == 1 && short[0].kind == .answer && short[0].detail == "“12 times 7”" && short[0].detailAbove && !short[0].long)
     s.step = String(repeating: "A long answer. ", count: 60)
-    #expect(Pod.plan(s, mood: .idle, top: Scene.top)[1].long)
+    #expect(Pod.plan(s, mood: .idle, top: Scene.top)[0].long)
     s.failed = true
-    #expect(Pod.plan(s, mood: .error, top: Scene.top)[1].kind == .failure)
+    #expect(Pod.plan(s, mood: .error, top: Scene.top)[0].kind == .failure)
 }
 @Test func theWebDoesNotMoveWithEveryWordOfTheReasoning() {
     let a = Snapshot(status: .thinking, mode: .hostCurrent, last: "", muted: false, step: "Thinking…", gist: "I need")

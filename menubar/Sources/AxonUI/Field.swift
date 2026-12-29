@@ -206,10 +206,12 @@ final class Field: NSPanel, NSTextViewDelegate {
 
 /// It stays at the first line while the field grows.
 private struct FieldIcon: View {
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        Canvas { c, _ in c.withCGContext { Icons.draw(.listening, light: scheme == .light, in: $0) } }.frame(width: 22, height: 18).accessibilityHidden(true)
-            .padding(.leading, 15).frame(height: Typed.line).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        MoodOrb(mood: .listening, size: 9)
+            .accessibilityHidden(true)
+            .padding(.leading, 16)
+            .frame(height: Typed.line)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

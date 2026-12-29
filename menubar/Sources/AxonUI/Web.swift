@@ -8,22 +8,22 @@ enum Scene: Hashable, Sendable {
     case resting, spread
     case holding([CGRect])
     /// Where the first pane starts, leaving a clean liquid-tethered neck below the notch cell.
-    static let top = 34.0
+    static let top = 30.0
 
     static let size = CGSize(width: 880, height: 460)
     static func radius(_ r: CGRect) -> CGFloat { min(r.height / 2, 18) }
     func nucleus(_ mood: Mood) -> (at: CGPoint, radius: Double, reach: Double, hue: RGB)? {
         if mood == .stopped || self == .resting && mood == .idle { return nil }
         let hue = Icons.hue(mood == .idle ? .thinking : mood)
-        return self == .resting ? (CGPoint(x: 0, y: 6.5), 4.0, 24, hue) : (CGPoint(x: 0, y: 10.5), 6.2, 36, hue)
+        return self == .resting ? (CGPoint(x: 0, y: 5.5), 3.6, 20, hue) : (CGPoint(x: 0, y: 9.0), 5.4, 32, hue)
     }
 
     /// What it looks like once everything has grown.
     var form: Form {
         switch self {
-        case .resting: Form(rest: 1, cell: CGSize(width: 62, height: 18))
-        case .spread: Form(sides: 1, spread: 1, cell: CGSize(width: 80, height: 26))
-        case .holding(let r): Form(cell: CGSize(width: 72, height: 22), panes: r.map { .init(rect: $0, grown: 1) })
+        case .resting: Form(rest: 1, cell: CGSize(width: 56, height: 14))
+        case .spread: Form(sides: 1, spread: 1, cell: CGSize(width: 72, height: 20))
+        case .holding(let r): Form(cell: CGSize(width: 66, height: 18), panes: r.map { .init(rect: $0, grown: 1) })
         }
     }
 
@@ -115,42 +115,43 @@ struct Form: Equatable, Sendable {
                         var t = $0; for i in t.radii.indices where i > t.radii.count / 3 { t.radii[i] = min(t.radii[i], 1.6) }; return t
                     }, p.grown)
         }
-        if rest > 0 {
-            for (i, t) in [(-40.0, 174.0, 22.0, 1.4), (40.0, 6.0, 22.0, 1.4)].enumerated() {
-                add(Grow.reach(40 + i, from: CGPoint(x: t.0, y: -2), angle: t.1, length: t.2, radius: t.3, depth: 0), rest)
-            }
-        }
-        let arms = [(-24.0, 172.0, 120.0, 3.2), (-18, 152, 82, 2.6), (24, 8, 120, 3.2), (18, 28, 82, 2.6), (-7, 108, 56, 2.2), (7, 72, 56, 2.2)]
+        // Sleek symmetric liquid filaments when listening/dictating (.spread)
+        let arms = [(-26.0, 174.0, 110.0, 2.4), (26.0, 6.0, 110.0, 2.4), (-16.0, 158.0, 68.0, 1.8), (16.0, 22.0, 68.0, 1.8)]
         for (i, a) in arms.enumerated() {
-            let k = i == 0 || i == 2 ? sides : spread
-            if k > 0 { add(Grow.reach(11 + i, from: CGPoint(x: a.0, y: 9), angle: a.1, length: a.2, radius: a.3, depth: 1), k) }
+            let k = i < 2 ? sides : spread
+            if k > 0 { add(Grow.reach(11 + i, from: CGPoint(x: a.0, y: 7), angle: a.1, length: a.2, radius: a.3, depth: 1), k) }
         }
         for (i, p) in panes.enumerated() {
             let r = p.rect, h = Scene.radius(r)
-            for (side, s) in [-1.0, 1].enumerated() {
-                let seed = 61 + i * 10 + side * 5
-                if i == 0 {
-                    // Symmetric liquid-glass neck flowing from the notch cell into the top of the first pane.
-                    let x = s * min(r.width * 0.22, 52) + r.midX * 0.5
+            if i == 0 {
+                // Single solid hourglass liquid-glass neck flowing seamlessly from the notch into the card top.
+                let cx = r.midX * 0.5
+                hold(
+                    Grow.bridge(
+                        61, CGPoint(x: cx, y: 6), CGPoint(x: cx, y: r.minY * 0.45), CGPoint(x: cx, y: r.minY * 0.65), CGPoint(x: cx, y: r.minY + 4),
+                        radius: 13.0, twigs: 0, wiggle: 0),
+                    p)
+                // Two subtle, curved shoulder tendrils hugging the hourglass waist.
+                let inner = min(r.width * 0.23, 58), outer = min(r.width * 0.34, 86)
+                for (side, s) in [-1.0, 1].enumerated() {
                     hold(
                         Grow.bridge(
-                            seed, CGPoint(x: s * 16, y: 9), CGPoint(x: s * 20, y: 20), CGPoint(x: x - s * 4, y: r.minY - 8), CGPoint(x: x, y: r.minY + 3), radius: 4.2, twigs: 0, wiggle: 0),
-                        p)
-                    // Delicate outer side filaments anchoring the card shoulders to the top edge.
-                    let outerBot = min(r.width * 0.36, 96), outerTop = outerBot + 34
-                    hold(
-                        Grow.bridge(
-                            seed + 1, CGPoint(x: s * outerTop + r.midX * 0.5, y: 0), CGPoint(x: s * (outerTop - 10) + r.midX * 0.5, y: 10),
-                            CGPoint(x: s * (outerBot + 10) + r.midX * 0.5, y: r.minY - 8), CGPoint(x: s * outerBot + r.midX * 0.5, y: r.minY + 2), radius: 1.35, twigs: 0, wiggle: 0),
-                        p)
-                } else if p.alpha >= 1 {
-                    // Clean symmetric liquid bridges between stacked panes.
-                    let above = panes[i - 1].rect, x = (max(r.minX, above.minX) + min(r.maxX, above.maxX)) / 2 + s * min(r.width, above.width) * 0.20
-                    hold(
-                        Grow.bridge(
-                            seed, CGPoint(x: x, y: above.maxY - 3), CGPoint(x: x, y: above.maxY + 2), CGPoint(x: x, y: r.minY - 2), CGPoint(x: x, y: r.minY + 3), radius: 2.4, twigs: 0, wiggle: 0),
+                            62 + side * 5,
+                            CGPoint(x: s * outer + cx, y: 0),
+                            CGPoint(x: s * (outer - 4) + cx, y: 12),
+                            CGPoint(x: s * (inner + 8) + cx, y: r.minY - 6),
+                            CGPoint(x: s * inner + cx, y: r.minY + 2),
+                            radius: 0.95, twigs: 0, wiggle: 0),
                         p)
                 }
+            } else if p.alpha >= 1 {
+                // Single clean centered liquid tether if two separate panels (e.g. typing + confirmation) are open.
+                let above = panes[i - 1].rect, cx = (max(r.minX, above.minX) + min(r.maxX, above.maxX)) / 2
+                hold(
+                    Grow.bridge(
+                        61 + i * 10, CGPoint(x: cx, y: above.maxY - 3), CGPoint(x: cx, y: above.maxY + 2), CGPoint(x: cx, y: r.minY - 2), CGPoint(x: cx, y: r.minY + 3),
+                        radius: 6.0, twigs: 0, wiggle: 0),
+                    p)
             }
             if p.alpha >= 1 { g.panes.append((r, h)) }
         }

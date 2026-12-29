@@ -114,7 +114,9 @@ public enum Preview {
                         c.draw(i, in: CGRect(origin: .zero, size: x.rect.size)); c.restoreGState()
                     }
                 case .field(let text):
-                    c.saveGState(); c.setAlpha(a); c.translateBy(x: r.minX + 15, y: r.minY + Typed.line / 2 - 9); Icons.draw(.listening, light: !dark, in: c); c.restoreGState()
+                    c.saveGState(); c.setAlpha(a)
+                    Paint.nucleus(CGPoint(x: r.minX + 24, y: r.minY + Typed.line / 2), 4.5, reach: 12, .cyan, in: c)
+                    c.restoreGState()
                     // Laid out as in the app, with the caret at the end.
                     let t = Typed(text.isEmpty ? hint : text), all = NSRange(location: 0, length: t.storage.length), left = r.minX + Typed.left, top = r.minY + t.pad
                     t.storage.addAttribute(.foregroundColor, value: NSColor(white: ink, alpha: text.isEmpty ? a * 0.75 : a), range: all)

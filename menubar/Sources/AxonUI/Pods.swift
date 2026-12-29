@@ -4,19 +4,26 @@ import SwiftUI
 
 public typealias Mood = AxonEngine.Status
 
-/// One piece of glass with text in it, in points below the middle of the edge.
+/// One unified liquid-glass island card, in points below the middle of the edge.
 struct Pod: Equatable, Identifiable {
     enum Kind: Equatable { case step, gist, request, answer, failure }
     var kind: Kind, text: String, rect: CGRect
+    /// Optional secondary line (e.g. request above answer, or reasoning gist below the current step) inside the same unified card.
+    var detail = ""
+    /// True when `detail` sits above `text` (like a user request above the final answer); false when it sits below (like gist under step).
+    var detailAbove = false
     /// Too long for one line: it can be scrolled, selected and closed.
     var long = false
     var id: Int { kind == .step || kind == .request ? 0 : 1 }
 
     static let line = 42.0, widest = 440.0, tallest = 220.0
     /// The room above and below the text.
-    static let pad = 18.0
+    static let pad = 16.0
+    /// Height added when a unified card carries a quiet second line + hairline divider.
+    static let detailHeight = 29.0
     /// One size for everything. What happens right now is a little stronger, and what it is about a little softer.
     static func font(_ k: Kind) -> NSFont { .systemFont(ofSize: 13.5, weight: k == .step ? .medium : .regular) }
+    static let detailFont = NSFont.systemFont(ofSize: 12, weight: .regular)
     var quiet: Bool { kind == .gist || kind == .request }
     /// The room for an icon, the text and the close button.
     static let side = 18.0, icon = 22.0, close = 28.0
@@ -32,32 +39,31 @@ struct Pod: Equatable, Identifiable {
         return high.rounded(.up)
     }
 
-    /// The pods for a moment. `top` is where the first one may start.
+    /// The unified island card for a moment. `top` is where it starts.
     static func plan(_ s: Snapshot, mood: Mood, top: Double) -> [Pod] {
         if s.question != nil || s.step == Engine.listening { return [] }
         if s.step.isEmpty {
             // Trouble outside a task, such as a missing microphone.
-            return mood == .error ? stack([(.failure, s.last)], top) : []
+            return mood == .error && !s.last.isEmpty ? [card(.failure, s.last, top: top)] : []
         }
-        if !s.done { return stack([(.step, s.step), (.gist, s.gist)], top) }
-        return stack([(.request, s.request), (s.failed ? .failure : .answer, s.step)], top)
+        if !s.done {
+            return [card(.step, s.step, detail: s.gist, detailAbove: false, fixedWidth: !s.gist.isEmpty ? 360 : nil, top: top)]
+        }
+        return [card(s.failed ? .failure : .answer, s.step, detail: s.request, detailAbove: true, top: top)]
     }
-    private static func stack(_ all: [(Kind, String)], _ top: Double) -> [Pod] {
-        var out: [Pod] = [], y = top
-        let shown = all.filter { !$0.1.isEmpty }
-        for (kind, text) in shown {
-            let wide = (text as NSString).size(withAttributes: [.font: font(kind)]).width, room = 2 * side + (kind == .failure ? icon : 0)
-            if kind == .answer || kind == .failure, wide > widest - room || text.contains(where: \.isNewline) {
-                let extra = side + close + 6 + (kind == .failure ? icon : 0), inner = balanced(text, kind, widest - extra), w = inner + extra + 2
-                out.append(Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: y, width: w, height: min(tallest, height(text, kind, inner) + 2 * pad)), long: true))
-            } else {
-                // Widths come in steps, so the island does not twitch with every word. Reasoning changes all the time and keeps one width.
-                let w = kind == .gist ? 360 : min(widest, max(150, ((wide + room) / 30).rounded(.up) * 30))
-                out.append(Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: y, width: w, height: line)))
-            }
-            y += out.last!.rect.height + 10
+    private static func card(_ kind: Kind, _ text: String, detail: String = "", detailAbove: Bool = false, fixedWidth: Double? = nil, top: Double) -> Pod {
+        let wide = (text as NSString).size(withAttributes: [.font: font(kind)]).width
+        let detailWide = detail.isEmpty ? 0 : (detail as NSString).size(withAttributes: [.font: detailFont]).width
+        let room = 2 * side + (kind == .failure ? icon : 0)
+        let extraH = detail.isEmpty ? 0 : detailHeight
+        if kind == .answer || kind == .failure, wide > widest - room || text.contains(where: \.isNewline) {
+            let extra = side + close + 6 + (kind == .failure ? icon : 0), inner = balanced(text, kind, widest - extra), w = max(inner + extra + 2, min(widest, detailWide + 2 * side))
+            let h = min(tallest, height(text, kind, inner) + 2 * pad + extraH)
+            return Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: top, width: w, height: h), detail: detail, detailAbove: detailAbove, long: true)
         }
-        return out
+        let needed = max(wide + room, detailWide + 2 * side)
+        let w = fixedWidth ?? min(widest, max(160, (needed / 30).rounded(.up) * 30))
+        return Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: top, width: w, height: line + extraH), detail: detail, detailAbove: detailAbove)
     }
 }
 
@@ -154,6 +160,32 @@ struct PodText: View {
     let pod: Pod, close: () -> Void
     @Environment(\.ink) private var ink
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !pod.detail.isEmpty, pod.detailAbove {
+                detailLine
+                divider
+            }
+            mainRow
+            if !pod.detail.isEmpty, !pod.detailAbove {
+                divider
+                detailLine
+            }
+        }
+        .padding(.leading, Pod.side).padding(.trailing, pod.long ? 8 : Pod.side)
+        .padding(.vertical, pod.detail.isEmpty ? 0 : 9)
+    }
+    private var detailLine: some View {
+        Text(pod.detail)
+            .font(Font(Pod.detailFont))
+            .foregroundStyle(ink.quiet.opacity(0.78))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var divider: some View {
+        Rectangle().fill(ink.color.opacity(0.12)).frame(height: 0.75)
+    }
+    private var mainRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             if pod.kind == .failure {
                 Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12.5)).foregroundStyle(
@@ -163,14 +195,13 @@ struct PodText: View {
             }
             if pod.long {
                 let text = words.lineLimit(nil).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                if pod.rect.height < Pod.tallest { text } else { ScrollView { text.padding(.vertical, Pod.pad) } }
+                if pod.rect.height < Pod.tallest { text } else { ScrollView { text.padding(.vertical, 6) } }
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20).contentShape(.rect) }
                     .buttonStyle(.plain).foregroundStyle(ink.quiet).frame(width: Pod.close, alignment: .trailing).accessibilityLabel("Close")
             } else {
-                words.lineLimit(1).truncationMode(.tail)
+                words.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: pod.detail.isEmpty ? .center : .leading)
             }
         }
-        .padding(.leading, Pod.side).padding(.trailing, pod.long ? 8 : Pod.side)
     }
     private var words: Text { Text(pod.text).font(Font(Pod.font(pod.kind))).foregroundStyle(pod.quiet ? ink.quiet : ink.color) }
 }

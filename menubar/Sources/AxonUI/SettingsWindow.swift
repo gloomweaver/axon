@@ -196,7 +196,7 @@ struct SettingsView: View {
                 }
                 .listStyle(.sidebar)
             }
-            .navigationSplitViewColumnWidth(204)
+            .navigationSplitViewColumnWidth(218)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             ZStack(alignment: .top) {

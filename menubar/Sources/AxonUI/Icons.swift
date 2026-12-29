@@ -99,120 +99,84 @@ enum Icons {
 
     // MARK: App icon
 
-    /// Draws on a 1024-point square whose y points down.
+    /// Draws the minimalist "Liquid A" monogram on a 1024-point square whose y points down.
     static func app(in c: CGContext) {
-        let tile = CGRect(x: 100, y: 100, width: 824, height: 824), mid = CGPoint(x: 512, y: 512), k = abs(c.userSpaceToDeviceSpaceTransform.a)
+        let tile = CGRect(x: 100, y: 100, width: 824, height: 824), k = abs(c.userSpaceToDeviceSpaceTransform.a)
         let all: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         func edge(_ inset: CGFloat) -> CGPath { NSBezierPath(roundedRect: tile.insetBy(dx: inset, dy: inset), xRadius: 186 - inset, yRadius: 186 - inset).cgPath }
+
+        // Drop shadow
         c.saveGState()
-        c.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 24 * k, color: CGColor(gray: 0, alpha: 0.4))
-        c.addPath(edge(0)); c.setFillColor(RGB(0.06, 0.08, 0.12).cg()); c.fillPath()
+        c.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 24 * k, color: CGColor(gray: 0, alpha: 0.42))
+        c.addPath(edge(0)); c.setFillColor(RGB(0.05, 0.07, 0.12).cg()); c.fillPath()
         c.restoreGState()
+
+        // Deep obsidian-indigo squircle with ambient cyan/violet glow and subtle top sheen
         c.saveGState(); c.addPath(edge(0)); c.clip()
         c.drawLinearGradient(
-            Paint.gradient([(RGB(0.27, 0.31, 0.37).cg(), 0), (RGB(0.11, 0.13, 0.19).cg(), 0.4), (RGB(0.04, 0.05, 0.09).cg(), 1)]), start: CGPoint(x: 330, y: 100), end: CGPoint(x: 640, y: 924),
-            options: all)
+            Paint.gradient([(RGB(0.114, 0.141, 0.212).cg(), 0), (RGB(0.059, 0.075, 0.125).cg(), 0.48), (RGB(0.031, 0.039, 0.071).cg(), 1)]),
+            start: CGPoint(x: 264, y: 100), end: CGPoint(x: 760, y: 924), options: all)
         c.drawRadialGradient(
-            Paint.gradient([(RGB.cyan.mix(.indigo, 0.5).cg(0.5), 0), (RGB.indigo.cg(0.17), 0.5), (RGB.indigo.cg(0), 1)]), startCenter: mid, startRadius: 0, endCenter: mid, endRadius: 400, options: [])
-
-        // Ten points of the picture are one point of the overlay, so the glass looks the same in both.
-        let box = CGRect(x: -41.2, y: -41.2, width: 82.4, height: 82.4)
-        func lay(_ g: Glass, _ alpha: CGFloat) {
-            guard let i = g.image(box, max(1, 10 * k * 1.5)) else { return }
-            c.saveGState(); c.setAlpha(alpha); c.interpolationQuality = .high
-            c.translateBy(x: mid.x, y: mid.y); c.scaleBy(x: 1, y: -1); c.draw(i, in: CGRect(x: -412, y: -412, width: 824, height: 824))
-            c.restoreGState()
-        }
-        lay(behind, 0.4)
-        let (glass, nodes) = neuron
-        lay(glass, 1)
-        c.saveGState(); c.translateBy(x: mid.x, y: mid.y); c.setBlendMode(.plusLighter)
-        for n in nodes { Paint.spark(CGPoint(x: n.at.x * 10, y: n.at.y * 10), 8.5, n.hue, 1, c) }
+            Paint.gradient([(RGB(0.22, 0.74, 0.97).cg(0.24), 0), (RGB(0.55, 0.36, 0.96).cg(0.11), 0.55), (RGB(0.03, 0.04, 0.07).cg(0), 1)]),
+            startCenter: CGPoint(x: 512, y: 480), startRadius: 0, endCenter: CGPoint(x: 512, y: 480), endRadius: 460, options: [])
+        c.saveGState()
+        c.setFillColor(RGB.white.cg(0.06))
+        c.fillEllipse(in: CGRect(x: 116, y: 12, width: 792, height: 260))
         c.restoreGState()
-        core(mid, c)
 
-        // The pane in front: bright where its edge bends, with a reflection from above.
-        func ring(_ inset: CGFloat, _ width: CGFloat, _ top: Double, _ low: Double) {
-            c.saveGState(); c.addPath(edge(inset)); c.setLineWidth(width); c.replacePathWithStrokedPath(); c.clip()
-            c.drawLinearGradient(
-                Paint.gradient([(RGB.white.cg(top), 0), (RGB.white.cg(low), 0.5), (RGB.white.cg(top * 0.75), 1)]), start: CGPoint(x: 260, y: 100), end: CGPoint(x: 760, y: 924), options: all)
-            c.restoreGState()
-        }
-        for i in 0..<9 { ring(4 + CGFloat(i) * 3.6, 4, 0.24 * pow(1 - Double(i) / 9, 1.6), 0.07 * (1 - Double(i) / 9)) }
-        ring(2.5, 5, 0.85, 0.25); ring(37, 2.5, 0.32, 0.06)
-        c.addPath(edge(38)); c.clip()
-        c.drawLinearGradient(
-            Paint.gradient([(RGB.white.cg(0.26), 0), (RGB.white.cg(0.07), 0.3), (RGB.white.cg(0), 1)]), start: CGPoint(x: 400, y: 138), end: CGPoint(x: 440, y: 330),
-            options: [.drawsBeforeStartLocation])
-        c.restoreGState()
-    }
-    /// A tendril in long curves that splits twice.
-    private static func arm(_ a: Double, from: Double, length: Double, radius: Double, curl: Double, seed: Int, depth: Int = 2) -> [Thread] {
-        var dice = Dice(seed), out: [Thread] = []
-        func grow(_ p: CGPoint, _ a: Double, _ length: Double, _ curl: Double, _ r0: Double, _ r1: Double, _ depth: Int, _ main: Bool) {
-            let n = 26
-            var pts = [p], at = p, aims = [a]
-            for i in 1...n {
-                let k = Double(i) / Double(n), aim = a + curl * sin(k * 4.2) * (0.4 + k)
-                at = CGPoint(x: at.x + cos(aim) * length / Double(n), y: at.y + sin(aim) * length / Double(n)); pts.append(at); aims.append(aim)
-            }
-            // The tip swells a little, like the feet of a real nerve ending.
-            let radii = (0...n).map { i in
-                let k = Double(i) / Double(n); return r1 + (r0 - r1) * pow(1 - k, 1.7) + (depth > 0 ? 0.3 : 0.22) * exp(-pow((1 - k) * length / 1.6, 2))
-            }
-            out.append(Thread(points: pts, radii: radii, main: main))
-            guard depth > 0 else { return }
-            for (j, i) in (depth == 2 ? [11, 17] : [12]).enumerated() {
-                let side = (j == 0 ? 1.0 : -1) * (curl > 0 ? -1 : 1), left = 1 - Double(i) / Double(n)
-                grow(pts[i], aims[i] + side * dice.roll(0.55, 0.75), length * left * dice.roll(0.85, 1.05), side * -0.3, radii[i] * 0.8, 0.42, depth - 1, false)
-            }
-        }
-        grow(CGPoint(x: cos(a) * from, y: sin(a) * from), a, length, curl, radius, 0.6, depth, true)
-        return out
-    }
-    private static let angles = [-108.0, -58, -12, 33, 77, 122, 168, 213]
-    private static let neuron: (Glass, [(at: CGPoint, hue: RGB)]) = {
-        var g = Glass(edge: false, smooth: 0.28), nodes: [(at: CGPoint, hue: RGB)] = []
-        g.cell = CGSize(width: 19, height: 9.5); g.web = 10
-        for (i, a) in angles.enumerated() {
-            let corner = abs(sin(2 * a * .pi / 180)) // there is more room toward the corners
-            let t = arm(a * .pi / 180, from: 6, length: 29 + 7.5 * corner, radius: 3.5, curl: (i % 2 == 0 ? 1 : -1) * 0.24, seed: 400 + i * 3)
-            g.threads += t
-            // Lights sit where the glass forks or ends.
-            if i % 2 == 1 { nodes.append((t[0].points[17], i % 4 == 1 ? .violet : .cyan)) } else { nodes.append((t[1].points.last!, i % 4 == 0 ? .cyan : .violet)) }
-        }
-        g.lamps = [(.zero, RGB.cyan.mix(.indigo, 0.3), 8, 0.95), (CGPoint(x: 5, y: 5), .violet, 7, 0.7), (CGPoint(x: -5, y: -4), .cyan, 7, 0.5)] + nodes.map { ($0.at, $0.hue, 2.6, 0.9) }
-        return (g, nodes)
-    }()
-    /// Thinner tendrils and bubbles farther back give the tile its depth.
-    private static let behind: Glass = {
-        var g = Glass(edge: false, smooth: 0.28)
-        for i in 0..<8 { g.threads += arm((angles[i] + 23) * .pi / 180, from: 15.5, length: 20 + Double(i * 5 % 8), radius: 1.1, curl: i % 2 == 0 ? -0.3 : 0.3, seed: 700 + i, depth: 1) }
-        var dice = Dice(91)
-        for _ in 0..<13 {
-            let a = dice.roll(0, 6.28), d = dice.roll(17, 34), p = CGPoint(x: cos(a) * d, y: sin(a) * d), r = dice.roll(0.5, 1.6)
-            g.threads.append(Thread(points: [p, CGPoint(x: p.x + 0.01, y: p.y)], radii: [r, r]))
-        }
-        return g
-    }()
-    /// The nucleus is a bead with its own light.
-    private static func core(_ m: CGPoint, _ c: CGContext) {
-        let r = 62.0, bead = CGRect(x: m.x - r, y: m.y - r, width: 2 * r, height: 2 * r)
+        // Soft aura glow behind the Liquid A core
+        let orbCenter = CGPoint(x: 512, y: 604)
         c.saveGState(); c.setBlendMode(.plusLighter)
         c.drawRadialGradient(
-            Paint.gradient([(RGB.cyan.cg(0.55), 0), (RGB.cyan.mix(.indigo, 0.5).cg(0.2), 0.45), (RGB.indigo.cg(0), 1)]), startCenter: m, startRadius: 24, endCenter: m, endRadius: 190, options: [])
+            Paint.gradient([(RGB(0.22, 0.74, 0.97).cg(0.58), 0), (RGB(0.55, 0.36, 0.96).cg(0.24), 0.5), (RGB(0.55, 0.36, 0.96).cg(0), 1)]),
+            startCenter: orbCenter, startRadius: 0, endCenter: orbCenter, endRadius: 290, options: [])
         c.restoreGState()
-        func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: m.x + x * r, y: m.y + y * r) }
-        c.saveGState(); c.addEllipse(in: bead); c.clip()
+
+        // Continuous curved glass arch forming "A"
+        let arch = CGMutablePath()
+        arch.move(to: CGPoint(x: 318, y: 746))
+        arch.addCurve(to: CGPoint(x: 512, y: 266), control1: CGPoint(x: 378, y: 514), control2: CGPoint(x: 438, y: 304))
+        arch.addCurve(to: CGPoint(x: 706, y: 746), control1: CGPoint(x: 586, y: 304), control2: CGPoint(x: 646, y: 514))
+
+        c.saveGState()
+        c.addPath(arch)
+        c.setLineWidth(68); c.setLineCap(.round); c.setLineJoin(.round)
+        c.replacePathWithStrokedPath(); c.clip()
         c.drawLinearGradient(
-            Paint.gradient([(RGB.cyan.mix(.white, 0.5).cg(), 0), (RGB.cyan.mix(.indigo, 0.25).cg(), 0.5), (RGB.violet.mix(.white, 0.15).cg(), 1)]), start: at(-0.7, -0.8), end: at(0.6, 0.9),
-            options: [])
-        c.drawRadialGradient(Paint.gradient([(RGB.night.cg(0), 0), (RGB.night.cg(0), 0.72), (RGB.indigo.cg(0.45), 1)]), startCenter: m, startRadius: 0, endCenter: m, endRadius: r, options: [])
-        for (x, y, s, a) in [(0.0, 0.0, 0.95, 0.95), (-0.34, -0.42, 0.42, 0.95), (0.42, 0.56, 0.3, 0.55)] {
-            c.drawRadialGradient(
-                Paint.gradient([(RGB.white.cg(a), 0), (RGB.white.cg(a * 0.3), 0.4), (RGB.white.cg(0), 1)]), startCenter: at(x, y), startRadius: 0, endCenter: at(x, y), endRadius: r * s, options: [])
-        }
+            Paint.gradient([(RGB.white.cg(0.94), 0), (RGB(0.49, 0.83, 0.99).cg(0.76), 0.5), (RGB(0.65, 0.55, 0.98).cg(0.82), 1)]),
+            start: CGPoint(x: 300, y: 240), end: CGPoint(x: 724, y: 770), options: all)
         c.restoreGState()
-        c.addEllipse(in: bead.insetBy(dx: 1.5, dy: 1.5)); c.setLineWidth(3); c.setStrokeColor(RGB.white.cg(0.55)); c.strokePath()
+
+        // Inner specular glass highlight along the arch
+        let sheen = CGMutablePath()
+        sheen.move(to: CGPoint(x: 332, y: 724))
+        sheen.addCurve(to: CGPoint(x: 512, y: 284), control1: CGPoint(x: 388, y: 514), control2: CGPoint(x: 444, y: 320))
+        sheen.addCurve(to: CGPoint(x: 692, y: 724), control1: CGPoint(x: 580, y: 320), control2: CGPoint(x: 636, y: 514))
+        c.saveGState()
+        c.addPath(sheen)
+        c.setLineWidth(11); c.setLineCap(.round); c.setStrokeColor(RGB.white.cg(0.42))
+        c.strokePath()
+        c.restoreGState()
+
+        // Floating luminous core orb (the A's crossbar)
+        let r = 78.0, orb = CGRect(x: orbCenter.x - r, y: orbCenter.y - r, width: 2 * r, height: 2 * r)
+        c.saveGState(); c.addEllipse(in: orb); c.clip()
+        c.drawLinearGradient(
+            Paint.gradient([(RGB(0.88, 0.95, 1.0).cg(), 0), (RGB(0.22, 0.74, 0.97).cg(), 0.38), (RGB(0.55, 0.36, 0.96).cg(), 1)]),
+            start: CGPoint(x: orbCenter.x - r * 0.6, y: orbCenter.y - r * 0.7), end: CGPoint(x: orbCenter.x + r * 0.6, y: orbCenter.y + r * 0.7), options: all)
+        let hl = CGPoint(x: orbCenter.x - r * 0.32, y: orbCenter.y - r * 0.34)
+        c.drawRadialGradient(
+            Paint.gradient([(RGB.white.cg(0.85), 0), (RGB.white.cg(0.22), 0.5), (RGB.white.cg(0), 1)]),
+            startCenter: hl, startRadius: 0, endCenter: hl, endRadius: r * 0.44, options: [])
+        c.restoreGState()
+
+        // Crisp subtle glass border rim around the squircle
+        c.saveGState(); c.addPath(edge(4)); c.setLineWidth(7); c.replacePathWithStrokedPath(); c.clip()
+        c.drawLinearGradient(
+            Paint.gradient([(RGB.white.cg(0.42), 0), (RGB.white.cg(0.08), 0.45), (RGB.white.cg(0.22), 1)]),
+            start: CGPoint(x: 260, y: 100), end: CGPoint(x: 760, y: 924), options: all)
+        c.restoreGState()
+
+        c.restoreGState()
     }
 }
