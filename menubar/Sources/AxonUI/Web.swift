@@ -22,7 +22,7 @@ enum Scene: Hashable, Sendable {
     var form: Form {
         switch self {
         case .resting: Form(rest: 1, cell: CGSize(width: 56, height: 14))
-        case .spread: Form(sides: 1, spread: 1, cell: CGSize(width: 72, height: 20))
+        case .spread: Form(sides: 1, spread: 1, cell: CGSize(width: 96, height: 24))
         case .holding(let r): Form(cell: CGSize(width: 66, height: 18), panes: r.map { .init(rect: $0, grown: 1) })
         }
     }
@@ -115,11 +115,31 @@ struct Form: Equatable, Sendable {
                         var t = $0; for i in t.radii.indices where i > t.radii.count / 3 { t.radii[i] = min(t.radii[i], 1.6) }; return t
                     }, p.grown)
         }
-        // Sleek symmetric liquid filaments when listening/dictating (.spread)
-        let arms = [(-26.0, 174.0, 110.0, 2.4), (26.0, 6.0, 110.0, 2.4), (-16.0, 158.0, 68.0, 1.8), (16.0, 22.0, 68.0, 1.8)]
-        for (i, a) in arms.enumerated() {
-            let k = i < 2 ? sides : spread
-            if k > 0 { add(Grow.reach(11 + i, from: CGPoint(x: a.0, y: 7), angle: a.1, length: a.2, radius: a.3, depth: 1), k) }
+        // Sleek symmetric liquid collar tendrils when listening/dictating (.spread) — no spider branches.
+        if sides > 0 || spread > 0 {
+            let k = max(sides, spread)
+            for (side, s) in [-1.0, 1].enumerated() {
+                add(
+                    Grow.bridge(
+                        11 + side,
+                        CGPoint(x: s * 34, y: 15),
+                        CGPoint(x: s * 54, y: 16),
+                        CGPoint(x: s * 74, y: 8),
+                        CGPoint(x: s * 96, y: 0),
+                        radius: 1.5, twigs: 0, wiggle: 0),
+                    k)
+                if spread > 0 {
+                    add(
+                        Grow.bridge(
+                            13 + side,
+                            CGPoint(x: s * 22, y: 19),
+                            CGPoint(x: s * 42, y: 20),
+                            CGPoint(x: s * 58, y: 10),
+                            CGPoint(x: s * 72, y: 0),
+                            radius: 0.95, twigs: 0, wiggle: 0),
+                        spread)
+                }
+            }
         }
         for (i, p) in panes.enumerated() {
             let r = p.rect, h = Scene.radius(r)
