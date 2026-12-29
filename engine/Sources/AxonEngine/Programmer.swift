@@ -15,6 +15,8 @@ struct Programmer {
     let mode: Mode
     let log: (String) -> Void
     var rounds = 30
+    /// Consecutive executed rounds with errors or no visible window change before yielding back to the outer agent.
+    var maxStalls = 4
     var asked = Asked()
     var progress: @MainActor (String) -> Void = { _ in }
     var thought: @MainActor (String) -> Void = { _ in }
@@ -31,7 +33,7 @@ struct Programmer {
         Write 1–2 short sentences stating what you observed and what this program will do, then ONE complete program in a ```js block.
         - Every function is SYNCHRONOUS. NEVER use `async` or `await` (syntax error).
         - Variables do NOT persist across turns, though the window stays as you left it. Time-sensitive tasks must begin and finish in one program.
-        - Reply only `DONE` when the newest picture shows the goal is reached, or `STOP <what to open>` if the wrong app/page is open.
+        - Reply only `DONE` when the newest picture shows the goal is reached, or `STOP <reason>` if the wrong app/page is open or if the task is just a simple click/link/navigation better handled directly by the main agent without a program.
 
         API REFERENCE (window pixels: x, y from top-left; no DOM, network, or file access):
         - `screen()` -> `{width, height, data, at(x, y)}` (`at` returns `[r, g, b]` 0..255; `data` is RGBA `Uint8Array`). ~0.1 s.
@@ -126,6 +128,7 @@ struct Programmer {
         let from = try await choose(goal, saved, window: windowTitle)
         var code = from?.code, talk: [Message] = [], started = false, last = "", done: [(code: String, acts: Int)] = [], refused = false, ran: [String: Int] = [:]
         var seen = first, texts = read, touched: [[CGPoint]] = [], wrong = "", ended = Date()
+        var roundBrain = brain, stalls = 0
         let tree = try await call("get_ui_tree", ["app_name": app.name, "whole": true]), whole = WindowPicture.lines(tree.text).count, kinds = Self.kinds(Self.controls(tree))
         let login = texts.contains { $0.hasPrefix("SecureTextField") }
         talk.append(Message(role: "user", content: "The goal: \(goal)\nThe app: \(app.name). The picture shows its window, \(first.width) x \(first.height) pixels.\nWhat ui().text says now\(whole > texts.count ? ", but only the part in view: the program itself gets all \(whole) lines from ui(), so there is more of the same kind than you see here" : ""):\n\(rawText)\(kinds.isEmpty ? "" : "\n\nWhat ui().elements has now:\n\(kinds)")"))
@@ -143,10 +146,11 @@ struct Programmer {
                 let joined = extraNotes.joined(separator: "\n")
                 log("User follow-up: \(joined)")
                 talk.append(Message(role: "user", content: "[User follow-up while you were working]: \(joined)"))
+                stalls = 0
             }
             if code == nil {
                 progress("Program \(round) · Writing code…")
-                let reply = try await brain.chat([Message(role: "system", content: Self.manual)] + recent(talk), tools: [], onThought: thought)
+                let reply = try await roundBrain.chat([Message(role: "system", content: Self.manual)] + recent(talk), tools: [], onThought: thought)
                 talk.append(Message(role: "assistant", content: reply.content))
                 code = Self.program(in: reply.content)
                 if code == nil, reply.content.trimmed.isEmpty { talk.append(Message(role: "user", content: "You ran out of room before the program. Think less, and write a short program that does or measures one part.")); continue }
@@ -258,6 +262,17 @@ struct Programmer {
             if r.error == nil, gap == nil {
                 try await keep(done, talk, goal, from, endless: reached)
                 return Outcome(text: given.map { "The program gives this result. Finish the task with it: \($0.prefix(8000))" } ?? "\(Self.reached)\(r.value.isEmpty ? "" : " It returned: \(r.value.prefix(8000))")", done: true)
+            }
+            if r.error != nil || (same && given == nil) {
+                stalls += 1
+                roundBrain = brain.withThinking(true)
+                if stalls >= maxStalls {
+                    savePartial(done, goal: goal, from: from)
+                    log("Stopped after \(stalls) rounds with no progress")
+                    return Outcome(text: "Stopped after \(stalls) program rounds with no progress in \(app.name). Inspect the window or use direct tools (click, screenshot, open_app) before trying another program.", done: false)
+                }
+            } else {
+                stalls = 0
             }
             if let old = from, old.code == program {
                 talk.append(Message(role: "assistant", content: "```js\n\(program)\n```")) // so that the model can repair it

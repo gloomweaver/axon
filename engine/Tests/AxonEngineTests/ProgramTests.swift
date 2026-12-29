@@ -226,6 +226,12 @@ struct ProgramTests {
         // The talk begins anew: the instructions, the task and the last report.
         #expect(brain.seen[3].count == 4 && brain.seen[3][3].content.contains("same program again"))
     }
+    @Test func aStalledProgramYieldsBackToTheAgent() async throws {
+        var (p, _, brain) = rig((1...6).map { "```js\nlog(\($0))\n```" })
+        p.maxStalls = 3
+        let end = try await p.solve("paint it white")
+        #expect(!end.done && end.text.contains("3 program rounds with no progress") && brain.seen.count == 3)
+    }
     @Test func aProgramThatLeadsToASignInPageIsTheLast() async throws {
         let (p, canvas, brain) = rig(["```js\nclick(ui().elements[0])\n```"])
         canvas.later = "[1] SecureTextField \"Password\""
