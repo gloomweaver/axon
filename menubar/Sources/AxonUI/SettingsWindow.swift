@@ -239,6 +239,11 @@ struct GeneralSettings: View {
                 Text("Listen for “Axon”")
                 Text("When this is off, the microphone stays closed, also after a restart. Dictation needs it too.")
             }
+            Toggle(isOn: $model.alwaysListen) {
+                Text("Always listen")
+                Text("Act on anything you say without saying “Axon” first. Best in a quiet room.")
+            }
+            .disabled(!model.listens)
         }
         Section("Screen") {
             Toggle(isOn: $model.logoVisible) {

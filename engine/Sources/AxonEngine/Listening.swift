@@ -40,7 +40,7 @@ public actor Listener {
     private let ears: Ears, phrase: WakePhrase, transcribe: @Sendable (PCM) async throws -> String
     private let threshold: Float = 0.5, silence = 9, followUpChunks = 80, preRoll = 20, longest = 190
     private var ring: [PCM] = [], speech: [PCM] = [], state = State.asleep, named = false, quiet = 0, waited = 0
-    private var dictating = false
+    private var dictating = false, alwaysListen = false
     /// The open question, and how long it has been quiet since it opened. An answer has to start after a pause.
     private var question: String?, pause = 0
     /// Whether Axon itself could be heard during the phrase being collected, and during the last one that ended.
@@ -62,14 +62,14 @@ public actor Listener {
     private let liveEvery = 4
 
     public init(
-        ears: Ears, phrase: WakePhrase = .axon, onLive: (@Sendable (String) -> Void)? = nil,
+        ears: Ears, phrase: WakePhrase = .axon, alwaysListen: Bool = false, onLive: (@Sendable (String) -> Void)? = nil,
         onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onTalk: @escaping @Sendable () -> Void = {},
         onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
         keepsSound: @escaping @Sendable () -> Bool = { false },
         look: @escaping @Sendable () async -> Pointed? = { nil },
         transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.phrase = phrase; self.onLive = onLive; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.keepsSound = keepsSound; self.look = look; self.transcribe = transcribe
+        self.ears = ears; self.phrase = phrase; self.alwaysListen = alwaysListen; self.onLive = onLive; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.keepsSound = keepsSound; self.look = look; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -77,7 +77,14 @@ public actor Listener {
     }
 
     /// Keeps the microphone open for a while without the wake word.
-    public func followUp() { state = .waiting; named = false; waited = 0; speech = []; ring = []; quiet = 0; mixed = false; endLive(); report() }
+    public func followUp() {
+        if alwaysListen, !dictating { sleep(); return }
+        state = .waiting; named = false; waited = 0; speech = []; ring = []; quiet = 0; mixed = false; endLive(); report()
+    }
+    public func setAlwaysListen(_ on: Bool) {
+        alwaysListen = on
+        if !on, state == .hearing, !named, !dictating { sleep() }
+    }
     public func toggleDictation() { dictating.toggle(); if dictating { followUp() } else { sleep() } }
     public func sleep() { state = .asleep; probe = nil; speech = []; ring = []; seen = nil; dictating = false; endLive(); ears.reset(); report() }
     private func glance() { seen = Task.detached(priority: .userInitiated) { [look] in await look() } }
@@ -103,14 +110,24 @@ public actor Listener {
         switch state {
         case .asleep:
             let woke = try ears.wake(chunk) >= threshold, over = talksOver(chunk, voice, own)
-            guard woke || over else { return try await secondChance(chunk, voice) }
-            glance()
-            if woke { onWake() } else { onTalk() }
-            probe = woke ? nil : 0; goesOn = false
-            state = .hearing; named = true; quiet = 0; mixed = sinceOwn < preRoll
-            speech = woke ? ring : ring.suffix(8) // the name itself, for the second check
-            report()
-            return nil
+            if woke || over {
+                glance()
+                if woke { onWake() } else { onTalk() }
+                probe = woke ? nil : 0; goesOn = false
+                state = .hearing; named = true; quiet = 0; mixed = sinceOwn < preRoll
+                speech = woke ? ring : ring.suffix(8) // the name itself, for the second check
+                report()
+                return nil
+            }
+            if alwaysListen {
+                guard !own, voice else { return nil }
+                glance()
+                state = .hearing; named = false; quiet = 0; mixed = sinceOwn < preRoll
+                speech = Array(ring.suffix(5))
+                report()
+                return nil
+            }
+            return try await secondChance(chunk, voice)
         case .waiting:
             if voice {
                 state = .hearing; quiet = 0; speech = Array(ring.suffix(5))
@@ -233,7 +250,10 @@ public actor Listener {
             followUp()
             return text.isEmpty ? nil : .dictation(text)
         }
-        if said.isEmpty { followUp(); return nil }
+        if said.isEmpty {
+            if alwaysListen { sleep() } else { followUp() }
+            return nil
+        }
         // Over Axon's own voice, the engine first checks who said it.
         if !overheard, let r = said.range(of: Self.dictate, options: .regularExpression) {
             dictating = true
@@ -344,7 +364,7 @@ extension Engine {
         func makeListener(_ v: Wake) throws -> Listener {
             whisper?.phrase = v.phrase
             let l = Listener(
-                ears: try ModelEars(v.head), phrase: v.phrase, onLive: recognizer?.live == true ? show : nil,
+                ears: try ModelEars(v.head), phrase: v.phrase, alwaysListen: alwaysListen, onLive: recognizer?.live == true ? show : nil,
                 onState: { [weak self] s in
                     Task { @MainActor in
                         self?.hearing = s; if s == .dictating { self?.hush() }
@@ -366,6 +386,7 @@ extension Engine {
             onMute = { off in
                 pause(off); if off { Task { await l.sleep() } }
             }
+            onAlwaysListen = { on in Task { await l.setAlwaysListen(on) } }
             onDictate = { Task { await l.toggleDictation() } }
             return l
         }

@@ -25,6 +25,8 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var request = ""
     /// Axon is saying something.
     public var speaking = false
+    /// Acts on any spoken command without needing the wake word.
+    public var alwaysListen = false
     public init(
         status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool, step: String = "", gist: String = ""
     ) {
@@ -55,6 +57,8 @@ public final class Engine: AgentHost {
     public typealias Connect = @MainActor (Mode, SandboxControl) async throws -> ToolClient
     public private(set) var mode: Mode
     public var muted = false { didSet { if muted { sounds.pause() }; if muted != oldValue { onMute(muted) } } }
+    /// Acts on any spoken phrase without waiting for the wake word.
+    public var alwaysListen = false { didSet { if alwaysListen != oldValue { onAlwaysListen(alwaysListen) } } }
     /// While Axon itself plays a recording of a request, which it would obey otherwise.
     public var deaf = false
     /// Asks in the terminal. Without it, a question waits for answer().
@@ -66,7 +70,7 @@ public final class Engine: AgentHost {
     /// The person asked for the text field by voice.
     public var onType: () -> Void = {}
     /// Set by the voice pipeline.
-    var onPanic: () -> Void = {}, onDictate: () -> Void = {}, onMute: (Bool) -> Void = { _ in }, hearing: Status?
+    var onPanic: () -> Void = {}, onDictate: () -> Void = {}, onMute: (Bool) -> Void = { _ in }, onAlwaysListen: (Bool) -> Void = { _ in }, hearing: Status?
     var phase = Status.thinking
 
     public let settings: Settings, voice: Voice
@@ -212,6 +216,7 @@ public final class Engine: AgentHost {
         s.failed = s.done && failed
         if !now.step.isEmpty, now.step != Self.listening { s.request = trail.first?.text ?? "" }
         s.speaking = voice.active
+        s.alwaysListen = alwaysListen
         return s
     }
     /// Words that belong together stay on one line.

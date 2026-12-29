@@ -52,6 +52,30 @@ func chunks(_ p: PCM) -> [PCM] { stride(from: 0, to: p.count - Embedder.chunk, b
     try await work.value
 }
 
+/// Always listen acts on speech without needing the wake word, while still ignoring Axon's own voice.
+@Test func alwaysListenActsWithoutWakeWord() async throws {
+    final class FakeEars: Ears {
+        var speaking = false
+        func wake(_: PCM) throws -> Float { 0 }
+        func voice(_: PCM) throws -> Float { speaking ? 1 : 0 }
+        func reset() {}
+    }
+    let ears = FakeEars(), chunk = PCM(repeating: 0, count: Embedder.chunk)
+    let listener = Listener(ears: ears, alwaysListen: true, transcribe: { _ in "open Notes" })
+    // Axon's own speech must not trigger a command.
+    ears.speaking = true
+    for _ in 0..<4 { #expect(try await listener.push(chunk, own: true) == nil) }
+    ears.speaking = false
+    for _ in 0..<10 { #expect(try await listener.push(chunk, own: false) == nil) }
+    // Normal user speech without "Axon" triggers a command once silence follows.
+    ears.speaking = true
+    for _ in 0..<4 { #expect(try await listener.push(chunk, own: false) == nil) }
+    ears.speaking = false
+    var heard: Heard?
+    for _ in 0..<12 { if let h = try await listener.push(chunk, own: false) { heard = h; break } }
+    #expect(heard == .command("open Notes", []))
+}
+
 private final class Counter: @unchecked Sendable { var n = 0, times: [Double] = [], heard: [String] = [] }
 
 /// The real models on synthetic voices. Serialized, because whisper is timed.

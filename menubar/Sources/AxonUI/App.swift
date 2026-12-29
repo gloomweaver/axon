@@ -24,6 +24,13 @@ public final class Model: ObservableObject {
             listenMic()
         }
     }
+    /// Acts on any spoken phrase without saying the wake word first.
+    @Published var alwaysListen = UserDefaults.standard.bool(forKey: "AlwaysListen") {
+        didSet {
+            UserDefaults.standard.set(alwaysListen, forKey: "AlwaysListen")
+            engine.alwaysListen = alwaysListen
+        }
+    }
     private var ears: Task<Void, Never>?
     @Published var trail: [Activity] = []
     /// The text field is open.
@@ -66,6 +73,7 @@ public final class Model: ObservableObject {
         traces.onPlay = { [engine] in engine.deaf = $0 }
         let now = engine.snapshot
         state = now; mood = now.status; previous = now.status
+        engine.alwaysListen = alwaysListen
         follow()
     }
 
@@ -241,7 +249,7 @@ public struct MenuView: View {
     private var moodLabel: String {
         if model.state.muted { return "Muted" }
         switch model.mood {
-        case .idle: return "Ready"
+        case .idle: return model.alwaysListen && model.listens ? "Always listening" : "Ready"
         case .listening: return "Listening"
         case .dictating: return "Dictating"
         case .thinking: return "Thinking"
@@ -346,6 +354,21 @@ public struct MenuView: View {
                     .buttonStyle(.plain)
                     .disabled(!model.listens)
                     .help("Dictate (⌥⌘D)")
+
+                    Button {
+                        model.alwaysListen.toggle()
+                        if model.alwaysListen { model.engine.muted = false }
+                    } label: {
+                        Image(systemName: model.alwaysListen ? "ear.fill" : "ear")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(model.alwaysListen ? Color(red: 0.22, green: 0.74, blue: 0.97) : .primary)
+                            .frame(width: 32, height: 32)
+                            .background((model.alwaysListen ? Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.16) : Color.primary.opacity(0.08)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder((model.alwaysListen ? Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.45) : Color.primary.opacity(0.12)), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.listens)
+                    .help(model.alwaysListen ? "Always listen is on (no wake word)" : "Turn on Always listen (no wake word)")
 
                     Button {
                         model.engine.muted.toggle()
