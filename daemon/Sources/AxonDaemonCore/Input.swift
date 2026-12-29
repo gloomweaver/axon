@@ -84,7 +84,7 @@ public enum Input {
         usleep(8_000)
     }
 
-    public static func hotkey(_ keys: String) throws {
+    public static func hotkey(_ keys: String, holdMs: Int = 0, cancel: Cancellation = Cancellation()) throws {
         let chord = try parse(keys)
         try requirePost()
         try Guard.keyboard(chord)
@@ -92,8 +92,18 @@ public enum Input {
         // System shortcuts such as cmd+tab need real modifier key presses.
         for m in chord.modifiers { flags.insert(m.flag); try post(m.keyCode, down: true, flags: flags) }
         try post(chord.key, down: true, flags: flags)
-        try post(chord.key, down: false, flags: flags)
-        for m in chord.modifiers.reversed() { flags.remove(m.flag); try post(m.keyCode, down: false, flags: flags) }
+        defer {
+            // Always release keys even if cancelled during a hold.
+            try? post(chord.key, down: false, flags: flags)
+            for m in chord.modifiers.reversed() { flags.remove(m.flag); try? post(m.keyCode, down: false, flags: flags) }
+        }
+        if holdMs > 0 {
+            let end = Date().addingTimeInterval(min(5.0, Double(holdMs) / 1000.0))
+            while Date() < end {
+                if cancel.isCancelled { break }
+                usleep(20_000)
+            }
+        }
     }
 
     /// With together false every character is its own key press, which apps without a text field need.

@@ -133,6 +133,7 @@ final class ProgramRun: @unchecked Sendable {
               ask("wait", { ms: 0 }); return r;
             },
             press(keys) { ask("press", { keys: String(keys) }); },
+            hold(keys, ms) { ask("hold", { keys: String(keys), ms: Math.max(20, Math.min(5000, Math.round(Number(ms) || 300))) }); },
             type(text) { ask("type", { text: String(text) }); },
             sleep(ms) { ask("sleep", { ms: Number(ms) }); },
             show(x, y, width, height) { ask("show", { rect: at(x, y, width, height) }); },
@@ -269,7 +270,7 @@ final class ProgramRun: @unchecked Sendable {
     /// Data(base64Encoded:) takes 60 times as long with a string from JSONSerialization.
     private static func data(_ base64: String) -> Data? { base64.data(using: .ascii).flatMap { Data(base64Encoded: $0) } }
 
-    static let actions: Set<String> = ["mouse", "tap", "fill", "press", "type"]
+    static let actions: Set<String> = ["mouse", "tap", "fill", "press", "hold", "type"]
     private final class Broke: @unchecked Sendable { var why: String?, acted = Date() }
     /// data is a packed picture, as bytes or in base64.
     private func send(_ o: JSON) throws {

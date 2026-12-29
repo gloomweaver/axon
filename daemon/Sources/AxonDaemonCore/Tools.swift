@@ -54,8 +54,8 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
             ], required: ["text"]),
         tool(
             "hotkey",
-            "Press a keyboard shortcut in the frontmost app, such as cmd+k, cmd+tab, return or escape. The screen shows only the visible part of a page or list: pagedown and pageup scroll it.",
-            ["keys": ["type": "string"]], required: ["keys"]),
+            "Press a keyboard shortcut in the frontmost app, such as cmd+k, cmd+tab, return or escape. Optional ms holds the key down (20–5000 ms) for continuous movement or actions.",
+            ["keys": ["type": "string"], "ms": ["type": "integer", "description": "Optional hold duration in milliseconds (20–5000)."]], required: ["keys"]),
         tool(
             "screenshot", "Capture the active window as a PNG. Use it only when get_ui_tree has nothing useful or visuals matter.",
             [
@@ -174,8 +174,9 @@ public final class AxonTools: ToolProvider, @unchecked Sendable {
             return .text(try locked { try ax.typeFocused(text) })
         case "hotkey":
             let keys = try Self.string(args, "keys")
-            try locked { try Input.hotkey(keys) }
-            return .text("Pressed \(keys).")
+            let ms = max(0, min(5000, (args["ms"] as? NSNumber)?.intValue ?? 0))
+            try locked { try Input.hotkey(keys, holdMs: ms, cancel: cancel) }
+            return .text(ms > 0 ? "Held \(keys) for \(ms) ms." : "Pressed \(keys).")
         case "screenshot":
             let s = try locked { try Screen.capture(windowOnly: args["window_only"] as? Bool ?? true, appName: args["app_name"] as? String) }
             return ToolResult(content: [

@@ -45,7 +45,7 @@ struct Programmer {
           - `elements` has ONLY interactive controls (`role, label, value, disabled, row, x, y, width, height`), including items scrolled out of view. Static `Text` nodes are in `texts` ONLY (no coordinates).
           - `click(element)` and `fill(element, text)` work even when scrolled out of view.
           - `click(x, y)` / `click(box)` clicks the center in window pixels (must be in view).
-        - `drag(x1, y1, x2, y2, ms)`, `scroll(x, y, dy)` (+dy = down), `press("return" | "cmd+a")`, `type("text")`, `sleep(ms)`, `log(...args)`.
+        - `drag(x1, y1, x2, y2, ms)`, `scroll(x, y, dy)` (+dy = down), `press("return" | "cmd+a")`, `hold("w" | "left" | "space", ms)` (holds a key down 20–5000 ms for continuous game movement/actions), `type("text")`, `sleep(ms)`, `log(...args)`.
         - `find("description")` or `find("description", x, y, width, height)` -> `{x, y, width, height}` or `null`. Slow (~1–3 s, uses vision). NEVER call `find()` inside a fast loop; use it once to locate an area/start item, or for a small fixed set of static items.
         - `ask(question, {answers, about, area})` -> vision/text judgment (~1 s, max 200 per task). Write fixed questions/answers; if `null`, leave the item alone and log it.
         - `waitFor(fn, ms)` -> polls `fn()` until truthy or `null` (max 300000 ms). `show(x, y, w, h)` enlarges a region for your next turn.
@@ -475,11 +475,11 @@ struct Programmer {
             try await allow(action(tool, a, e))
             _ = try ok(try await call(tool, a))
             return [:]
-        case "press", "type":
+        case "press", "hold", "type":
             // Keys go to whatever is in front, which may have changed.
             let front = try ok(try await call("frontmost_app", [:])).text
             guard front == app.name else { throw AxonError("\(front) is in front now, not \(app.name).") }
-            let tool = name == "press" ? "hotkey" : "type"
+            let tool = name == "type" ? "type" : "hotkey"
             if tool == "type" { Trace.typed("\(args["text"] ?? "")") }
             // Spotlight and other shortcuts of the system reach beyond the window.
             if strict, tool == "hotkey", "\(args["keys"] ?? "")".has(#"(?i)cmd|command|meta|super|ctrl|control|⌘|⌃"#) { throw AxonError("Programs may not press shortcuts with cmd or ctrl \(mode.isVM ? "after they used ask()" : "on this Mac").") }
