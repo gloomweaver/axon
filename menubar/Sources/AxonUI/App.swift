@@ -753,6 +753,9 @@ public final class Panels {
         rects += plan.map(\.rect)
         if asked != nil { rects.append(askRect) }
 
+        stage.mood = mood
+        stage.busy = model.engine.busy
+        stage.stop = { [weak self] in Task { await self?.model.engine.panic() } }
         let next: Scene = !rects.isEmpty ? .holding(rects) : mood == .listening || mood == .dictating ? .spread : .resting
         if next == .resting, !model.engine.busy { display = nil }
 
@@ -797,7 +800,7 @@ public final class Panels {
         }
         guard shown, !hides else { return cell.orderOut(nil) }
 
-        let body = next != .resting ? CGRect(x: -38, y: 0, width: 76, height: 24) : CGRect(x: -31, y: 0, width: 62, height: 18)
+        let body = next != .resting ? CGRect(x: -58, y: 0, width: 116, height: 26) : CGRect(x: -58, y: 0, width: 116, height: 26)
         cell.setFrame(edge.place(body), display: false)
         // While Axon works it may have to click there itself.
         if model.typing || model.engine.busy { cell.orderOut(nil) } else { cell.orderFrontRegardless() }
@@ -816,11 +819,11 @@ public final class Panels {
             for i in stage.pods.keys where i >= f.panes.count { stage.pods[i] = nil }
             if hides { web.orderOut(nil) }
         }
-        // Only a long answer needs the mouse. Its window then shrinks to the panes, so nothing next to them blocks a click.
-        let long = settled && stage.pods.contains { $0.value.long }
-        let room = long ? f.panes.map(\.rect).reduce(CGRect.null) { $0.union($1) }.integral : Self.all
-        pods.ignoresMouseEvents = !long
-        if !long { model.reading = false }
+        // A long answer or active task (with the Stop button) needs mouse clicks on the island, shrinking the window to the card rect so clicks outside pass through.
+        let interactive = settled && (stage.pods.contains { $0.value.long } || model.engine.busy)
+        let room = interactive ? f.panes.map(\.rect).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -20, dy: -20).integral : Self.all
+        pods.ignoresMouseEvents = !interactive
+        if !interactive { model.reading = false }
         if podsRoom != room { podsRoom = room; stage.origin = room.origin; pods.setFrame(edge.place(room), display: true) }
     }
     private func question(_ q: Snapshot.Question?, _ top: Double, place: Int) {

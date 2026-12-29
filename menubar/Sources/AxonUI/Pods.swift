@@ -12,21 +12,23 @@ struct Pod: Equatable, Identifiable {
     var detail = ""
     /// True when `detail` sits above `text` (like a user request above the final answer); false when it sits below (like gist under step).
     var detailAbove = false
+    /// Listening waveform bar inside the island.
+    var listening = false
     /// Too long for one line: it can be scrolled, selected and closed.
     var long = false
     var id: Int { kind == .step || kind == .request ? 0 : 1 }
 
-    static let line = 42.0, widest = 440.0, tallest = 220.0
+    static let line = 44.0, widest = 440.0, tallest = 220.0
     /// The room above and below the text.
     static let pad = 16.0
     /// Height added when a unified card carries a quiet second line + hairline divider.
-    static let detailHeight = 29.0
+    static let detailHeight = 32.0
     /// One size for everything. What happens right now is a little stronger, and what it is about a little softer.
-    static func font(_ k: Kind) -> NSFont { .systemFont(ofSize: 13.5, weight: k == .step ? .medium : .regular) }
-    static let detailFont = NSFont.systemFont(ofSize: 12, weight: .regular)
+    static func font(_ k: Kind) -> NSFont { .systemFont(ofSize: 13, weight: k == .step ? .medium : .regular) }
+    static let detailFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
     var quiet: Bool { kind == .gist || kind == .request }
     /// The room for an icon, the text and the close button.
-    static let side = 18.0, icon = 22.0, close = 28.0
+    static let side = 16.0, icon = 22.0, close = 28.0
     static func height(_ text: String, _ k: Kind, _ width: Double) -> Double {
         (text as NSString).boundingRect(with: CGSize(width: width, height: 9000), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font(k)]).height.rounded(.up)
     }
@@ -41,28 +43,34 @@ struct Pod: Equatable, Identifiable {
 
     /// The unified island card for a moment. `top` is where it starts.
     static func plan(_ s: Snapshot, mood: Mood, top: Double) -> [Pod] {
-        if s.question != nil || s.step == Engine.listening { return [] }
+        if s.question != nil { return [] }
+        if s.step == Engine.listening || mood == .listening || mood == .dictating {
+            let label = mood == .dictating ? "Dictating…" : "Listening…"
+            return [Pod(kind: .step, text: label, rect: CGRect(x: -135, y: top, width: 270, height: line), listening: true)]
+        }
         if s.step.isEmpty {
             // Trouble outside a task, such as a missing microphone.
             return mood == .error && !s.last.isEmpty ? [card(.failure, s.last, top: top)] : []
         }
         if !s.done {
-            return [card(.step, s.step, detail: s.gist, detailAbove: false, fixedWidth: !s.gist.isEmpty ? 360 : nil, top: top)]
+            let topQuote = !s.request.isEmpty ? s.request : s.gist
+            let above = !s.request.isEmpty
+            return [card(.step, s.step, detail: topQuote, detailAbove: above, fixedWidth: !topQuote.isEmpty ? 360 : nil, top: top)]
         }
         return [card(s.failed ? .failure : .answer, s.step, detail: s.request, detailAbove: true, top: top)]
     }
     private static func card(_ kind: Kind, _ text: String, detail: String = "", detailAbove: Bool = false, fixedWidth: Double? = nil, top: Double) -> Pod {
         let wide = (text as NSString).size(withAttributes: [.font: font(kind)]).width
         let detailWide = detail.isEmpty ? 0 : (detail as NSString).size(withAttributes: [.font: detailFont]).width
-        let room = 2 * side + (kind == .failure ? icon : 0)
+        let room = 2 * side + (kind == .failure ? icon : 24) + (kind == .step ? 54 : 0)
         let extraH = detail.isEmpty ? 0 : detailHeight
         if kind == .answer || kind == .failure, wide > widest - room || text.contains(where: \.isNewline) {
             let extra = side + close + 6 + (kind == .failure ? icon : 0), inner = balanced(text, kind, widest - extra), w = max(inner + extra + 2, min(widest, detailWide + 2 * side))
             let h = min(tallest, height(text, kind, inner) + 2 * pad + extraH)
             return Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: top, width: w, height: h), detail: detail, detailAbove: detailAbove, long: true)
         }
-        let needed = max(wide + room, detailWide + 2 * side)
-        let w = fixedWidth ?? min(widest, max(160, (needed / 30).rounded(.up) * 30))
+        let needed = max(wide + room, detailWide + 2 * side + 44)
+        let w = fixedWidth ?? min(widest, max(220, (needed / 30).rounded(.up) * 30))
         return Pod(kind: kind, text: text, rect: CGRect(x: -w / 2, y: top, width: w, height: line + extraH), detail: detail, detailAbove: detailAbove)
     }
 }
@@ -72,10 +80,35 @@ extension View {
     @ViewBuilder func glass(in shape: some Shape) -> some View {
         if #available(macOS 26, *) { glassEffect(.regular, in: shape) } else { background(.regularMaterial, in: shape) }
     }
-    /// A pane that the web holds. It has exactly the shape whose rim the web draws.
-    func pane(_ r: CGRect, dark: Bool) -> some View {
-        frame(width: r.width, height: r.height).background { Shade(size: r.size, dark: dark) }.environment(\.ink, Ink(dark: dark))
-            .glass(in: .rect(cornerRadius: Scene.radius(r), style: .circular))
+    /// A dark smoked liquid-glass island card matching the prototype.
+    func pane(_ r: CGRect, dark _: Bool, mood: Mood = .idle) -> some View {
+        let radius = Scene.radius(r)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let hue = Icons.hue(mood == .idle ? .thinking : mood)
+        let active = mood != .idle && mood != .stopped
+        let glowColor = Color(red: hue.r, green: hue.g, blue: hue.b)
+        return frame(width: r.width, height: r.height)
+            .background {
+                ZStack {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.086, green: 0.102, blue: 0.141).opacity(0.92), Color(red: 0.040, green: 0.047, blue: 0.072).opacity(0.96)],
+                            startPoint: .top, endPoint: .bottom))
+                    shape.fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.11), .clear],
+                            center: .top, startRadius: 0, endRadius: max(r.width * 0.55, 110)))
+                }
+            }
+            .overlay(shape.strokeBorder(Color.white.opacity(0.15), lineWidth: 1))
+            .overlay(
+                shape.inset(by: 0.5)
+                    .strokeBorder(
+                        LinearGradient(colors: [Color.white.opacity(0.24), Color.white.opacity(0.03)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75))
+            .shadow(color: active ? glowColor.opacity(0.30) : .clear, radius: 18, x: 0, y: 2)
+            .shadow(color: Color.black.opacity(0.55), radius: 16, x: 0, y: 8)
+            .environment(\.ink, Ink(dark: true))
     }
 }
 
@@ -113,7 +146,9 @@ final class Stage: ObservableObject {
     /// Places that another window fills.
     @Published var taken: Set<Int> = []
     @Published var origin = CGPoint(x: -Scene.size.width / 2, y: 0)
-    var close: () -> Void = {}, hover: (Bool) -> Void = { _ in }
+    @Published var mood: Mood = .idle
+    @Published var busy = false
+    var close: () -> Void = {}, hover: (Bool) -> Void = { _ in }, stop: () -> Void = {}
 }
 
 /// One pane at its place in this frame. What is in it appears once there is room.
@@ -129,8 +164,8 @@ struct StagePane<Content: View>: View {
                 let p = stage.panes[place]
                 ZStack { content }
                     .opacity(p.shows)
-                    .pane(p.rect, dark: scheme == .dark).clipShape(.rect(cornerRadius: Scene.radius(p.rect), style: .circular))
-                    // When everything goes, the whole window fades instead: that always works with real glass.
+                    .pane(p.rect, dark: scheme == .dark, mood: stage.mood)
+                    // When everything goes, the whole window fades instead: that always works cleanly.
                     .opacity(stage.panes.contains { $0.alpha >= 1 } ? p.alpha : 1)
                     .offset(x: p.rect.minX - origin.x, y: p.rect.minY - origin.y)
             }
@@ -145,11 +180,13 @@ struct PodsView: View {
             ForEach(stage.panes.indices.filter { !stage.taken.contains($0) }, id: \.self) { i in
                 StagePane(stage: stage, place: i, origin: stage.origin) {
                     if let pod = stage.pods[i] {
-                        PodText(pod: pod, close: stage.close).frame(width: pod.rect.width, height: pod.rect.height)
-                            .id(pod.text).transition(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : AnyTransition(.blurReplace))
+                        PodText(pod: pod, mood: stage.mood, busy: stage.busy, close: stage.close, stop: stage.stop)
+                            .frame(width: pod.rect.width, height: pod.rect.height)
+                            .id(pod.text)
+                            .transition(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : AnyTransition(.blurReplace))
                     }
                 }
-                .animation(.easeOut(duration: 0.22), value: stage.pods[i])
+                .animation(.easeOut(duration: 0.20), value: stage.pods[i])
             }
         }
         .onHover { stage.hover($0) }
@@ -157,10 +194,14 @@ struct PodsView: View {
     }
 }
 struct PodText: View {
-    let pod: Pod, close: () -> Void
+    let pod: Pod
+    var mood: Mood = .idle
+    var busy = false
+    let close: () -> Void
+    var stop: () -> Void = {}
     @Environment(\.ink) private var ink
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if !pod.detail.isEmpty, pod.detailAbove {
                 detailLine
                 divider
@@ -171,39 +212,67 @@ struct PodText: View {
                 detailLine
             }
         }
-        .padding(.leading, Pod.side).padding(.trailing, pod.long ? 8 : Pod.side)
-        .padding(.vertical, pod.detail.isEmpty ? 0 : 9)
+        .padding(.leading, Pod.side).padding(.trailing, pod.long ? 10 : Pod.side)
+        .padding(.vertical, pod.detail.isEmpty ? 0 : 10)
     }
     private var detailLine: some View {
         Text(pod.detail)
             .font(Font(Pod.detailFont))
-            .foregroundStyle(ink.quiet.opacity(0.78))
+            .foregroundStyle(Color.white.opacity(0.55))
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
     private var divider: some View {
-        Rectangle().fill(ink.color.opacity(0.12)).frame(height: 0.75)
+        Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.75)
     }
     private var mainRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            if pod.kind == .failure {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12.5)).foregroundStyle(
-                    ink.dark ? Color(red: 1, green: 0.62, blue: 0.55) : Color(red: 0.72, green: 0.1, blue: 0.08)
-                )
-                .frame(width: Pod.icon, alignment: .leading).accessibilityLabel("Error")
+        HStack(alignment: .center, spacing: 8) {
+            if pod.listening {
+                HStack(spacing: 2.5) {
+                    ForEach([0.45, 0.9, 0.65, 1.0], id: \.self) { h in
+                        RoundedRectangle(cornerRadius: 1.5).fill(Color(red: 0.22, green: 0.74, blue: 0.97)).frame(width: 2.5, height: 14 * h)
+                    }
+                }
+                .frame(width: 18, height: 14)
+            } else if pod.kind == .failure {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(red: 0.97, green: 0.44, blue: 0.44))
+                    .accessibilityLabel("Error")
+            } else if pod.kind == .step {
+                MoodOrb(mood: mood, size: 8)
             }
+
             if pod.long {
                 let text = words.lineLimit(nil).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 if pod.rect.height < Pod.tallest { text } else { ScrollView { text.padding(.vertical, 6) } }
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20).contentShape(.rect) }
-                    .buttonStyle(.plain).foregroundStyle(ink.quiet).frame(width: Pod.close, alignment: .trailing).accessibilityLabel("Close")
+                    .buttonStyle(.plain).foregroundStyle(Color.white.opacity(0.5)).frame(width: Pod.close, alignment: .trailing).accessibilityLabel("Close")
             } else {
-                words.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: pod.detail.isEmpty ? .center : .leading)
+                words.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                if pod.listening {
+                    Text("Esc")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.4))
+                } else if busy, pod.kind == .step {
+                    Button(action: stop) {
+                        Text("Stop")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.82))
+                            .padding(.horizontal, 9).padding(.vertical, 3.5)
+                            .background(Color.white.opacity(0.11), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
     }
-    private var words: Text { Text(pod.text).font(Font(Pod.font(pod.kind))).foregroundStyle(pod.quiet ? ink.quiet : ink.color) }
+    private var words: Text {
+        Text(pod.text)
+            .font(Font(Pod.font(pod.kind)))
+            .foregroundStyle(pod.kind == .failure ? Color(red: 1.0, green: 0.86, blue: 0.86) : Color.white.opacity(pod.quiet ? 0.85 : 0.96))
+    }
 }
 
 /// Every step of the current or latest task, with the full reasoning. Opens from the menu.

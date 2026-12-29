@@ -7,11 +7,11 @@ enum Scene: Hashable, Sendable {
     /// Only the cell with short, pulled-in tendrils; tendrils spread to both sides; or panes held by tendrils.
     case resting, spread
     case holding([CGRect])
-    /// Where the first pane starts, leaving a clean liquid-tethered neck below the notch cell.
-    static let top = 30.0
+    /// Where the first pane starts, leaving a clean liquid-tethered neck below the notch.
+    static let top = 29.0
 
     static let size = CGSize(width: 880, height: 460)
-    static func radius(_ r: CGRect) -> CGFloat { min(r.height / 2, 18) }
+    static func radius(_ r: CGRect) -> CGFloat { min(r.height / 2, 16) }
     func nucleus(_ mood: Mood) -> (at: CGPoint, radius: Double, reach: Double, hue: RGB)? {
         if mood == .stopped || self == .resting && mood == .idle { return nil }
         let hue = Icons.hue(mood == .idle ? .thinking : mood)
@@ -220,17 +220,15 @@ struct Form: Equatable, Sendable {
     }
 }
 
-/// Shows the glass and the lights in it. While the shape changes, each frame is drawn anew for about half a second. After
-/// that only the lights move, and the window server does that by itself. At rest nothing moves at all.
+/// Shows the crisp vector liquid-tethered neck, outer shoulder filaments, resting notch pill, and mood lights.
 @MainActor
 final class WebView: NSView {
-    private let glass = CALayer()
-    private var lights = CALayer(), nucleus = CALayer()
-    private var form = Form(), motion = Motion(), goal: Scene?, mood = Mood.idle, threads: [Thread] = []
-    /// Whether the lights run. While a pane only changes its size, they stay inside the tendrils that lead to it.
+    private let neck = CALayer()
+    private var lights = CALayer()
+    private var form = Form(), motion = Motion(), goal: Scene?, mood = Mood.idle
     private var lit = false
-    private var link: CADisplayLink?, drawing = false, scale: CGFloat = 2, look = GlassLook(), still = false
-    /// Tells the panes where they are in this frame, so that real glass and drawn glass move as one.
+    private var link: CADisplayLink?, scale: CGFloat = 2, look = GlassLook(), still = false
+    /// Tells the panes where they are in this frame, so that card and tether move as one.
     var moved: (Form, _ settled: Bool) -> Void = { _, _ in }
     var settled: Bool { link == nil }
     override var isFlipped: Bool { true }
@@ -239,67 +237,172 @@ final class WebView: NSView {
         wantsLayer = true
         layer!.masksToBounds = true
         let holder = CALayer()
-        holder.position = CGPoint(x: Scene.size.width / 2, y: 0) // the origin is the middle of the edge
-        holder.addSublayer(glass); layer!.addSublayer(holder)
-        for l in [lights, nucleus] { l.position = holder.position; layer!.addSublayer(l) }
+        holder.position = CGPoint(x: Scene.size.width / 2, y: 0) // the origin is the middle of the top edge
+        holder.addSublayer(neck); layer!.addSublayer(holder)
+        lights.position = holder.position; layer!.addSublayer(lights)
     }
     required init?(coder _: NSCoder) { nil }
     override func hitTest(_: NSPoint) -> NSView? { nil }
 
     func show(_ s: Scene, _ m: Mood, scale: CGFloat, look: GlassLook, still: Bool, flow: Bool = false) {
-        let redraw = scale != self.scale || look != self.look || goal == nil
+        let redraw = scale != self.scale || look != self.look || goal == nil || m != mood
         self.scale = scale; self.look = look; self.still = still
         if s != goal || redraw {
-            // Small changes, such as a wider pane, keep the lights running until the new shape is there.
             let kept = if case .holding(let a)? = goal, case .holding(let b) = s { a.count == b.count } else { false }
-            goal = s
+            goal = s; mood = m
             if still || !flow || !motion.flow(s, at: CACurrentMediaTime()) { motion.go(s, from: form, at: CACurrentMediaTime(), still: still) }
             if !kept { lit = false; swap(&lights, for: CALayer(), fade: still ? 0 : 0.1) }
-            if m != mood || nucleusRests != (s == .resting) { mood = m; lit = false; light(core: true, run: false) }
             if link == nil {
                 link = displayLink(target: self, selector: #selector(tick))
                 link!.add(to: .main, forMode: .common)
             }
             tick()
-        } else if m != mood {
-            mood = m; light(core: true, run: link == nil)
         }
     }
     @objc private func tick() {
-        guard !drawing, let goal else { return } // a slow frame is left out, not queued
-        let now = CACurrentMediaTime(), f = motion.form(now), done = motion.settled(now), scale = scale, look = look
-        drawing = true
-        Task { [weak self] in
-            let p = await Task.detached(priority: .userInteractive) { await f.frame(scale, look: look, last: done) }.value
-            guard let self else { return }
-            drawing = false
-            if let p {
-                form = f; threads = p.threads
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                glass.contents = p.contents; glass.contentsRect = p.part; glass.contentsScale = scale; glass.frame = p.frame
-                moved(f, done && goal == self.goal)
-                if lit { lights.sublayers = [shine(goal)] }
-                CATransaction.commit()
-            }
-            // Somebody who types without a pause gets the lights too, as soon as the field is open.
-            if !lit, motion.opened(now), goal == self.goal { light(core: false, run: true) }
-            if done, goal == self.goal, form == goal.form { link?.invalidate(); link = nil }
+        guard let goal else { return }
+        let now = CACurrentMediaTime(), f = motion.form(now), done = motion.settled(now)
+        form = f
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if let drawn = Self.renderTether(f, mood: mood, scale: scale) {
+            neck.contents = drawn.image; neck.contentsScale = scale; neck.frame = drawn.frame
+        } else {
+            neck.contents = nil
+        }
+        moved(f, done && goal == self.goal)
+        if lit { lights.sublayers = [shine(goal, form: f)] }
+        CATransaction.commit()
+        if !lit, motion.opened(now), goal == self.goal {
+            lit = true
+            swap(&lights, for: shine(goal, form: f), fade: still ? 0 : 0.28)
+        }
+        if done, goal == self.goal, form == goal.form { link?.invalidate(); link = nil }
+    }
+
+    private func shine(_ s: Scene, form f: Form) -> CALayer {
+        let l = CALayer()
+        guard s != .resting, mood != .stopped, mood != .error, let first = f.panes.first, first.alpha > 0.5 else { return l }
+        let hue = Icons.hue(mood == .idle ? .thinking : mood)
+        let cx = first.rect.midX, topY = first.rect.minY + 2
+        for (idx, sign) in [-1.0, 1.0].enumerated() {
+            let pts = Self.curvePoints(
+                CGPoint(x: cx + sign * 62, y: 0),
+                CGPoint(x: cx + sign * 42, y: 0),
+                CGPoint(x: cx + sign * 34, y: topY * 0.78),
+                CGPoint(x: cx + sign * 52, y: topY),
+                steps: 20)
+            let t = Thread(points: pts, radii: Array(repeating: 1.4, count: pts.count))
+            let p = Particle(thread: t, hue: hue, period: 2.1 + Double(idx) * 0.45, shift: Double(idx) * 0.45, size: 1.15, inward: mood == .listening || mood == .dictating)
+            l.addSublayer(Self.particle(p, still: still))
+        }
+        return l
+    }
+
+    private static func curvePoints(_ a: CGPoint, _ c1: CGPoint, _ c2: CGPoint, _ b: CGPoint, steps: Int) -> [CGPoint] {
+        (0...steps).map { i in
+            let t = Double(i) / Double(steps), m = 1 - t
+            return CGPoint(
+                x: m * m * m * a.x + 3 * m * m * t * c1.x + 3 * m * t * t * c2.x + t * t * t * b.x,
+                y: m * m * m * a.y + 3 * m * m * t * c1.y + 3 * m * t * t * c2.y + t * t * t * b.y)
         }
     }
 
-    private var nucleusRests: Bool?
-    private func light(core: Bool, run: Bool) {
-        guard let goal else { return }
-        if core { nucleusRests = goal == .resting; swap(&nucleus, for: Self.core(goal, mood, still: still) ?? CALayer(), fade: still ? 0 : 0.3) }
-        guard run else { return }
-        lit = true
-        swap(&lights, for: shine(goal), fade: still ? 0 : 0.35)
+    /// Renders either the sleek resting notch pill or the dark liquid-glass concave hourglass neck + delicate shoulder filaments.
+    private static func renderTether(_ f: Form, mood: Mood, scale: CGFloat) -> (image: CGImage, frame: CGRect)? {
+        let hue = Icons.hue(mood == .idle ? .thinking : mood)
+        let active = mood != .idle && mood != .stopped
+        let first = f.panes.first
+
+        // Resting state: sleek notch-docked dark glass pill with glowing mood dot + "Axon"
+        if first == nil || (first?.alpha ?? 0) < 0.05 {
+            let w: CGFloat = 116, h: CGFloat = 26, pad: CGFloat = 14
+            let box = CGRect(x: -w / 2 - pad, y: 0, width: w + 2 * pad, height: h + pad)
+            let pw = Int(box.width * scale), ph = Int(box.height * scale)
+            guard pw > 0, ph > 0, let c = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            c.translateBy(x: 0, y: CGFloat(ph)); c.scaleBy(x: scale, y: -scale)
+            c.translateBy(x: -box.minX, y: -box.minY)
+
+            let pill = CGRect(x: -w / 2, y: -12, width: w, height: h + 12)
+            let path = CGPath(roundedRect: pill, cornerWidth: 13, cornerHeight: 13, transform: nil)
+            c.saveGState()
+            c.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: CGColor(gray: 0, alpha: 0.45))
+            c.addPath(path); c.setFillColor(RGB(0.055, 0.068, 0.105).cg(0.94)); c.fillPath()
+            c.restoreGState()
+
+            c.saveGState(); c.addPath(path); c.clip()
+            c.drawLinearGradient(
+                Paint.gradient([(RGB(0.095, 0.115, 0.165).cg(0.94), 0), (RGB(0.043, 0.052, 0.082).cg(0.96), 1)]),
+                start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: h), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            c.restoreGState()
+
+            c.addPath(path); c.setLineWidth(1); c.setStrokeColor(RGB.white.cg(0.15)); c.strokePath()
+
+            // Subtle mood dot + "Axon"
+            let dotC = CGPoint(x: -18, y: h / 2), dotHue = mood == .idle ? RGB(0.58, 0.64, 0.72) : hue
+            if active {
+                c.drawRadialGradient(Paint.gradient([(dotHue.cg(0.55), 0), (dotHue.cg(0), 1)]), startCenter: dotC, startRadius: 0, endCenter: dotC, endRadius: 9, options: [])
+            }
+            c.setFillColor(dotHue.cg(0.95)); c.fillEllipse(in: CGRect(x: dotC.x - 3, y: dotC.y - 3, width: 6, height: 6))
+
+            let label = CTLineCreateWithAttributedString(NSAttributedString(string: "Axon", attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.72)]))
+            c.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            c.textPosition = CGPoint(x: -7, y: h / 2 + 3.8)
+            CTLineDraw(label, c)
+            return c.makeImage().map { ($0, box) }
+        }
+
+        // Active state: dark concave hourglass neck + two delicate outer curved filaments directly above the card
+        guard let p0 = first else { return nil }
+        let topY = max(4, p0.rect.minY + 3), cx = p0.rect.midX, alpha = min(1, p0.alpha * max(0.15, p0.grown))
+        let outerSpan = min(max(p0.rect.width * 0.38, 96), 124)
+        let box = CGRect(x: cx - outerSpan - 16, y: 0, width: (outerSpan + 16) * 2, height: topY + 10)
+        let pw = Int(box.width * scale), ph = Int(box.height * scale)
+        guard pw > 0, ph > 0, let c = CGContext(data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0, space: Paint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.translateBy(x: 0, y: CGFloat(ph)); c.scaleBy(x: scale, y: -scale)
+        c.translateBy(x: -box.minX, y: -box.minY)
+        c.setAlpha(alpha)
+
+        let neckHalfTop: CGFloat = 62, neckHalfMid: CGFloat = 34, neckHalfBot: CGFloat = 52
+        let neckPath = CGMutablePath()
+        neckPath.move(to: CGPoint(x: cx - neckHalfTop, y: 0))
+        neckPath.addCurve(to: CGPoint(x: cx - neckHalfBot, y: topY), control1: CGPoint(x: cx - 42, y: 0), control2: CGPoint(x: cx - neckHalfMid, y: topY * 0.78))
+        neckPath.addLine(to: CGPoint(x: cx + neckHalfBot, y: topY))
+        neckPath.addCurve(to: CGPoint(x: cx + neckHalfTop, y: 0), control1: CGPoint(x: cx + neckHalfMid, y: topY * 0.78), control2: CGPoint(x: cx + 42, y: 0))
+        neckPath.closeSubpath()
+
+        c.saveGState(); c.addPath(neckPath); c.clip()
+        c.drawLinearGradient(
+            Paint.gradient([(RGB(0.043, 0.055, 0.086).cg(0.96), 0), (RGB(0.067, 0.082, 0.125).cg(0.90), 1)]),
+            start: CGPoint(x: cx, y: 0), end: CGPoint(x: cx, y: topY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        c.restoreGState()
+
+        // Specular & mood-tinted edge highlights along the concave neck
+        for s in [-1.0, 1.0] {
+            let rim = CGMutablePath()
+            rim.move(to: CGPoint(x: cx + s * neckHalfTop, y: 0))
+            rim.addCurve(to: CGPoint(x: cx + s * neckHalfBot, y: topY), control1: CGPoint(x: cx + s * 42, y: 0), control2: CGPoint(x: cx + s * neckHalfMid, y: topY * 0.78))
+            c.saveGState()
+            c.addPath(rim); c.setLineWidth(1.3); c.setLineCap(.round); c.replacePathWithStrokedPath(); c.clip()
+            c.drawLinearGradient(
+                Paint.gradient([(RGB.white.cg(0.28), 0), ((active ? hue : RGB.white).cg(active ? 0.65 : 0.24), 0.55), (RGB.white.cg(0.18), 1)]),
+                start: CGPoint(x: cx, y: 0), end: CGPoint(x: cx, y: topY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            c.restoreGState()
+
+            // Delicate outer side filament matching prototype Variant 1
+            let fil = CGMutablePath()
+            fil.move(to: CGPoint(x: cx + s * outerSpan, y: 0))
+            fil.addCurve(
+                to: CGPoint(x: cx + s * (outerSpan - 40), y: topY - 2),
+                control1: CGPoint(x: cx + s * (outerSpan - 18), y: 2),
+                control2: CGPoint(x: cx + s * (outerSpan - 24), y: topY * 0.65))
+            c.saveGState()
+            c.addPath(fil); c.setLineWidth(1.15); c.setLineCap(.round); c.setStrokeColor(RGB.white.cg(0.22)); c.strokePath()
+            c.restoreGState()
+        }
+
+        return c.makeImage().map { ($0, box) }
     }
-    private func shine(_ s: Scene) -> CALayer {
-        let l = CALayer()
-        if s != .resting { for x in s.lights(mood, threads) { l.addSublayer(Self.particle(x, still: still)) } }
-        return l
-    }
+
     private func swap(_ holder: inout CALayer, for new: CALayer, fade: Double) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let old = holder, next = CALayer()
