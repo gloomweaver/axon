@@ -260,14 +260,8 @@ public struct MenuView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .top) {
-            // Subtle ambient top glow matching the Liquid-Tethered Island mood
-            RadialGradient(colors: [moodColor.opacity(0.18), .clear], center: .top, startRadius: 4, endRadius: 170)
-                .frame(height: 110)
-                .allowsHitTesting(false)
-
-            VStack(alignment: .leading, spacing: 10) {
-                // Header: Mood orb, title, status pill & active model chip
+        VStack(alignment: .leading, spacing: 10) {
+            // Header: Mood orb, title, status pill & active model chip
                 HStack(spacing: 9) {
                     MoodOrb(mood: model.mood, size: 9)
                     Text("Axon").font(.system(size: 14, weight: .semibold))
@@ -524,8 +518,7 @@ public struct MenuView: View {
                 }
             }
             .padding(14)
-        }
-        .frame(width: 312)
+            .frame(width: 312)
     }
 }
 

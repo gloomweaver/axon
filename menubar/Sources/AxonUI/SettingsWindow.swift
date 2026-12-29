@@ -146,7 +146,6 @@ public final class SettingsWindow {
         let w = NSWindow(contentViewController: host)
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         w.title = place.page.rawValue
-        w.titlebarAppearsTransparent = true
         w.toolbarStyle = .unified
         w.isReleasedWhenClosed = false
         w.setContentSize(NSSize(width: 780, height: 560))
@@ -199,34 +198,24 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(218)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            ZStack(alignment: .top) {
-                // Soft ambient top glow matching the selected page accent
-                RadialGradient(
-                    colors: [place.page.accent.opacity(0.14), .clear],
-                    center: .top, startRadius: 8, endRadius: 260)
-                    .frame(height: 180)
-                    .allowsHitTesting(false)
-
-                VStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        PageBadge(symbol: place.page.symbol, accent: place.page.accent, size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(place.page.rawValue).font(.system(size: 17, weight: .semibold))
-                            Text(place.page.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    PageBadge(symbol: place.page.symbol, accent: place.page.accent, size: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(place.page.rawValue).font(.system(size: 17, weight: .semibold))
+                        Text(place.page.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 14)
-                    .padding(.bottom, 10)
-
-                    TendrilRule(accent: place.page.accent)
-                        .padding(.horizontal, 18)
-
-                    SwiftUI.Form { place.page.view(model) }
-                        .formStyle(.grouped)
-                        .scrollContentBackground(.hidden)
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 22)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                TendrilRule(accent: place.page.accent)
+                    .padding(.horizontal, 18)
+
+                SwiftUI.Form { place.page.view(model) }
+                    .formStyle(.grouped)
             }
             .navigationTitle(place.page.rawValue)
         }
