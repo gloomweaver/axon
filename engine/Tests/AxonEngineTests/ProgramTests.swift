@@ -280,18 +280,19 @@ struct ProgramTests {
         let q = Programmer(brain: b, judge: b, store: none, app: AppRef(name: "Paint", bundleID: ""), call: { try await c.call($0, $1) }, allow: { _ in }, mode: .vmMacOS, log: { log.append($0) })
         #expect(try await q.solve("paint it").done && log.contains("Did not keep the program: Axon has no key yet."))
     }
-    /// Decides like the model would, and records which tools it was offered.
+    /// Decides like the model would, and records which tools and system prompts it was offered.
     private final class Steps: Brain {
-        var offered: [[String]] = [], steps: [Step] = [.call("run_program", ["goal": "white"]), .say("done")]
+        var offered: [[String]] = [], systems: [String] = [], steps: [Step] = [.call("run_program", ["goal": "white"]), .say("done")]
         func chat(_ m: [Message], tools: [Tool]) async throws -> Message {
             if tools.isEmpty { return Message(role: "assistant", content: m[0].content.contains("\"play") ? "YES" : "NO") }
             offered.append(tools.map(\.name))
+            systems.append(m.first?.content ?? "")
             guard case .call(let n, let a) = steps.removeFirst() else { return Message(role: "assistant", content: "done") }
             return Message(role: "assistant", content: "", calls: [ToolCall(n, a)])
         }
         func look(_: String, _: String) async throws -> String { "" }
     }
-    @Test func aTaskForAProgramOffersNoClicksUntilTheProgramRan() async throws {
+    @Test func aTaskForAProgramKeepsDirectToolsAndNudgesRunProgram() async throws {
         let canvas = Canvas(), steps = Steps(), coder = Coder(["```js\nclick({x: 1, y: 1})\n```"], canvas)
         let e = Engine(mode: .hostCurrent, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: steps, coder: coder, programs: store) { _, _ in canvas }
         var asked: [String] = []
@@ -300,11 +301,13 @@ struct ProgramTests {
         }
         #expect(try await e.run("play the game") == "done")
         #expect(asked.count == 1 && asked[0].hasPrefix("Let a program that Axon writes click, drag and type in Paint"))
-        #expect(!steps.offered[0].contains("type") && steps.offered[1].contains("type"))
+        // Direct tools stay available even when routed for a program, while the system prompt recommends run_program.
+        #expect(steps.offered[0].contains("type") && steps.offered[1].contains("type"))
+        #expect(steps.systems[0].contains("run_program") && !steps.systems[1].contains("run_program"))
         #expect(steps.offered.allSatisfy { $0.contains("run_program") && !$0.contains("mouse") && !$0.contains("pixels") })
         steps.steps = [.say("done")]
         try await e.run("write a letter")
-        #expect(steps.offered[2].contains("type"))
+        #expect(steps.offered[2].contains("type") && !steps.systems[2].contains("run_program"))
         canvas.front = "Terminal"; steps.steps = [.call("run_program", ["goal": "x"]), .say("done")]
         try await e.run("play in the terminal")
         #expect(coder.seen.count == 1)
@@ -314,7 +317,8 @@ struct ProgramTests {
         steps.steps = (1...6).map { .call("type", ["id": $0, "text": "by hand"]) } + [.call("run_program", ["goal": "the rest"]), .say("done")]
         let e = Engine(mode: .vmMacOS, sandbox: FakeSandbox(), linux: FakeSandbox(), brain: steps, coder: coder, programs: store) { _, _ in canvas }
         #expect(try await e.run("write a letter") == "done")
-        #expect(steps.offered[5].contains("type") && !steps.offered[6].contains("type") && steps.offered[7].contains("type"))
+        #expect(!steps.systems[5].contains("run_program") && steps.systems[6].contains("run_program") && !steps.systems[7].contains("run_program"))
+        #expect(steps.offered.allSatisfy { $0.contains("type") })
         #expect(coder.seen.count == 1)
     }
     @Test func onThisMacAProgramAsksBeforeRiskyButtonsAndStaysInItsWindow() async throws {

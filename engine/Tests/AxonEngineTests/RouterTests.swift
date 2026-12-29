@@ -49,6 +49,10 @@ private final class DummyTools: ToolClient {
         guard let simple = await router.route("Go to my subscriptions", app: "Brave Browser", window: "YouTube - Brave") else { return }
         #expect(!simple.needsProgram && !simple.think, "simple navigation should be fast: \(simple)")
 
+        if let pick = await router.route("Ok, let's go with the first one", app: "Brave Browser", window: "YouTube - Brave") {
+            #expect(!pick.needsProgram, "choosing a link/item should not require a program: \(pick)")
+        }
+
         if let vagueGame = await router.route("Please solve this for me", app: "Brave Browser", window: "Human Benchmark - Chimp Test - Brave") {
             #expect(vagueGame.needsProgram, "vague solve on Chimp Test window should need a program: \(vagueGame)")
         }

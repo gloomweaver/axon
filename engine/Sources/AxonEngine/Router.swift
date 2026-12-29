@@ -71,7 +71,7 @@ public struct AppleRouter: TaskRouter {
             properties: [
                 .init(
                     name: "needs_program",
-                    description: "True if the request OR the current Window is a game, benchmark, aim/reaction/memory/typing test, drawing/dragging, repeating an action on many list/table items, or waiting for an event. False for simple navigation (open, close, go to, switch), searching, reading, or a few clicks.",
+                    description: "True ONLY if the request or Window is explicitly a game, puzzle, benchmark (aim/reaction/chimp/memory/typing test), canvas drawing/dragging, repeating an action on 10+ items, or watching for a timed visual event. False by default for everything else: clicking a link/video/button, choosing an option ('the first one', 'that one'), navigation, searching, reading, or normal multi-step UI tasks.",
                     schema: bool),
                 .init(
                     name: "think",
@@ -88,11 +88,11 @@ public struct AppleRouter: TaskRouter {
 
     private static let instructions = """
         Route a macOS agent request using the Request, App, and Window title.
-        - If the Request is vague ("solve this", "complete this", "do this"), look at the Window title to see what is on screen!
-        - needs_program=true for any interactive game or benchmark test (Aim Trainer, Chimp Test, Reaction Time, Typing Test, Memory Test), drawing/dragging, batch actions on many items, or waiting for an event.
-        - needs_program=false for navigation ("go to subscriptions", "open X", "close tab"), searching, reading, or comparing.
-        - think=true for solving, analyzing, debugging, comparing, writing, or multi-step tasks; think=false only for trivial direct commands.
-        - code_think=true for puzzle/memory/stateful games; code_think=false for fast simple loops.
+        - Default needs_program=false. Set needs_program=true ONLY for interactive games, puzzles, or benchmark tests (Aim Trainer, Chimp Test, Reaction Time, Typing Test, Memory Test, Jigsaw, Doom), canvas drawing/dragging, batch actions on 10+ items, or waiting for a visual event.
+        - Short conversational choices ("ok, the first one", "open that", "click it", "yes", "next") and normal browsing/YouTube/docs/chat windows are ALWAYS needs_program=false.
+        - If the Request is vague ("solve this", "complete this"), check the Window title: set needs_program=true only if the Window is a game, puzzle, or benchmark test.
+        - think=true for solving, analyzing, debugging, comparing, writing, or multi-step tasks; think=false for trivial direct commands or choosing a link/item.
+        - code_think=true only when needs_program=true and the task needs careful logic (puzzles, memory/stateful games); otherwise code_think=false.
         """
 
     @available(macOS 27, *)
