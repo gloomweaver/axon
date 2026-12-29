@@ -202,23 +202,48 @@ public final class Sandbox: @unchecked Sendable {
         return ((try? await URLSession.shared.data(for: r))?.1 as? HTTPURLResponse)?.statusCode == 200
     }
 
+    private var syncedDaemon = false
+
     private func endpoint(fresh: Bool) async throws -> Endpoint {
         func read(_ u: URL) -> String? { (try? String(contentsOf: u, encoding: .utf8))?.trimmed }
         func at(_ base: String, _ token: String) throws -> Endpoint {
             guard let u = URL(string: base + "/mcp") else { throw AxonError("Bad address \(base)") }
             return Endpoint(url: u, token: token)
         }
+        func syncDaemonIfNeeded() async throws -> Bool {
+            guard !syncedDaemon else { return false }
+            let deployed: Bool
+            if try await !VMInit.hasThisDaemon(tart, vm.session) {
+                try await VMInit.deploy(tart, vm.session, port: vm.port)
+                deployed = true
+            } else {
+                deployed = false
+            }
+            syncedDaemon = true
+            return deployed
+        }
         if !fresh, let base = read(addressFile), let token = read(tokenFile) {
             // A resumed VM keeps its address and token, so asking the guest agent again only costs time.
             let end = Date(timeIntervalSinceNow: 15)
             while Date() < end {
-                if await answer("/health", base) { if await answer("/mcp", base, token: token) { return try at(base, token) }; break }
+                if await answer("/health", base) {
+                    if (try? await syncDaemonIfNeeded()) == true {
+                        // A new daemon was deployed; wait for it to answer again.
+                        let ready = Date(timeIntervalSinceNow: 30)
+                        while Date() < ready {
+                            if await answer("/health", base) { break }
+                            try await Task.sleep(for: .milliseconds(150))
+                        }
+                    }
+                    if await answer("/mcp", base, token: token) { return try at(base, token) }
+                    break
+                }
                 try await Task.sleep(for: .milliseconds(100))
             }
         }
         try await tart.waitForGuest(vm.session)
         // The image keeps the daemon it was built with. After an update of Axon the guest needs the new one.
-        if fresh, try await !VMInit.hasThisDaemon(tart, vm.session) { try await VMInit.deploy(tart, vm.session, port: vm.port) }
+        _ = try await syncDaemonIfNeeded()
         var token = fresh ? "" : read(tokenFile) ?? ""
         if token.isEmpty {
             // A new secret for every session. It travels over stdin, never on a command line.

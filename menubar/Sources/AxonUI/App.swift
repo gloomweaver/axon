@@ -615,7 +615,7 @@ public final class Panels {
     private var asked: String?, askPlace = -1, askRect = CGRect.zero, askRoom = CGRect.zero
     private var edge: Edge?, hides = false, podsRoom = Panels.all
     private var review: NSWindow?, reviewed: Skill?
-    private var peek: NSPanel?
+    private var peek: NSWindow?
     private var models: NSPanel?
     private var client: VNCClient?
     private var trail: NSPanel?
@@ -896,14 +896,14 @@ public final class Panels {
         w.orderFrontRegardless()
     }
 
-    /// A small window above all others that shows the headless sandbox, or only the window in front there.
+    /// A regular window that shows the headless sandbox, or only the window in front there.
     public func openPeek(oneWindow: Bool = false) {
         guard let url = model.state.peek, let c = VNCClient(url: url) else { return }
         client?.stop(); follow?.cancel()
-        let w = peek ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 350), styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
+        let w = peek ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 450), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Sandbox"
-        w.level = .floating
-        w.hidesOnDeactivate = false
+        w.level = .normal
+        w.collectionBehavior = .fullScreenPrimary
         w.isReleasedWhenClosed = false
         w.contentAspectRatio = NSSize(width: 1440, height: 900)
         let view = PeekView(client: c)
@@ -921,10 +921,11 @@ public final class Panels {
         }
         peek = w; client = c
         c.start()
+        NSApp.activate()
         w.makeKeyAndOrderFront(nil)
     }
     /// Follows the window in front in the sandbox and gives this window its size.
-    private func keepUp(_ w: NSPanel?, _ view: PeekView?, _ c: VNCClient) async {
+    private func keepUp(_ w: NSWindow?, _ view: PeekView?, _ c: VNCClient) async {
         while !Task.isCancelled, let w, let view {
             let part = await model.engine.sandboxWindow() ?? CGRect(x: 0, y: 0, width: 1, height: 1)
             if !Task.isCancelled, part != view.part, c.size.width > 0 {

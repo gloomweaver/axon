@@ -42,8 +42,8 @@ public final class LinuxWindows: XpraWindows {
             cascade = cascade >= 120 ? 0 : cascade + 24
         }
         w.setFrame(w.frameRect(forContentRect: content), display: false)
-        // A window that the agent opens must not take the keyboard from the person.
-        w.orderFrontRegardless()
+        // Open as a normal window without yanking it on top of other active Mac apps.
+        if popup { w.orderFrontRegardless() } else { w.orderFront(nil) }
         w.settled = true
         w.follow(info)
         return popup ? nil : w.linuxFrame
@@ -79,7 +79,7 @@ public final class LinuxWindows: XpraWindows {
             w.setFrame(w.frameRect(forContentRect: c), display: true)
         }
     }
-    public func raise(_ id: Int) { open[id]?.orderFrontRegardless() }
+    public func raise(_ id: Int) { open[id]?.orderFront(nil) }
     public func drag(_ id: Int, _ direction: Int) { open[id]?.surface.drag(direction) }
     public func close(_ id: Int) {
         guard let w = open.removeValue(forKey: id) else { return }
