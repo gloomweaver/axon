@@ -5,6 +5,7 @@ import SwiftUI
 private final class OpenRouterKeyBox: ObservableObject {
     @Published var key = ""
     @Published var hasKey = OpenRouter.hasAPIKey
+    @Published var editing = false
     @Published var status = ""
     @Published var models: [String] = OpenRouter.presets
 
@@ -16,6 +17,7 @@ private final class OpenRouterKeyBox: ObservableObject {
         do {
             try OpenRouter.saveAPIKey(key)
             key = ""
+            editing = false
             hasKey = OpenRouter.hasAPIKey
             status = hasKey ? "Saved in Keychain." : "Removed."
             if hasKey { Task { models = await OpenRouter.fetchZDRModels() } }
@@ -24,6 +26,8 @@ private final class OpenRouterKeyBox: ObservableObject {
     func remove() {
         do {
             try OpenRouter.saveAPIKey("")
+            key = ""
+            editing = false
             hasKey = false
             status = "Removed from Keychain."
         } catch { status = error.localizedDescription }
@@ -56,16 +60,43 @@ struct ModelSettings: View {
         }
 
         Section {
-            LabeledContent("API key") {
-                HStack(spacing: 8) {
-                    SecureField(openRouter.hasKey ? "Saved in Keychain" : "sk-or-v1-…", text: $openRouter.key)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 220)
-                    Button("Save") { openRouter.save() }
-                        .disabled(openRouter.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if openRouter.hasKey {
+            if openRouter.hasKey, !openRouter.editing {
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Label("Saved in Keychain", systemImage: "checkmark.circle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.green)
+                        Button("Change…") {
+                            openRouter.key = ""
+                            openRouter.status = ""
+                            openRouter.editing = true
+                        }
                         Button("Remove", role: .destructive) { openRouter.remove() }
                     }
+                } label: {
+                    Text("API key")
+                }
+            } else {
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        SecureField("", text: $openRouter.key, prompt: Text("sk-or-v1-…"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(minWidth: 200, maxWidth: 260)
+                            .onSubmit {
+                                if !openRouter.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { openRouter.save() }
+                            }
+                        Button("Save") { openRouter.save() }
+                            .disabled(openRouter.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if openRouter.editing {
+                            Button("Cancel") {
+                                openRouter.key = ""
+                                openRouter.editing = false
+                            }
+                        }
+                    }
+                } label: {
+                    Text("API key")
                 }
             }
             if !openRouter.status.isEmpty {
