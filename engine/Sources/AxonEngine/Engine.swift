@@ -27,6 +27,8 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var speaking = false
     /// Acts on any spoken command without needing the wake word.
     public var alwaysListen = false
+    /// Live preview of words currently being spoken.
+    public var live = ""
     public init(
         status: Status, mode: Mode, question: Question? = nil, last: String, heard: String = "", peek: String? = nil, muted: Bool, step: String = "", gist: String = ""
     ) {
@@ -59,6 +61,8 @@ public final class Engine: AgentHost {
     public var muted = false { didSet { if muted { sounds.pause() }; if muted != oldValue { onMute(muted) } } }
     /// Acts on any spoken phrase without waiting for the wake word.
     public var alwaysListen = false { didSet { if alwaysListen != oldValue { onAlwaysListen(alwaysListen) } } }
+    /// Plays a subtle chime when the wake word is heard.
+    public var wakeChime = true
     /// While Axon itself plays a recording of a request, which it would obey otherwise.
     public var deaf = false
     /// Asks in the terminal. Without it, a question waits for answer().
@@ -135,8 +139,10 @@ public final class Engine: AgentHost {
     private var awake: Set<Mode> = []
     /// What speech recognition understood last. Only kept in memory.
     var heard = ""
-    /// The newest words of the phrase being spoken to Axon right now, short enough for one line. Empty when nobody speaks, and always with whisper.
+    /// The newest words of the phrase being spoken to Axon right now, short enough for one line. Empty when nobody speaks.
     public internal(set) var live = ""
+    /// Live normalized microphone input level (0...1) for soundwave meters.
+    public internal(set) var audioLevel: Float = 0
     /// What the person was pointing at when they gave the running request, if it refers to that.
     private var pointed: Pointed?
     /// Coding agents that use Axon through `axon mcp`.
@@ -217,6 +223,7 @@ public final class Engine: AgentHost {
         if !now.step.isEmpty, now.step != Self.listening { s.request = trail.first?.text ?? "" }
         s.speaking = voice.active
         s.alwaysListen = alwaysListen
+        s.live = live
         return s
     }
     /// Words that belong together stay on one line.

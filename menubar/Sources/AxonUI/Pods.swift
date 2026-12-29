@@ -14,6 +14,8 @@ struct Pod: Equatable, Identifiable {
     var detailAbove = false
     /// Listening waveform bar inside the island.
     var listening = false
+    /// Live grayish speech preview while talking.
+    var preview = false
     /// Too long for one line: it can be scrolled, selected and closed.
     var long = false
     var id: Int { kind == .step || kind == .request ? 0 : 1 }
@@ -45,8 +47,10 @@ struct Pod: Equatable, Identifiable {
     static func plan(_ s: Snapshot, mood: Mood, top: Double) -> [Pod] {
         if s.question != nil { return [] }
         if s.step == Engine.listening || mood == .listening || mood == .dictating {
-            let label = mood == .dictating ? "Dictating…" : "Listening…"
-            return [Pod(kind: .step, text: label, rect: CGRect(x: -135, y: top, width: 270, height: line), listening: true)]
+            let live = s.live.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = live.isEmpty ? (mood == .dictating ? "Dictating…" : "Listening…") : live
+            let w = live.isEmpty ? 270.0 : min(widest, max(270.0, (label as NSString).size(withAttributes: [.font: font(.step)]).width + 92))
+            return [Pod(kind: .step, text: label, rect: CGRect(x: -w / 2, y: top, width: w, height: line), listening: true, preview: !live.isEmpty)]
         }
         if s.step.isEmpty {
             // Trouble outside a task, such as a missing microphone.
@@ -149,6 +153,7 @@ final class Stage: ObservableObject {
     @Published var mood: Mood = .idle
     @Published var busy = false
     @Published var started: Date?
+    @Published var level: Float = 0
     var close: () -> Void = {}, hover: (Bool) -> Void = { _ in }, stop: () -> Void = {}
 }
 
@@ -181,9 +186,9 @@ struct PodsView: View {
             ForEach(stage.panes.indices.filter { !stage.taken.contains($0) }, id: \.self) { i in
                 StagePane(stage: stage, place: i, origin: stage.origin) {
                     if let pod = stage.pods[i] {
-                        PodText(pod: pod, mood: stage.mood, busy: stage.busy, started: stage.started, close: stage.close, stop: stage.stop)
+                        PodText(pod: pod, mood: stage.mood, busy: stage.busy, started: stage.started, level: stage.level, close: stage.close, stop: stage.stop)
                             .frame(width: pod.rect.width, height: pod.rect.height)
-                            .id(pod.text)
+                            .id(pod.listening ? "listening" : pod.text)
                             .transition(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : AnyTransition(.blurReplace))
                     }
                 }
@@ -199,6 +204,7 @@ struct PodText: View {
     var mood: Mood = .idle
     var busy = false
     var started: Date?
+    var level: Float = 0
     let close: () -> Void
     var stop: () -> Void = {}
     @Environment(\.ink) private var ink
@@ -241,12 +247,16 @@ struct PodText: View {
     private var mainRow: some View {
         HStack(alignment: .center, spacing: 8) {
             if pod.listening {
+                let amp = max(0.25, Double(level))
                 HStack(spacing: 2.5) {
                     ForEach([0.45, 0.9, 0.65, 1.0], id: \.self) { h in
-                        RoundedRectangle(cornerRadius: 1.5).fill(Color(red: 0.22, green: 0.74, blue: 0.97)).frame(width: 2.5, height: 14 * h)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color(red: 0.22, green: 0.74, blue: 0.97))
+                            .frame(width: 2.5, height: max(3.5, 15 * h * amp))
                     }
                 }
-                .frame(width: 18, height: 14)
+                .frame(width: 18, height: 15)
+                .animation(.easeOut(duration: 0.12), value: level)
             } else if pod.kind == .failure {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 12.5))
@@ -281,9 +291,13 @@ struct PodText: View {
         }
     }
     private var words: Text {
-        Text(pod.text)
+        let color: Color =
+            pod.kind == .failure ? Color(red: 1.0, green: 0.86, blue: 0.86)
+            : pod.preview ? Color.white.opacity(0.58)
+            : Color.white.opacity(pod.quiet ? 0.85 : 0.96)
+        return Text(pod.text)
             .font(Font(Pod.font(pod.kind)))
-            .foregroundStyle(pod.kind == .failure ? Color(red: 1.0, green: 0.86, blue: 0.86) : Color.white.opacity(pod.quiet ? 0.85 : 0.96))
+            .foregroundStyle(color)
     }
 }
 

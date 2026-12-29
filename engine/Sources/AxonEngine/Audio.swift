@@ -170,7 +170,7 @@ public final class Microphone: @unchecked Sendable {
     private let opening = DispatchQueue(label: "axon.room.open")
     /// Counts starts, so that a late result of an earlier one is ignored.
     private var round = 0
-    private var allowed = false, paused = false
+    private var allowed = false, paused = false, echoCancellation = true
     /// Why the plain microphone does not work, if so.
     private var problem: AxonError?
     private let lock = NSLock()
@@ -197,8 +197,20 @@ public final class Microphone: @unchecked Sendable {
     private var sawSpeaker = false
     public init(
         access: @escaping (@escaping @Sendable (Bool) -> Void) -> Void = { AVCaptureDevice.requestAccess(for: .audio, completionHandler: $0) },
-        source: @escaping () -> RoomAudio.Source? = { RoomAudio.defaultInput.map { .device($0) } }, sounds: SoundWatch? = nil
-    ) { self.access = access; self.source = source; self.sounds = sounds }
+        source: @escaping () -> RoomAudio.Source? = { RoomAudio.defaultInput.map { .device($0) } }, sounds: SoundWatch? = nil, echoCancellation: Bool = true
+    ) { self.access = access; self.source = source; self.sounds = sounds; self.echoCancellation = echoCancellation }
+
+    /// Turns echo cancellation (system audio tap + AEC) on or off while the microphone is running.
+    public func setEchoCancellation(_ on: Bool) {
+        queue.async {
+            guard on != self.echoCancellation else { return }
+            self.echoCancellation = on
+            guard self.allowed, !self.paused, self.out != nil else { return }
+            self.pending = []
+            self.halt()
+            self.start()
+        }
+    }
 
     public func chunks() -> AsyncThrowingStream<PCM, Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(250)) { k in
@@ -225,7 +237,7 @@ public final class Microphone: @unchecked Sendable {
         watch()
         startPlain()
         round += 1
-        open(round, tries: 30)
+        if echoCancellation { open(round, tries: 30) }
     }
     private func open(_ mine: Int, tries: Int) {
         guard let source = source() else { out?.finish(throwing: problem ?? AxonError("There is no microphone.")); return }

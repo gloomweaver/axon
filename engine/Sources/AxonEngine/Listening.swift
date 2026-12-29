@@ -56,20 +56,20 @@ public actor Listener {
     private let look: @Sendable () async -> Pointed?
     private var seen: Task<Pointed?, Never>?
     private var reported: Status?
-    /// Gets the words of a phrase for Axon while it is spoken, and "" once it ends. Nil when the recognizer is too slow for that.
+    /// Gets the words of a phrase for Axon while it is spoken, and "" once it ends.
     private let onLive: (@Sendable (String) -> Void)?
     private var phrases = 0, reading = false, unread = 0
-    private let liveEvery = 4
+    private let liveEvery: Int
 
     public init(
-        ears: Ears, phrase: WakePhrase = .axon, alwaysListen: Bool = false, onLive: (@Sendable (String) -> Void)? = nil,
+        ears: Ears, phrase: WakePhrase = .axon, alwaysListen: Bool = false, liveEvery: Int = 4, onLive: (@Sendable (String) -> Void)? = nil,
         onState: @escaping @Sendable (Status?) -> Void = { _ in }, onWake: @escaping @Sendable () -> Void = {}, onTalk: @escaping @Sendable () -> Void = {},
         onText: @escaping @Sendable (String, Bool) -> Void = { _, _ in },
         keepsSound: @escaping @Sendable () -> Bool = { false },
         look: @escaping @Sendable () async -> Pointed? = { nil },
         transcribe: @escaping @Sendable (PCM) async throws -> String
     ) {
-        self.ears = ears; self.phrase = phrase; self.alwaysListen = alwaysListen; self.onLive = onLive; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.keepsSound = keepsSound; self.look = look; self.transcribe = transcribe
+        self.ears = ears; self.phrase = phrase; self.alwaysListen = alwaysListen; self.liveEvery = liveEvery; self.onLive = onLive; self.onState = onState; self.onWake = onWake; self.onTalk = onTalk; self.onText = onText; self.keepsSound = keepsSound; self.look = look; self.transcribe = transcribe
     }
     private func report() {
         let s: Status? = dictating ? .dictating : state == .asleep ? nil : .listening
@@ -158,7 +158,7 @@ public actor Listener {
         Task {
             let text = (try? await transcribe(pcm))?.trimmed ?? ""
             reading = false
-            let said = wasNamed ? phrase.after(text) ?? "" : text
+            let said = wasNamed ? (phrase.after(text) ?? "") : (phrase.after(text) ?? text)
             if n == phrases, !said.isEmpty { onLive(said) }
         }
     }
@@ -364,7 +364,7 @@ extension Engine {
         func makeListener(_ v: Wake) throws -> Listener {
             whisper?.phrase = v.phrase
             let l = Listener(
-                ears: try ModelEars(v.head), phrase: v.phrase, alwaysListen: alwaysListen, onLive: recognizer?.live == true ? show : nil,
+                ears: try ModelEars(v.head), phrase: v.phrase, alwaysListen: alwaysListen, liveEvery: recognizer?.live == true ? 4 : 8, onLive: recognizer != nil ? show : nil,
                 onState: { [weak self] s in
                     Task { @MainActor in
                         self?.hearing = s; if s == .dictating { self?.hush() }
@@ -373,7 +373,7 @@ extension Engine {
                 onWake: { [weak self] in
                     Task { @MainActor in
                         self?.voice.pause() // so that the rest of the command is clear
-                        if chime { NSSound(named: "Tink")?.play() }
+                        if chime, self?.wakeChime != false { NSSound(named: "Tink")?.play() }
                     }
                 },
                 onTalk: { [weak self] in Task { @MainActor in self?.voice.pause() } },
@@ -395,7 +395,7 @@ extension Engine {
             whisper?.phrase = phrase
             return try await recognize(pcm)
         }
-        defer { recognizer?.stop(); hearing = nil; hears = false; speech = nil; live = "" }
+        defer { recognizer?.stop(); hearing = nil; hears = false; speech = nil; live = ""; audioLevel = 0 }
         if muted { pause(true) }
         // Each piece gets its time here, because the loop below falls behind while speech is recognized.
         let (sounds, out) = AsyncThrowingStream<Sound, Error>.makeStream(bufferingPolicy: .bufferingNewest(1000))
@@ -410,7 +410,14 @@ extension Engine {
         for try await sound in sounds {
             if sound.playing { played = sound.at }
             defer { reached = sound.at }
-            if muted || deaf { if hearing != nil { await ears.sleep() }; voice.resume(); continue }
+            if muted || deaf {
+                audioLevel = 0
+                if hearing != nil { await ears.sleep() }; voice.resume(); continue
+            }
+            if !sound.pcm.isEmpty {
+                let rms = (sound.pcm.reduce(Float(0)) { $0 + Float($1) * Float($1) } / Float(sound.pcm.count)).squareRoot() / 32768
+                audioLevel = min(1, (rms * 6.5).squareRoot())
+            }
             if let tap {
                 if hearing != nil { await ears.sleep() }
                 await tap(sound.pcm)

@@ -5,6 +5,7 @@ import SwiftUI
 /// The pages of the settings window. A new page needs a case, a symbol and a view here.
 public enum SettingsPage: String, CaseIterable, Identifiable {
     case general = "General"
+    case sound = "Sound"
     case models = "Models"
     case components = "Components"
     case sandbox = "Sandbox"
@@ -16,6 +17,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape.fill"
+        case .sound: "waveform"
         case .models: "brain.head.profile"
         case .components: "shippingbox.fill"
         case .sandbox: "macwindow.on.rectangle"
@@ -27,6 +29,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: "Voice wake-up and top-edge Liquid Island overlay."
+        case .sound: "Live audio preview, soundwaves, echo cancellation, and voice input."
         case .models: "Local Ollama, Apple Intelligence, and Zero Data Retention OpenRouter."
         case .components: "Speech, vision, and sandbox runtimes installed on this Mac."
         case .sandbox: "Idle suspension and shared workspace folder for sandboxes."
@@ -38,6 +41,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     var accent: Color {
         switch self {
         case .general: Color(red: 0.22, green: 0.74, blue: 0.97)
+        case .sound: Color(red: 0.32, green: 0.82, blue: 0.96)
         case .models: Color(red: 0.65, green: 0.48, blue: 1.0)
         case .components: Color(red: 0.45, green: 0.56, blue: 1.0)
         case .sandbox: Color(red: 0.24, green: 0.85, blue: 0.58)
@@ -49,6 +53,7 @@ public enum SettingsPage: String, CaseIterable, Identifiable {
     @MainActor @ViewBuilder func view(_ model: Model) -> some View {
         switch self {
         case .general: GeneralSettings(model: model)
+        case .sound: SoundSettings(model: model)
         case .models: ModelSettings(model: model, store: model.models)
         case .components: ComponentSettings(store: model.components)
         case .sandbox: SandboxSettings(model: model)

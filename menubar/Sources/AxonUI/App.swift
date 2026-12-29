@@ -31,7 +31,23 @@ public final class Model: ObservableObject {
             engine.alwaysListen = alwaysListen
         }
     }
-    private var ears: Task<Void, Never>?
+    /// Removes the Mac's speaker audio from the microphone.
+    @Published var echoCancellation = UserDefaults.standard.object(forKey: "EchoCancellation") as? Bool != false {
+        didSet {
+            UserDefaults.standard.set(echoCancellation, forKey: "EchoCancellation")
+            mic?.setEchoCancellation(echoCancellation)
+        }
+    }
+    /// Plays a soft chime when the wake word is heard.
+    @Published var wakeChime = UserDefaults.standard.object(forKey: "WakeChime") as? Bool != false {
+        didSet {
+            UserDefaults.standard.set(wakeChime, forKey: "WakeChime")
+            engine.wakeChime = wakeChime
+        }
+    }
+    /// Live normalized microphone level (0...1) for soundwave meters.
+    @Published var audioLevel: Float = 0
+    private var ears: Task<Void, Never>?, mic: Microphone?
     @Published var trail: [Activity] = []
     /// The text field is open.
     @Published public var typing = false { didSet { if typing { stopDemo() } } }
@@ -74,6 +90,7 @@ public final class Model: ObservableObject {
         let now = engine.snapshot
         state = now; mood = now.status; previous = now.status
         engine.alwaysListen = alwaysListen
+        engine.wakeChime = wakeChime
         follow()
     }
 
@@ -91,6 +108,7 @@ public final class Model: ObservableObject {
                 if engine.busy { stopDemo() }
                 let next = engine.busy || typing ? engine.snapshot : (demo ?? engine.snapshot)
                 if next != state { state = next }
+                if abs(engine.audioLevel - audioLevel) > 0.015 || (engine.audioLevel == 0 && audioLevel != 0) { audioLevel = engine.audioLevel }
                 if reading { engine.keepResult() }
                 if engine.trailVersion != seenTrail { seenTrail = engine.trailVersion; trail = engine.trail }
                 if !engine.busy, working { Pointer.hide() }
@@ -111,13 +129,14 @@ public final class Model: ObservableObject {
     }
     /// Opens the microphone, or closes it when the person does not want Axon to listen.
     private func listenMic() {
-        ears?.cancel()
-        guard voice, listens else { return }
+        ears?.cancel(); mic = nil
+        guard voice, listens else { audioLevel = 0; return }
         ears = Task {
             do {
                 while !models.has(.hearing) { try await Task.sleep(for: .milliseconds(500)) }
-                let mic = Microphone(sounds: engine.sounds)
-                try await engine.listen(to: mic.chunks(), pause: mic.pause, playing: { mic.playing })
+                let m = Microphone(sounds: engine.sounds, echoCancellation: echoCancellation)
+                mic = m
+                try await engine.listen(to: m.chunks(), pause: m.pause, playing: { m.playing })
             } catch { if !Task.isCancelled { engine.fail(error) } }
         }
     }
@@ -704,6 +723,16 @@ public final class Panels {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
         )
+        watch.append(
+            model.$audioLevel
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] level in
+                    MainActor.assumeIsolated {
+                        guard let self, self.model.mood == .listening || self.model.mood == .dictating else { return }
+                        self.stage.level = level
+                    }
+                }
+        )
         for (center, name) in [
             (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification),
             (NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification),
@@ -777,6 +806,7 @@ public final class Panels {
         if asked != nil { rects.append(askRect) }
 
         stage.mood = mood
+        stage.level = model.audioLevel
         if model.engine.busy, !stage.busy { stage.started = Date() }
         if !model.engine.busy { stage.started = nil }
         stage.busy = model.engine.busy
