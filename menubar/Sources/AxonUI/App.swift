@@ -133,7 +133,7 @@ public final class Model: ObservableObject {
         case .idleMinutes: engine.idleSuspend = Config.idleSuspend
         case .traceDays, .traceSize: Task.detached { [store = traces.store] in try? store.prune() }
         case .traceEncrypt: Task.detached { [store = traces.store] in try? store.settle() }
-        case .think, .visionThink, .codeThink, .trace, .memories: break
+        case .think, .visionThink, .codeThink, .trace, .memories, .openRouterVision: break
         }
     }
     /// Downloads what is missing once the person has agreed. Everything that does not need a missing model works meanwhile.
@@ -754,6 +754,8 @@ public final class Panels {
         if asked != nil { rects.append(askRect) }
 
         stage.mood = mood
+        if model.engine.busy, !stage.busy { stage.started = Date() }
+        if !model.engine.busy { stage.started = nil }
         stage.busy = model.engine.busy
         stage.stop = { [weak self] in Task { await self?.model.engine.panic() } }
         let next: Scene = !rects.isEmpty ? .holding(rects) : mood == .listening || mood == .dictating ? .spread : .resting

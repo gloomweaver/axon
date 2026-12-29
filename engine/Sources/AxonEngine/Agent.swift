@@ -25,6 +25,11 @@ protocol AgentHost: AnyObject {
     /// Memories that fit a request, for a certain place, without the ones that were already given.
     func recall(_ task: String, at place: Memory.Place?, except given: [Memory]) async -> [Memory]
     var remembers: Bool { get }
+    /// Drains any follow-up steering messages the user sent while the task is running.
+    func drainNotes() -> [String]
+}
+extension AgentHost {
+    func drainNotes() -> [String] { [] }
 }
 
 @MainActor
@@ -154,6 +159,10 @@ final class Agent {
         var row: (name: String, times: Int)? = ("", 0) // of the same action
         for _ in 0..<maxSteps {
             try Task.checkCancellation()
+            let notes = host.drainNotes()
+            if !notes.isEmpty {
+                history.append(Message(role: "user", content: "[User follow-up while you were working]: " + notes.joined(separator: "\n")))
+            }
             let target = try await host.target()
             let offered = try await target.listTools()
             // Until the program had its try, the model could only click around in something it does not see.
@@ -622,7 +631,8 @@ final class Agent {
         if !mode.isVM, Gates.isSensitive(app) { return ToolOutput("Programs may not run in \(app.name).", isError: true) }
         let p = Programmer(
             brain: activeCoder, judge: brain, store: programs, app: app, call: { try await target.call($0, $1) },
-            allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) }, asked: programAsked)
+            allow: { [host] a in if let q = Gates.question(a), try await !host.confirm(q) { throw AxonError("The user declined this action. Do not try it another way.") } }, mode: mode, log: { [host] in host.log($0) }, asked: programAsked,
+            progress: { [host] in host.show($0) }, thought: { [host] in host.think($0) }, notes: { [host] in host.drainNotes() })
         // The person's own words count. A small model puts them its own way after a look at a part of the page, and names only what it saw.
         let end = try await p.solve(task)
         return ToolOutput(end.text + Programmer.Asked.warning(programAsked.planted), isError: !end.done)

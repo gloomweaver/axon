@@ -49,6 +49,8 @@ public enum Config {
     /// Writes the programs for tasks where single steps are too slow.
     public static var codeModel: String { Preference.codeModel.value ?? model }
     public static var codeThink: Bool { (Preference.codeThink.value ?? "0") == "1" }
+    /// Opt-in: allows sending screenshots of non-sensitive windows to ZDR OpenRouter models.
+    public static var openRouterVision: Bool { (Preference.openRouterVision.value ?? "0") == "1" }
     /// A saved program is deleted when it was not used for this long.
     public static let programDays = Double(env("AXON_PROGRAM_DAYS", "7")) ?? 7
     /// The folder with the small model that finds things in pictures, as text.gguf and eyes.gguf.

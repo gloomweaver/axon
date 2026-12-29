@@ -44,6 +44,7 @@ public struct OpenRouter: Brain {
     public let model: String
     var think: Bool?
     var limit = 4096
+    let allowImages: Bool
     let guarder: PrivacyGuard
     let fallback: Brain
     let keyProvider: @Sendable () -> String?
@@ -62,6 +63,7 @@ public struct OpenRouter: Brain {
         model: String,
         think: Bool? = nil,
         limit: Int = 4096,
+        allowImages: Bool = Config.openRouterVision,
         guarder: PrivacyGuard = PrivacyGuard(),
         fallback: Brain = Ollama(model: Config.defaultModel),
         keyProvider: @escaping @Sendable () -> String? = { OpenRouter.apiKey() },
@@ -70,6 +72,7 @@ public struct OpenRouter: Brain {
         self.model = model.hasPrefix(Self.prefix) ? String(model.dropFirst(Self.prefix.count)) : model
         self.think = think
         self.limit = limit
+        self.allowImages = allowImages
         self.guarder = guarder
         self.fallback = fallback
         self.keyProvider = keyProvider
@@ -128,8 +131,21 @@ public struct OpenRouter: Brain {
             throw AxonError("OpenRouter API key is missing. Add it in Axon Settings → Models, or set OPENROUTER_API_KEY.")
         }
 
+        var outbound = messages
+        // Privacy-preserving local vision bridge: when cloud screenshots are OFF, describe the latest screenshot locally via Ollama.
+        if !allowImages, let idx = outbound.lastIndex(where: { !$0.images.isEmpty }), let img = outbound[idx].images.first {
+            let started = Date()
+            if let desc = try? await look(
+                img,
+                "Describe what is currently visible in this window concisely and factually: current screen/menu/game state, key visual elements and approximate locations, any visible scores/counters/text, and whether a level/task appears finished or still in progress."
+            ), !desc.trimmed.isEmpty {
+                Trace.note(.route, "Local vision bridge", desc, took: -started.timeIntervalSinceNow)
+                outbound[idx].content += "\n\n[Local vision description of the current window]:\n\(desc.trimmed)"
+            }
+        }
+
         var privacy = PrivacyGuard.Session()
-        let encodedMessages = encodeMessages(messages, session: &privacy)
+        let encodedMessages = encodeMessages(outbound, session: &privacy)
         let body = buildRequestBody(messages: encodedMessages, tools: tools)
 
         var req = URLRequest(url: Self.endpoint)
@@ -207,7 +223,15 @@ public struct OpenRouter: Brain {
                 if let note = m.note, !note.isEmpty {
                     content += "\n" + guarder.scrub(note, session: &session)
                 }
-                out.append(["role": m.role, "content": content])
+                if allowImages, !m.images.isEmpty, m.role == "user" {
+                    var parts: [JSON] = [["type": "text", "text": content]]
+                    for img in m.images {
+                        parts.append(["type": "image_url", "image_url": ["url": "data:image/png;base64,\(img)"] as JSON])
+                    }
+                    out.append(["role": m.role, "content": parts])
+                } else {
+                    out.append(["role": m.role, "content": content])
+                }
             }
         }
         return out

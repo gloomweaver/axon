@@ -16,6 +16,9 @@ struct Programmer {
     let log: (String) -> Void
     var rounds = 30
     var asked = Asked()
+    var progress: @MainActor (String) -> Void = { _ in }
+    var thought: @MainActor (String) -> Void = { _ in }
+    var notes: @MainActor () -> [String] = { [] }
     /// Seconds between the looks at a running program, to see whether the goal is already reached.
     var looks = [60.0, 60, 120, 240]
 
@@ -135,8 +138,15 @@ struct Programmer {
                 savePartial(done, goal: goal, from: from)
                 throw CancellationError()
             }
+            let extraNotes = notes()
+            if !extraNotes.isEmpty {
+                let joined = extraNotes.joined(separator: "\n")
+                log("User follow-up: \(joined)")
+                talk.append(Message(role: "user", content: "[User follow-up while you were working]: \(joined)"))
+            }
             if code == nil {
-                let reply = try await brain.chat([Message(role: "system", content: Self.manual)] + recent(talk), tools: [])
+                progress("Program \(round) · Writing code…")
+                let reply = try await brain.chat([Message(role: "system", content: Self.manual)] + recent(talk), tools: [], onThought: thought)
                 talk.append(Message(role: "assistant", content: reply.content))
                 code = Self.program(in: reply.content)
                 if code == nil, reply.content.trimmed.isEmpty { talk.append(Message(role: "user", content: "You ran out of room before the program. Think less, and write a short program that does or measures one part.")); continue }
@@ -180,6 +190,7 @@ struct Programmer {
             ran[bare, default: 0] += 1
             started = true; refused = false
             Trace.note(.code, from?.code == program ? "Saved program \(from!.id)" : "Program \(round)", program)
+            progress(from?.code == program ? "Running saved program…" : "Program \(round) · Running…")
             let start = Date(), pause = -ended.timeIntervalSinceNow
             var shown: [CGRect] = [], places: [[CGPoint]] = [], named: [Int: Element] = [:], acts: [String] = [], film = Film(), pace = Pace(), given: String?, finds = 0
             let run = Task {
@@ -188,6 +199,8 @@ struct Programmer {
                     if $0 == "answer" { given = $1["value"] as? String; return [:] }
                     if ProgramRun.actions.contains($0) {
                         acts.append(String(format: "%.1f s: ", -start.timeIntervalSinceNow) + Self.describe($0, $1, named[$1["id"] as? Int ?? -1]))
+                        let count = acts.count
+                        if count == 1 || count % 3 == 0 { progress("Program \(round) · Running (\(count) \(count == 1 ? "action" : "actions"))…") }
                         if $0 == "mouse", $1["scroll"] == nil { places.append(($1["points"] as? [[Double]] ?? []).filter { $0.count == 2 }.map { CGPoint(x: $0[0], y: $0[1]) }) }
                         film.act(acts.last!, $1["points"] as? [[Double]] ?? []) { [call, app] in try? await call("pixels", ["app_name": app.name]) }
                     }
@@ -238,6 +251,7 @@ struct Programmer {
             }
             let facts = after.same(as: first) ? "Nothing in the window changed." : WindowPicture.effect(touched, first, after, read, now)
             let idle = after.same(as: first) && done.contains { $0.acts > 0 }
+            if r.error == nil, !reached, !idle, !(same && given == nil && !wrong.isEmpty) { progress("Program \(round) · Checking screen…") }
             let gap = r.error != nil || reached ? nil : idle ? "The window looks exactly as it did at the start, so nothing that was done had an effect." : same && given == nil && !wrong.isEmpty ? wrong : try await missing(goal, done, given, facts)
             if reached { log("Stopped it, because the goal was reached") }
             if given == nil { wrong = gap ?? "" }

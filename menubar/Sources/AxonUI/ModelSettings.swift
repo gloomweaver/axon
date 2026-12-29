@@ -99,6 +99,13 @@ struct ModelSettings: View {
                     Text("API key")
                 }
             }
+            if openRouter.hasKey {
+                Toggle(isOn: Binding(get: { Config.openRouterVision }, set: { model.choose(.openRouterVision, $0 ? "1" : "0") })) {
+                    Text("Send screenshots to OpenRouter")
+                    Text("Off keeps screenshots 100% local (Ollama describes them for OpenRouter). Password managers and secure fields are always blocked.")
+                }
+                .disabled(Preference.openRouterVision.fixedBy != nil)
+            }
             if !openRouter.status.isEmpty {
                 Text(openRouter.status).font(.caption).foregroundStyle(.secondary)
             }

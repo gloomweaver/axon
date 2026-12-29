@@ -95,7 +95,7 @@ final class Field: NSPanel, NSTextViewDelegate {
     /// Empties the field before its glass appears.
     func prepare(busy: Bool) {
         input.string = ""; input.undoManager?.removeAllActions()
-        hint(busy ? "Type “stop” to end the task" : "Ask Axon…")
+        hint(busy ? "Send a note to Axon (or “stop”)…" : "Ask Axon…")
         fit()
     }
     func open() {

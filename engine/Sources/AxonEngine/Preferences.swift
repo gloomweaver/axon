@@ -17,6 +17,8 @@ public enum Preference: String, CaseIterable, Sendable {
     case traceEncrypt = "TraceEncrypt"
     /// Whether Axon keeps and uses memories.
     case memories = "Memories"
+    /// Whether screenshots may be sent to ZDR OpenRouter models (non-sensitive windows only).
+    case openRouterVision = "OpenRouterVision"
 
     var variable: String {
         switch self {
@@ -32,6 +34,7 @@ public enum Preference: String, CaseIterable, Sendable {
         case .traceSize: "AXON_TRACE_MB"
         case .traceEncrypt: "AXON_TRACE_ENCRYPT"
         case .memories: "AXON_MEMORIES"
+        case .openRouterVision: "AXON_OPENROUTER_VISION"
         }
     }
     private static let app = "dev.axon.app"

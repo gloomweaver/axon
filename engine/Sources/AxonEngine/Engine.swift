@@ -341,12 +341,34 @@ public final class Engine: AgentHost {
         }
     }
 
-    /// Takes a request the same way whether it was spoken or typed. A running task can only be stopped. Returns false when nothing came of the words.
+    private var steering: [String] = []
+
+    /// Queues a follow-up steering note for the currently running task.
+    public func steer(_ text: String) {
+        let trimmed = text.trimmed
+        guard !trimmed.isEmpty else { return }
+        steering.append(trimmed)
+        Trace.note(.request, "Follow-up", trimmed)
+        show("Note: \(trimmed)")
+    }
+
+    func drainNotes() -> [String] {
+        let out = steering
+        steering = []
+        return out
+    }
+
+    /// Takes a request the same way whether it was spoken or typed. While busy, "stop" cancels and any other text steers the running task.
     @discardableResult
     public func take(_ text: String, then: @escaping @MainActor () async -> Void = {}) -> Bool {
         if busy, !visitors.working {
-            guard text.has(#"(?i)^\W*(stop|cancel|abort|halt)\W*$"#) else { return false }
-            cancel(); return true
+            if text.has(#"(?i)^\W*(stop|cancel|abort|halt)\W*$"#) {
+                cancel(); return true
+            }
+            let trimmed = text.trimmed
+            guard !trimmed.isEmpty else { return false }
+            steer(trimmed)
+            return true
         }
         if Intent.wantsToType(text) { onType(); return true }
         // Not awaited, so that "Axon, stop" is still heard while the task runs.
@@ -389,6 +411,7 @@ public final class Engine: AgentHost {
         self.aloud = aloud; hasRead = false
         request = intent.task; self.note = note
         trail = [Activity(text: "“\(intent.task.trimmed)”")]
+        steering = []
         cachedGist = ""
         trailVersion += 1
         let recorded = raw ?? intent.task

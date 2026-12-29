@@ -148,6 +148,7 @@ final class Stage: ObservableObject {
     @Published var origin = CGPoint(x: -Scene.size.width / 2, y: 0)
     @Published var mood: Mood = .idle
     @Published var busy = false
+    @Published var started: Date?
     var close: () -> Void = {}, hover: (Bool) -> Void = { _ in }, stop: () -> Void = {}
 }
 
@@ -180,7 +181,7 @@ struct PodsView: View {
             ForEach(stage.panes.indices.filter { !stage.taken.contains($0) }, id: \.self) { i in
                 StagePane(stage: stage, place: i, origin: stage.origin) {
                     if let pod = stage.pods[i] {
-                        PodText(pod: pod, mood: stage.mood, busy: stage.busy, close: stage.close, stop: stage.stop)
+                        PodText(pod: pod, mood: stage.mood, busy: stage.busy, started: stage.started, close: stage.close, stop: stage.stop)
                             .frame(width: pod.rect.width, height: pod.rect.height)
                             .id(pod.text)
                             .transition(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : AnyTransition(.blurReplace))
@@ -197,6 +198,7 @@ struct PodText: View {
     let pod: Pod
     var mood: Mood = .idle
     var busy = false
+    var started: Date?
     let close: () -> Void
     var stop: () -> Void = {}
     @Environment(\.ink) private var ink
@@ -216,12 +218,22 @@ struct PodText: View {
         .padding(.vertical, pod.detail.isEmpty ? 0 : 10)
     }
     private var detailLine: some View {
-        Text(pod.detail)
-            .font(Font(Pod.detailFont))
-            .foregroundStyle(Color.white.opacity(0.55))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 8) {
+            Text(pod.detail)
+                .font(Font(Pod.detailFont))
+                .foregroundStyle(Color.white.opacity(0.55))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if busy, pod.detailAbove, let started {
+                TimelineView(.periodic(from: started, by: 0.2)) { ctx in
+                    Text(String(format: "%04.1fs", max(0, ctx.date.timeIntervalSince(started))))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.38))
+                        .monospacedDigit()
+                }
+            }
+        }
     }
     private var divider: some View {
         Rectangle().fill(Color.white.opacity(0.10)).frame(height: 0.75)
